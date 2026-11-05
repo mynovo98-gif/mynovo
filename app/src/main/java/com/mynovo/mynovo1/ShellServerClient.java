@@ -109,9 +109,15 @@ public final class ShellServerClient {
         synchronized (connectLock) {
             if (isConnected()) return true;
             Context c = appContext;
-            if (c == null) return false;
+            if (c == null) {
+                Log.w(TAG, "connect: no context (call ShellServerClient.setContext first)");
+                return false;
+            }
             String token = ShellServerSetup.readToken(c);
-            if (token == null) return false;
+            if (token == null) {
+                Log.w(TAG, "connect: no token file (call ShellServerSetup.prepare first)");
+                return false;
+            }
 
             Socket s = new Socket();
             try {
@@ -123,6 +129,7 @@ public final class ShellServerClient {
                 o.flush();
                 int r = s.getInputStream().read();
                 if (r != 1) {
+                    Log.w(TAG, "connect: server rejected token (reply=" + r + ")");
                     s.close();
                     return false;
                 }
@@ -135,6 +142,7 @@ public final class ShellServerClient {
                 Log.i(TAG, "connected to shell server");
                 return true;
             } catch (IOException e) {
+                Log.w(TAG, "connect failed: " + e);
                 try { s.close(); } catch (IOException ignored) {}
                 return false;
             }
