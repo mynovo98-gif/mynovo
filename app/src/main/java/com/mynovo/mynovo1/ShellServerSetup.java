@@ -3,6 +3,7 @@ package com.mynovo.mynovo1;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.util.Log;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -19,6 +20,8 @@ import java.security.SecureRandom;
  * ใน terminal ที่รันด้วยสิทธิ์ shell (adb shell)
  */
 public final class ShellServerSetup {
+    private static final String TAG = "ShellServerSetup";
+
     private ShellServerSetup() {}
 
     public static File exeDir(Context c) {
@@ -33,6 +36,7 @@ public final class ShellServerSetup {
         if (dir == null) throw new IOException("external files dir not available");
 
         File script = new File(dir, "activate.sh");
+        Log.d(TAG, "V13 prepare script=" + script.getAbsolutePath());
         writeText(script, buildScript(c.getPackageName()));
         script.setReadable(true, false);
 
