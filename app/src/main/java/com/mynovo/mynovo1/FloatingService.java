@@ -54,11 +54,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private android.view.Display targetDisplay;
     private Context displayContext;
 
-    // ===== [ใหม่] ระบบตรวจจับการเปลี่ยนแปลงจอภาพ (DeX เชื่อมต่อ/ถอดออก) =====
-    // เดิม targetDisplay/windowManager ถูกเลือกครั้งเดียวตอน onCreate() เท่านั้น
-    // พอถอด DeX ออก จอที่ overlay ผูกอยู่จะหายไป ระบบจะทำลาย window ทุกตัวทิ้งเอง
-    // แต่ไม่มีใครสร้างใหม่บนจอหลักให้ -> แอปเลย "เล่นไม่ได้" หลังปิด DeX
-    // ตัว listener นี้จะคอยเช็คและสลับ overlay ไปอยู่จอที่ถูกต้องให้อัตโนมัติทั้งสองทิศทาง
+    // ===== [แก้ไข] จอที่เกมเปิดอยู่จริง (อ่านจาก Shizuku dumpsys) =====
+    // เดิมเลือก "จอไหนก็ได้ที่ไม่ใช่จอหลัก" ทำให้พอมีจอเสมือน/DeX ค้างอยู่ overlay ไปอยู่ผิดจอ
+    // ตอนนี้ใช้จอหลักเป็นค่าเริ่มต้น แล้วค่อยย้ายตามจอที่เกมอยู่จริง
+    private volatile int gameDisplayId = -1;
+
+    // ===== ระบบตรวจจับการเปลี่ยนแปลงจอภาพ (DeX เชื่อมต่อ/ถอดออก) =====
     private android.hardware.display.DisplayManager.DisplayListener displayListener;
     private Runnable pendingDisplaySwitch = null;
     private static final long DISPLAY_SWITCH_DEBOUNCE_MS = 700;
@@ -174,16 +175,14 @@ public class FloatingService extends Service implements MouseController.MouseEve
         return Math.round((float) dp * density);
     }
 
-    // เลือกจอเป้าหมาย: ถ้ามีจอภายนอก (DeX) ใช้จอนั้น ไม่งั้นใช้จอหลัก
+    // ===== [แก้ไข] เลือกจอเป้าหมาย: ตามจอที่เกมอยู่จริง ถ้ายังไม่รู้/ไม่พบ ใช้จอหลัก =====
     private android.view.Display findTargetDisplay() {
         android.hardware.display.DisplayManager dm =
                 (android.hardware.display.DisplayManager) getSystemService(DISPLAY_SERVICE);
-        for (android.view.Display d : dm.getDisplays()) {
-            if (d.getDisplayId() != android.view.Display.DEFAULT_DISPLAY
-                    && (d.getFlags() & android.view.Display.FLAG_PRIVATE) == 0
-                    && d.getState() == android.view.Display.STATE_ON) {
-                return d;
-            }
+        int want = gameDisplayId;
+        if (want > 0) {
+            android.view.Display d = dm.getDisplay(want);
+            if (d != null && d.getState() != android.view.Display.STATE_OFF) return d;
         }
         return dm.getDisplay(android.view.Display.DEFAULT_DISPLAY);
     }
@@ -299,14 +298,14 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
             checkFirstTimeLaunch();
 
-            // ===== [ใหม่] เริ่มฟังการเปลี่ยนแปลงจอภาพ (ต่อ/ถอด DeX) =====
+            // เริ่มฟังการเปลี่ยนแปลงจอภาพ (ต่อ/ถอด DeX)
             registerDisplayListener();
         } catch (Exception e) {
             e.printStackTrace();
         }
     }
 
-    // ===== [ใหม่] ลงทะเบียนฟังเหตุการณ์จอภาพเพิ่ม/หาย/เปลี่ยน =====
+    // ลงทะเบียนฟังเหตุการณ์จอภาพเพิ่ม/หาย/เปลี่ยน
     private void registerDisplayListener() {
         try {
             android.hardware.display.DisplayManager dm =
@@ -323,11 +322,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
     }
 
-    // ===== [ใหม่] หน่วงเวลาเล็กน้อยกันเหตุการณ์จอภาพยิงรัวตอนต่อ/ถอดสาย =====
+    // หน่วงเวลาเล็กน้อยกันเหตุการณ์จอภาพยิงรัวตอนต่อ/ถอดสาย
     private void scheduleDisplayReevaluation() {
         if (destroyed) return;
         if (pendingDisplaySwitch != null) handler.removeCallbacks(pendingDisplaySwitch);
         pendingDisplaySwitch = () -> {
+            pendingDisplaySwitch = null; // [แก้ไข] เคลียร์ทุกครั้ง ไม่งั้นเช็คซ้ำไม่ได้
             if (destroyed) return;
             try {
                 android.view.Display best = findTargetDisplay();
@@ -341,7 +341,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         handler.postDelayed(pendingDisplaySwitch, DISPLAY_SWITCH_DEBOUNCE_MS);
     }
 
-    // ===== [ใหม่] ย้าย overlay ทั้งหมดไปอยู่บนจอใหม่ (ใช้ได้ทั้งตอน DeX ต่อเข้ามาและถอดออก) =====
+    // ย้าย overlay ทั้งหมดไปอยู่บนจอใหม่ (ใช้ได้ทั้งตอน DeX ต่อเข้ามาและถอดออก)
     private void rebuildOverlayForDisplay(android.view.Display newDisplay) {
         if (destroyed || newDisplay == null) return;
         if (targetDisplay != null && targetDisplay.getDisplayId() == newDisplay.getDisplayId()) return;
@@ -361,7 +361,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             closeButtonSettings();
             closeWarningDialog();
 
-            // พยายามลบ view เก่าออกจากจอเดิม (ถ้าจอเดิมหายไปแล้วจะโยน exception เฉยๆ ไม่เป็นไร เพราะ system ลบให้แล้ว)
+            // พยายามลบ view เก่าออกจากจอเดิม
             removeViewSafely(editModeBackgroundView);
             removeViewSafely(floatingView);
             removeViewSafely(menuView);
@@ -419,7 +419,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
     }
 
-    // ===== [ใหม่] ลบ view อย่างปลอดภัยโดยไม่ทำให้แอปพัง แม้จอเดิมจะหายไปแล้ว =====
+    // ลบ view อย่างปลอดภัยโดยไม่ทำให้แอปพัง แม้จอเดิมจะหายไปแล้ว
     private void removeViewSafely(View v) {
         try {
             if (v != null && v.getParent() != null && windowManager != null) {
@@ -815,6 +815,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             targetSeen = false;
             ownAppCount = 0;
             awaySince = 0;
+            gameDisplayId = -1; // [แก้ไข] เริ่มใหม่ รอตรวจว่าเกมอยู่จอไหน
             unblockUntrustedTouches();
             startAppMonitor();
             handler.post(this::loadPresetFromCloud);
@@ -2877,6 +2878,19 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 final boolean nowForeground =
                         targetPackage.isEmpty() || targetPackage.equals(currentApp);
 
+                // ===== [แก้ไข] ถ้าเกมอยู่คนละจอกับที่ overlay ผูกอยู่ ให้ย้ายตาม =====
+                if (gameDisplayId >= 0) {
+                    handler.post(() -> {
+                        if (destroyed || targetDisplay == null || pendingDisplaySwitch != null) return;
+                        android.view.Display want = findTargetDisplay();
+                        if (want != null && want.getDisplayId() != targetDisplay.getDisplayId()) {
+                            Log.w("DEX", "game on display=" + gameDisplayId
+                                    + " overlay on=" + targetDisplay.getDisplayId() + " -> reschedule");
+                            scheduleDisplayReevaluation();
+                        }
+                    });
+                }
+
                 if (!targetPackage.isEmpty()) {
                     if (targetPackage.equals(currentApp)) {
                         targetSeen = true;
@@ -2979,6 +2993,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private long lastShizukuCheck = 0;
     private String fgSource = "usage";
 
+    // ===== [แก้ไข] อ่านทั้งแอปหน้าสุด และ "จอ" ที่เกมเป้าหมายเปิดอยู่ =====
     private String getTopAppViaShizuku() {
         try {
             if (!Shizuku.pingBinder()) return null;
@@ -2987,22 +3002,36 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 shizukuNewProcess.setAccessible(true);
             }
             Process proc = (Process) shizukuNewProcess.invoke(null, new Object[]{
-                    new String[]{"sh", "-c", "dumpsys activity activities | grep -E 'ResumedActivity'"}, null, null});
+                    new String[]{"sh", "-c", "dumpsys activity activities | grep -E 'Display #|ResumedActivity'"}, null, null});
             java.util.regex.Pattern pat = java.util.regex.Pattern.compile("u\\d+\\s+([A-Za-z0-9_.]+)/");
+            java.util.regex.Pattern dispPat = java.util.regex.Pattern.compile("Display #(\\d+)");
             String top = null, fallback = null;
             boolean targetResumed = false;
+            int curDisplay = -1, foundDisplay = -1;
             java.io.BufferedReader reader = new java.io.BufferedReader(
                     new java.io.InputStreamReader(proc.getInputStream()));
             String line;
             while ((line = reader.readLine()) != null) {
+                java.util.regex.Matcher dm2 = dispPat.matcher(line);
+                if (dm2.find()) {
+                    curDisplay = Integer.parseInt(dm2.group(1));
+                    continue;
+                }
                 java.util.regex.Matcher m = pat.matcher(line);
                 if (!m.find()) continue;
-                if (!targetPackage.isEmpty() && targetPackage.equals(m.group(1))) targetResumed = true;
+                if (!targetPackage.isEmpty() && targetPackage.equals(m.group(1))) {
+                    targetResumed = true;
+                    if (curDisplay >= 0) foundDisplay = curDisplay;
+                }
                 if (line.contains("topResumedActivity")) { if (top == null) top = m.group(1); }
                 else if (fallback == null) fallback = m.group(1);
             }
             try { reader.close(); } catch (Exception ignored) {}
             try { proc.waitFor(); } catch (Exception ignored) {}
+            if (foundDisplay >= 0 && foundDisplay != gameDisplayId) {
+                Log.i("DEX", "game display detected = " + foundDisplay);
+                gameDisplayId = foundDisplay;
+            }
             if (targetResumed) return targetPackage; // DeX: เกมอยู่คนละจอกับแอปอื่น
             return top != null ? top : fallback;
         } catch (Throwable t) {
@@ -3087,7 +3116,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         destroyed = true;
         isChecking = false;
 
-        // ===== [ใหม่] เลิกฟังเหตุการณ์จอภาพและยกเลิกงานที่รอ debounce อยู่ =====
+        // เลิกฟังเหตุการณ์จอภาพและยกเลิกงานที่รอ debounce อยู่
         try {
             if (pendingDisplaySwitch != null) handler.removeCallbacks(pendingDisplaySwitch);
             if (displayListener != null) {
@@ -3155,4 +3184,3 @@ public class FloatingService extends Service implements MouseController.MouseEve
         super.onDestroy();
     }
 }
-
