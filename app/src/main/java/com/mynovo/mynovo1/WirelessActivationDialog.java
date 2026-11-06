@@ -180,10 +180,7 @@ public class WirelessActivationDialog {
         rows[1].set(WirelessActivator.usbDebuggingOn(act), "OPEN", true, v -> openDevSettings());
         rows[2].set(wirelessOn, "OPEN", true, v -> openDevSettings());
 
-        rows[3].set(wa.paired || wa.connected, "PAIR", wirelessOn, v -> {
-            wa.startPairing();
-            openDevSettings();
-        });
+        rows[3].set(wa.paired || wa.connected, "PAIR", wirelessOn, v -> onPairClicked());
 
         rows[4].set(wa.connected, "WAITING", false, null);
 
@@ -198,6 +195,18 @@ public class WirelessActivationDialog {
             handler.postDelayed(() -> {
                 if (dialog.isShowing()) dialog.dismiss();
             }, 900);
+        }
+    }
+
+    // ปุ่ม PAIR: โหมด DeX -> เปิดหน้าจับคู่แยก + ตั้งค่าข้างๆ / โหมดปกติ -> ทำแบบเดิมทุกอย่าง
+    private void onPairClicked() {
+        if (PairingActivity.isDexMode(act)) {
+            // ใช้ตัวจับคู่ตัวเดียวกับ dialog นี้ เพื่อให้สถานะ paired อัปเดตกลับมาที่นี่
+            WirelessActivator.current = wa;
+            PairingActivity.launch(act);
+        } else {
+            wa.startPairing();
+            openDevSettings();
         }
     }
 
