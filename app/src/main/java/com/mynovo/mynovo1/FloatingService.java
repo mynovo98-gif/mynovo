@@ -2910,6 +2910,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private String lastForegroundClass = "";
     private long lastUsageQueryTime = 0;
 
+    // หน้าจอ (activity) ที่ยัง "เปิดอยู่" ตามลำดับล่าสุด key = แพ็กเกจ/คลาส
+    // ใน DeX การปิดหน้าต่างเกมไม่มีแอปอื่น RESUMED ตามมา ถ้าติดตามแค่ "ตัวล่าสุดที่ RESUMED"
+    // จะค้างว่าเกมยังอยู่ตลอด (แอปเลยไม่ออกให้) จึงต้องลบออกเมื่อ STOPPED/DESTROYED
+    private final java.util.LinkedHashMap<String, String> openActivities = new java.util.LinkedHashMap<>();
+
     private String getForegroundApp() {
         try {
             UsageStatsManager usm = (UsageStatsManager) getSystemService(Context.USAGE_STATS_SERVICE);
@@ -2922,17 +2927,23 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 int type = event.getEventType();
                 String pkg = event.getPackageName();
                 String cls = event.getClassName();
+                if (pkg == null) continue;
+                String key = pkg + "/" + (cls != null ? cls : "");
                 if (type == UsageEvents.Event.ACTIVITY_RESUMED) {
-                    lastForegroundApp = pkg;
-                    lastForegroundClass = cls != null ? cls : "";
-                } else if (type == 23 && pkg != null && pkg.equals(lastForegroundApp)
-                        && cls != null && cls.equals(lastForegroundClass)) {
-                    lastForegroundApp = "None";
-                    lastForegroundClass = "";
+                    openActivities.remove(key);      // ย้ายไปท้ายสุด = ล่าสุด
+                    openActivities.put(key, pkg);
+                } else if (type == 23 /* ACTIVITY_STOPPED */ || type == 24 /* ACTIVITY_DESTROYED */) {
+                    openActivities.remove(key);
                 }
             }
             lastUsageQueryTime = now;
-            return lastForegroundApp;
+
+            String top = "None";
+            for (String p : openActivities.values()) top = p; // ตัวสุดท้าย = เปิดล่าสุด
+            // DeX: เกมกับแอปอื่นเปิดพร้อมกันได้ ถ้าเกมยังเปิดอยู่ ถือว่าเกมอยู่หน้าเสมอ
+            if (!targetPackage.isEmpty() && openActivities.containsValue(targetPackage)) top = targetPackage;
+            lastForegroundApp = top;
+            return top;
         } catch (Exception e) { return lastForegroundApp; }
     }
 
@@ -3001,5 +3012,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 }
 
+
+ 
 
  
