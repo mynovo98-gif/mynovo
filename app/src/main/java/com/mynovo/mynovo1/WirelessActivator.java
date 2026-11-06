@@ -124,6 +124,7 @@ public class WirelessActivator {
         connectDiscovery = null;
         pairingDiscovery = null;
         cancelNotification();
+        dismissCodeOverlay();
         if (receiverRegistered) {
             try { app.unregisterReceiver(receiver); } catch (Exception ignored) { }
             receiverRegistered = false;
@@ -140,13 +141,15 @@ public class WirelessActivator {
                     @Override public void onFound(int port) {
                         Log.d(TAG, "pairingDiscovery.onFound: port=" + port);
                         pairPort = port;
-                        message = "Pairing port found: " + port + " — enter the code in the notification";
+                        message = "Pairing port found: " + port + " — enter the code in the box or notification";
                         showCodeNotification("Enter the 6-digit pairing code");
+                        showCodeOverlay(); // ช่องพิมพ์แบบหน้าต่างลอย ใช้ได้ใน DeX
                     }
                     @Override public void onLost() {
                         Log.w(TAG, "pairingDiscovery.onLost");
                         pairPort = -1;
                         cancelNotification();
+                        dismissCodeOverlay();
                     }
                     @Override public void onError(String msg) {
                         Log.e(TAG, "pairingDiscovery.onError: " + msg);
@@ -154,6 +157,27 @@ public class WirelessActivator {
                     }
                 });
         pairingDiscovery.start();
+    }
+
+    // ---- ช่องพิมพ์รหัสแบบ overlay (แทน/เสริมช่องตอบกลับในแจ้งเตือน) ----
+
+    private void showCodeOverlay() {
+        main.post(() -> {
+            try {
+                if (PairingCodeOverlay.isShowing()) return;
+                if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(app)) {
+                    Log.w(TAG, "showCodeOverlay: no overlay permission");
+                    return;
+                }
+                PairingCodeOverlay.show(app, code -> submitCode(code));
+            } catch (Throwable t) {
+                Log.e(TAG, "showCodeOverlay failed", t);
+            }
+        });
+    }
+
+    private void dismissCodeOverlay() {
+        main.post(PairingCodeOverlay::dismiss);
     }
 
     private void submitCode(String code) {
@@ -175,11 +199,13 @@ public class WirelessActivator {
                     paired = true;
                     message = "Paired — connecting...";
                     notifyText("Paired successfully");
+                    dismissCodeOverlay();
                     bringAppToFront();
                     tryConnect();
                 } else {
                     message = "Pair failed (wrong code or pairing screen closed)";
                     showCodeNotification("Pair failed — check code, try again");
+                    showCodeOverlay(); // ให้พิมพ์ใหม่ได้ทันที
                 }
             } catch (Throwable t) {
                 Throwable r = t;
@@ -187,6 +213,7 @@ public class WirelessActivator {
                 Log.e(TAG, "submitCode pair failed", t);
                 message = "Pair failed: " + t + " | " + r;
                 showCodeNotification("Error: " + r);
+                showCodeOverlay();
             }
         });
     }
