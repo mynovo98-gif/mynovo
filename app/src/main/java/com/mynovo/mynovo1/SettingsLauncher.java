@@ -60,7 +60,7 @@ public class SettingsLauncher {
     }
 
     @SuppressWarnings("deprecation")
-    private static Display displayOf(Context ctx) {
+    static Display displayOf(Context ctx) {
         if (ctx instanceof Activity) {
             return ((Activity) ctx).getWindowManager().getDefaultDisplay();
         }
