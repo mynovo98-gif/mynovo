@@ -49,6 +49,13 @@ public class WirelessActivator {
     private static final String ACTION_CODE = "com.mynovo.mynovo1.PAIRING_CODE";
     private static final String KEY_CODE = "pairing_code";
 
+    // อินสแตนซ์ล่าสุด ให้หน้าจับคู่ (PairingActivity) ใช้ตัวเดียวกับหน้า Activate
+    public static volatile WirelessActivator current;
+    // เพิ่มทุกครั้งที่จับคู่สำเร็จ ใช้ให้หน้าอื่นรู้ว่าเพิ่งจับคู่เสร็จ
+    public volatile int pairSuccessCount;
+    // false = ไม่เด้งช่องพิมพ์รหัสแบบลอย (ใช้ตอนมีหน้าจับคู่ของแอปเองแล้ว)
+    public volatile boolean overlayEnabled = true;
+
     public volatile boolean paired;
     public volatile boolean connected;
     public volatile boolean activated;
@@ -68,6 +75,7 @@ public class WirelessActivator {
 
     public WirelessActivator(Context ctx) {
         this.app = ctx.getApplicationContext();
+        current = this;
         // ShellServerClient ต้องมี context ไม่งั้น connectBlocking() คืน false เงียบ ๆ
         ShellServerClient.setContext(this.app);
     }
@@ -164,6 +172,7 @@ public class WirelessActivator {
     private void showCodeOverlay() {
         main.post(() -> {
             try {
+                if (!overlayEnabled) return;
                 if (PairingCodeOverlay.isShowing()) return;
                 if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(app)) {
                     Log.w(TAG, "showCodeOverlay: no overlay permission");
@@ -178,6 +187,11 @@ public class WirelessActivator {
 
     private void dismissCodeOverlay() {
         main.post(PairingCodeOverlay::dismiss);
+    }
+
+    // ให้หน้าอื่นส่งรหัสจับคู่เข้ามา
+    public void submitPairingCode(String code) {
+        submitCode(code == null ? "" : code.trim());
     }
 
     private void submitCode(String code) {
@@ -197,6 +211,7 @@ public class WirelessActivator {
                 Log.d(TAG, "AdbManager.pair() result=" + ok);
                 if (ok) {
                     paired = true;
+                    pairSuccessCount++;
                     message = "Paired — connecting...";
                     notifyText("Paired successfully");
                     dismissCodeOverlay();
