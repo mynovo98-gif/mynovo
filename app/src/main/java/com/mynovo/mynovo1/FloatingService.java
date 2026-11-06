@@ -195,12 +195,34 @@ public class FloatingService extends Service implements MouseController.MouseEve
         return c;
     }
 
+    // ===== [เพิ่ม] ตอนนี้อยู่บนจอภายนอก (DeX) หรือไม่ =====
+    private boolean onExternalDisplay() {
+        return targetDisplay != null
+                && targetDisplay.getDisplayId() != android.view.Display.DEFAULT_DISPLAY;
+    }
+
+    // ===== [เพิ่ม] คีย์พรีเซ็ตแยกตามจอ (พิกัดมือถือกับ DeX ไม่เท่ากัน ใช้ร่วมกันไม่ได้) =====
+    private String presetKey(boolean external) {
+        return targetPackage + (external ? "_preset_dex" : "_preset");
+    }
+
+    private boolean displayIdWarned = false;
+
     // ส่ง displayId ให้ TouchSimulator (ผ่าน reflection: ถ้ายังไม่มีเมธอด setDisplayId จะข้ามไปเฉยๆ ไม่พัง)
     private void pushDisplayIdToSimulator(int id) {
         try {
             TouchSimulator.class.getMethod("setDisplayId", int.class).invoke(null, id);
         } catch (Throwable t) {
             Log.w("DEX", "TouchSimulator.setDisplayId not available: " + t);
+            // [เพิ่ม] เตือนให้รู้ ไม่งั้นทัชจะถูกยิงไปจอมือถือ ปุ่มบน DeX จะกดไม่ติด
+            if (id != android.view.Display.DEFAULT_DISPLAY && !displayIdWarned) {
+                displayIdWarned = true;
+                try {
+                    Toast.makeText(this,
+                            "⚠️ TouchSimulator ไม่มี setDisplayId: ทัชจะไม่ไปที่จอ DeX",
+                            Toast.LENGTH_LONG).show();
+                } catch (Exception ignored) {}
+            }
         }
     }
 
@@ -348,8 +370,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         Log.w("DEX", "Switching overlay display -> " + newDisplay.getDisplayId());
         try {
-            // บันทึกตำแหน่ง/ปุ่มปัจจุบันไว้ก่อน เผื่อจอเก่ายังลบ view ไม่ทัน
-            if (!targetPackage.isEmpty()) savePresetToCloud();
+            // บันทึกตำแหน่ง/ปุ่มปัจจุบันไว้ก่อน (เซฟลงคีย์ของจอเดิม เพราะ targetDisplay ยังไม่เปลี่ยน)
+            if (!targetPackage.isEmpty() && !batchLoading) savePresetToCloud();
 
             // ปิดสถานะชั่วคราวทั้งหมดก่อนรื้อ UI
             if (dPadController != null) { dPadController.release(); dPadController = null; }
@@ -360,6 +382,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
             closeSubWindows();
             closeButtonSettings();
             closeWarningDialog();
+
+            // [เพิ่ม] รีเซ็ตสถานะที่ MouseController ตัวใหม่ไม่รู้จัก ไม่งั้นค้างว่าล็อคเมาส์/โหมดพิมพ์อยู่
+            isMenuShown = false;
+            isTypingMode = false;
+            isMouseMode = false;
+            targetUiView = null;
+            swallowMouseUp = false;
 
             // พยายามลบ view เก่าออกจากจอเดิม
             removeViewSafely(editModeBackgroundView);
@@ -405,7 +434,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             mouseController = new MouseController(this, windowManager, maxScreenWidth, maxScreenHeight,
                     cursorSize, mouseSensitivity, this);
 
-            // โหลดปุ่ม mapping กลับมาวางตำแหน่งเดิมบนจอใหม่
+            // โหลดปุ่ม mapping ของจอใหม่ (คีย์ตามจอ ถ้ายังไม่มีจะย่อ/ขยายจากอีกจอให้)
             if (!targetPackage.isEmpty()) {
                 handler.post(this::loadPresetFromCloud);
             }
@@ -2761,8 +2790,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     // ระบบบันทึกพรีเซ็ตไปยัง SharedPreferences
+    // [แก้ไข] แยกคีย์ตามจอ (มือถือ/DeX) และเขียนทันทีในเธรดเดิม (apply() เขียนลงดิสก์แบบ async เองอยู่แล้ว)
+    // เดิมใช้ new Thread ทำให้ตอนย้ายจอ โหลดพรีเซ็ตก่อนที่เซฟจะเสร็จ ได้ค่าเก่า
     private void savePresetToCloud() {
-        final String pkg = targetPackage;
+        if (batchLoading) return; // กันเซฟพรีเซ็ตที่โหลดยังไม่เสร็จทับของเดิม
+        final String key = presetKey(onExternalDisplay());
         final String json;
         try {
             JSONArray jsonArray = new JSONArray();
@@ -2795,15 +2827,17 @@ public class FloatingService extends Service implements MouseController.MouseEve
         } catch (Exception e) {
             return;
         }
-        new Thread(() -> {
-            try {
-                SharedPreferences prefs = getSharedPreferences("MynovoMappingPrefs", MODE_PRIVATE);
-                prefs.edit().putString(pkg + "_preset", json).apply();
-            } catch (Exception ignored) {}
-        }).start();
+        try {
+            SharedPreferences prefs = getSharedPreferences("MynovoMappingPrefs", MODE_PRIVATE);
+            prefs.edit()
+                    .putString(key, json)
+                    .putString(key + "_size", (int) maxScreenWidth + "," + (int) maxScreenHeight)
+                    .apply();
+        } catch (Exception ignored) {}
     }
 
     // ระบบโหลดพรีเซ็ตจาก SharedPreferences
+    // [แก้ไข] โหลดตามคีย์ของจอปัจจุบัน ถ้ายังไม่เคยบันทึกบนจอนี้ ให้ดึงของอีกจอมาย่อ/ขยายตามขนาดจอ
     private void loadPresetFromCloud() {
         handler.post(() -> {
             if (destroyed) return;
@@ -2826,13 +2860,35 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 dPadController = null;
 
                 SharedPreferences prefs = getSharedPreferences("MynovoMappingPrefs", MODE_PRIVATE);
-                String jsonStr = prefs.getString(targetPackage + "_preset", "");
+                boolean ext = onExternalDisplay();
+                String jsonStr = prefs.getString(presetKey(ext), "");
+                float scaleX = 1f, scaleY = 1f;
+
+                if (jsonStr.isEmpty()) {
+                    String otherKey = presetKey(!ext);
+                    String otherJson = prefs.getString(otherKey, "");
+                    if (!otherJson.isEmpty()) {
+                        jsonStr = otherJson;
+                        try {
+                            String[] sz = prefs.getString(otherKey + "_size", "").split(",");
+                            if (sz.length == 2) {
+                                float ow = Float.parseFloat(sz[0].trim());
+                                float oh = Float.parseFloat(sz[1].trim());
+                                if (ow > 0 && oh > 0 && maxScreenWidth > 0 && maxScreenHeight > 0) {
+                                    scaleX = maxScreenWidth / ow;
+                                    scaleY = maxScreenHeight / oh;
+                                }
+                            }
+                        } catch (Exception ignored) {}
+                    }
+                }
+
                 if (!jsonStr.isEmpty()) {
                     JSONArray jsonArray = new JSONArray(jsonStr);
                     for (int i = 0; i < jsonArray.length(); i++) {
                         JSONObject obj = jsonArray.getJSONObject(i);
-                        int x = obj.getInt("x");
-                        int y = obj.getInt("y");
+                        int x = Math.round(obj.getInt("x") * scaleX);
+                        int y = Math.round(obj.getInt("y") * scaleY);
                         String type = obj.has("type") ? obj.getString("type") : "NORMAL";
                         int key = obj.has("key") ? obj.getInt("key") : -1;
                         if ("FIRE".equals(type) && key == -1) {
@@ -3184,3 +3240,5 @@ public class FloatingService extends Service implements MouseController.MouseEve
         super.onDestroy();
     }
 }
+
+  
