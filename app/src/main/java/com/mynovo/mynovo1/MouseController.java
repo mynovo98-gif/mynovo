@@ -52,6 +52,7 @@ public class MouseController {
 
     // เกมให้ความเร็วกล้องครึ่งจอซ้ายเร็วกว่าครึ่งขวา เลยชดเชยให้เท่ากัน (ไม่กั้นนิ้ว)
     // LEFT_HALF_GAIN: 1.0 = ปิดการชดเชย (ความเร็วคงที่ทั้งจอ) / ถ้าซ้ายเร็วกว่าขวาให้ลดลง (เช่น 0.5)
+    // หมายเหตุ: ตอนนี้ factorX() ไม่ได้ใช้ตัวคูณซีกซ้ายแล้ว (ตัดออกเพราะทำให้แกน X หน่วง)
     private static final float LEFT_HALF_X = 0.525f;
     private static final float LEFT_HALF_GAIN = 0.15f;
     private static final float LEFT_HALF_BAND = 0.15f;
@@ -98,14 +99,10 @@ public class MouseController {
         return LEFT_HALF_GAIN + (1f - LEFT_HALF_GAIN) * t;
     }
 
-    // ตัวคูณแกน X: ใช้ "ค่าที่น้อยสุด" ระหว่างตัวคูณซีกซ้ายกับตัวคูณนอกจอ
-    // เดิมสองตัวคูณซ้อนกัน (0.6 x 0.35 = 0.21 ที่ขอบซ้าย) ทำให้ช้าลงเกินและไม่ต่อเนื่อง
+    // ตัวคูณแกน X: ใช้เฉพาะตัวชดเชยตอนหลุดขอบจอ (ตัดตัวคูณซีกซ้ายออก ความเร็วในจอคงที่)
+    // นิ้วจะถูกพากลับจุดเริ่มตอนเมาส์หยุดขยับ (idleRecenterRunnable) ไม่ลอยสะสมไกล
     private float factorX(float x) {
-        float left = leftHalfFactor(x);
-        float off = offscreenFactor(x, maxScreenWidth, OFFSCREEN_GAIN_X);
-        // true = คูณซ้อน (ถ้าเกมเร็วขึ้นทั้งสองเหตุผลพร้อมกัน) / false = ใช้ค่าน้อยสุด
-        // ถ้าขอบซ้ายนอกจอยังเร็ว/ช้ากว่าที่อื่น ลองสลับค่านี้
-        return OFFSCREEN_STACK_LEFT ? left * off : Math.min(left, off);
+        return offscreenFactor(x, maxScreenWidth, OFFSCREEN_GAIN_X);
     }
 
     private final Context context;
@@ -164,17 +161,15 @@ public class MouseController {
         mouseMoveToken = TouchSimulator.simulateDown(2, Math.round((float) viewX), Math.round((float) viewY));
     }
 
-    // เมาส์หยุดขยับ -> พานิ้วเสมือนกลับจุดเริ่ม เพื่อให้ครั้งหน้ามีระยะลากเต็ม
+    // เมาส์หยุดขยับ -> พานิ้วเสมือนกลับจุดเริ่มเฉพาะแกน X (Y คงเดิม) เพื่อให้ครั้งหน้ามีระยะลากเต็ม
     private final Runnable idleRecenterRunnable = new Runnable() {
         @Override
         public void run() {
             // ห้ามรีเซ็ตตอนกดยิง/กดคลิกค้างอยู่ (ตอนยิงแล้วหยุดเมาส์แป๊บเดียวแล้วลากต่อ จะเกิดอาการล็อค)
             if (destroyed || isPaused || !isMouseMode || mouseMoveToken == 0 || pressing) return;
             float sx = hasCustomTarget ? targetBtnX : maxScreenWidth * 0.75f;
-            float sy = hasCustomTarget ? targetBtnY : maxScreenHeight * 0.5f;
-            if (Math.abs(viewX - sx) > maxScreenWidth * 0.02f
-                    || Math.abs(viewY - sy) > maxScreenHeight * 0.02f) {
-                recenterTo(sx, sy);
+            if (Math.abs(viewX - sx) > maxScreenWidth * 0.02f) {
+                recenterTo(sx, (float) viewY);
             }
         }
     };
@@ -605,6 +600,10 @@ public class MouseController {
                         viewX += dx * gain * viewSensX * factorX((float) viewX);
                         // แกน Y ชดเชยตอนหลุดขอบจอ (สูตรเดิม)
                         viewY += dy * gain * viewSensY * offscreenFactorY((float) viewY, maxScreenHeight, OFFSCREEN_GAIN_Y);
+
+                        // ตั้งเวลาพานิ้วกลับจุดเริ่ม (เฉพาะ X) ตอนเมาส์หยุดขยับ
+                        injectHandler.removeCallbacks(idleRecenterRunnable);
+                        injectHandler.postDelayed(idleRecenterRunnable, VIEW_IDLE_RECENTER_MS);
                     }
 
                     // ขอให้ระบบส่ง event เมาส์มาทันที ไม่รอรวมตามเฟรม (ก้าวเล็กลง ภาพลื่นขึ้น ไม่สะดุดเป็นช่วงๆ)
