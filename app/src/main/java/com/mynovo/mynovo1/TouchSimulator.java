@@ -79,6 +79,46 @@ public class TouchSimulator {
     private static final String KEY_SHIZUKU_DISABLED = "shizukuDisabled";
     private static volatile boolean shizukuEnabled = true;
 
+    // จอที่เกมอยู่ (DeX = จอภายนอก) FloatingService เรียก setDisplayId ให้ตอนเริ่มทำงาน
+    // ไม่ตั้ง = จอหลัก (0) ถ้าไม่ใส่ displayId ให้ MotionEvent ระบบจะส่งทัชไปจอมือถือ (ทำให้จอมือถือเลื่อนตามเมาส์)
+    private static volatile int targetDisplayId = 0;
+    private static volatile Method setDisplayIdMethod = null;
+    private static volatile boolean setDisplayIdResolved = false;
+
+    public static void setDisplayId(int id) {
+        if (id == targetDisplayId) return;
+        // เปลี่ยนจอกลางทาง: ปล่อยนิ้วค้างเดิมกันค้างบนจอเก่า
+        try { releaseTouch(); } catch (Throwable ignored) {}
+        targetDisplayId = id;
+        Log.i(TAG, "target displayId=" + id);
+    }
+
+    public static int getDisplayId() {
+        return targetDisplayId;
+    }
+
+    // ใส่ displayId ให้ MotionEvent (InputEvent.setDisplayId เป็น hidden API เลยใช้ reflection)
+    private static void applyDisplayId(MotionEvent ev) {
+        final int id = targetDisplayId;
+        if (id == 0) return;
+        try {
+            if (!setDisplayIdResolved) {
+                try {
+                    Method m = InputEvent.class.getDeclaredMethod("setDisplayId", int.class);
+                    m.setAccessible(true);
+                    setDisplayIdMethod = m;
+                } catch (Throwable t) {
+                    Log.w(TAG, "InputEvent.setDisplayId not available: " + t);
+                }
+                setDisplayIdResolved = true;
+            }
+            Method m = setDisplayIdMethod;
+            if (m != null) m.invoke(ev, id);
+        } catch (Throwable t) {
+            Log.w(TAG, "applyDisplayId failed: " + rootCause(t));
+        }
+    }
+
     public static boolean isShizukuEnabled() {
         return shizukuEnabled;
     }
@@ -440,6 +480,9 @@ public class TouchSimulator {
                     0, 0, 1.0f, 1.0f,
                     touchDeviceId, 0, InputDevice.SOURCE_TOUCHSCREEN, 0
             );
+
+            // ส่งทัชไปจอที่เกมอยู่ (DeX) ไม่ใช่จอมือถือ
+            applyDisplayId(event);
 
             // ส่งเข้าคิว ให้เธรดส่ง event จัดการ (ไม่บล็อกตรงนี้)
             enqueue(event, finalAction == MotionEvent.ACTION_MOVE);
