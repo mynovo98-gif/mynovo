@@ -50,6 +50,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private WindowManager windowManager;
 
+    // ระบบรองรับ Samsung DeX / จอภายนอก: WindowManager ผูกกับจอที่เกมอยู่
+    private android.view.Display targetDisplay;
+    private Context displayContext;
+
     // ระบบจัดการพื้นหลังขณะเข้าโหมดแก้ไขตำแหน่งปุ่ม (Edit Mode)
     private FrameLayout editModeBackgroundView;
     private WindowManager.LayoutParams editBgParams;
@@ -156,8 +160,40 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     // ระบบแปลงหน่วย DP เป็น Pixel
     private int dpToPx(int dp) {
-        float density = getResources().getDisplayMetrics().density;
+        Context c = displayContext != null ? displayContext : this;
+        float density = c.getResources().getDisplayMetrics().density;
         return Math.round((float) dp * density);
+    }
+
+    // เลือกจอเป้าหมาย: ถ้ามีจอภายนอก (DeX) ใช้จอนั้น ไม่งั้นใช้จอหลัก
+    private android.view.Display findTargetDisplay() {
+        android.hardware.display.DisplayManager dm =
+                (android.hardware.display.DisplayManager) getSystemService(DISPLAY_SERVICE);
+        for (android.view.Display d : dm.getDisplays()) {
+            if (d.getDisplayId() != android.view.Display.DEFAULT_DISPLAY
+                    && (d.getFlags() & android.view.Display.FLAG_PRIVATE) == 0
+                    && d.getState() == android.view.Display.STATE_ON) {
+                return d;
+            }
+        }
+        return dm.getDisplay(android.view.Display.DEFAULT_DISPLAY);
+    }
+
+    private Context buildDisplayContext(android.view.Display d) {
+        Context c = createDisplayContext(d);
+        if (Build.VERSION.SDK_INT >= 30) {
+            try { return c.createWindowContext(overlayType(), null); } catch (Throwable ignored) {}
+        }
+        return c;
+    }
+
+    // ส่ง displayId ให้ TouchSimulator (ผ่าน reflection: ถ้ายังไม่มีเมธอด setDisplayId จะข้ามไปเฉยๆ ไม่พัง)
+    private void pushDisplayIdToSimulator(int id) {
+        try {
+            TouchSimulator.class.getMethod("setDisplayId", int.class).invoke(null, id);
+        } catch (Throwable t) {
+            Log.w("DEX", "TouchSimulator.setDisplayId not available: " + t);
+        }
     }
 
     // ระบบดึงข้อมูล Drawable Resource จากชื่อ
@@ -225,11 +261,17 @@ public class FloatingService extends Service implements MouseController.MouseEve
     public void onCreate() {
         super.onCreate();
         try {
-            windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
-            maxScreenWidth = getResources().getDisplayMetrics().widthPixels;
-            maxScreenHeight = getResources().getDisplayMetrics().heightPixels;
+            targetDisplay = findTargetDisplay();
+            displayContext = buildDisplayContext(targetDisplay);
+            windowManager = (WindowManager) displayContext.getSystemService(WINDOW_SERVICE);
+            int[] initSize = realScreenSize();
+            maxScreenWidth = initSize[0];
+            maxScreenHeight = initSize[1];
+            Log.i("DEX", "display=" + targetDisplay.getDisplayId()
+                    + " size=" + initSize[0] + "x" + initSize[1]);
 
             TouchSimulator.setContext(this);
+            pushDisplayIdToSimulator(targetDisplay.getDisplayId());
             loadSettings();
             startForegroundServiceForAndroid16();
 
@@ -1931,7 +1973,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             layout.addView(createSettingsLabel("ขนาดเมาส์จำลอง (Pointer Size)"));
             SeekBar sizeSeekBar = new SeekBar(this);
             sizeSeekBar.setMax(100);
-            int currentSizeDp = Math.round(cursorSize / getResources().getDisplayMetrics().density);
+            int currentSizeDp = Math.round(cursorSize / (float) dpToPx(1));
             int sizeProgress = (currentSizeDp - 20) * 2;
             sizeSeekBar.setProgress(Math.max(0, Math.min(100, sizeProgress)));
 
@@ -2814,17 +2856,20 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     new String[]{"sh", "-c", "dumpsys activity activities | grep -E 'ResumedActivity'"}, null, null});
             java.util.regex.Pattern pat = java.util.regex.Pattern.compile("u\\d+\\s+([A-Za-z0-9_.]+)/");
             String top = null, fallback = null;
+            boolean targetResumed = false;
             java.io.BufferedReader reader = new java.io.BufferedReader(
                     new java.io.InputStreamReader(proc.getInputStream()));
             String line;
             while ((line = reader.readLine()) != null) {
                 java.util.regex.Matcher m = pat.matcher(line);
                 if (!m.find()) continue;
+                if (!targetPackage.isEmpty() && targetPackage.equals(m.group(1))) targetResumed = true;
                 if (line.contains("topResumedActivity")) { if (top == null) top = m.group(1); }
                 else if (fallback == null) fallback = m.group(1);
             }
             try { reader.close(); } catch (Exception ignored) {}
             try { proc.waitFor(); } catch (Exception ignored) {}
+            if (targetResumed) return targetPackage; // DeX: เกมอยู่คนละจอกับแอปอื่น
             return top != null ? top : fallback;
         } catch (Throwable t) {
             return null;
@@ -2956,4 +3001,5 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 }
 
-  
+
+ 
