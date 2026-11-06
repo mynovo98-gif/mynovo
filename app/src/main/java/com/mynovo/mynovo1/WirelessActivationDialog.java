@@ -241,8 +241,19 @@ public class WirelessActivationDialog {
 
     // ---------- ปุ่ม PAIR ----------
 
+    // ตรวจ DeX แบบกว้างขึ้น: reflection ของ Samsung มักโดนบล็อก เลยเช็กหน้าต่างลอย/แยกจอด้วย
+    private boolean isDex() {
+        try {
+            if (PairingActivity.isDexMode(act)) return true;
+            if (Build.VERSION.SDK_INT >= 24 && act.isInMultiWindowMode()) return true;
+            String cfg = act.getResources().getConfiguration().toString().toLowerCase();
+            if (cfg.contains("freeform") || cfg.contains("desktopmodeenabled/1")) return true;
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
     private void onPairClicked() {
-        if (PairingActivity.isDexMode(act)) {
+        if (isDex()) {
             showPairingPage();
         } else {
             wa.startPairing();
