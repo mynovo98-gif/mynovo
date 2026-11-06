@@ -317,51 +317,48 @@ public class WirelessActivationDialog {
     private LinearLayout buildPairView() {
         LinearLayout root = new LinearLayout(act);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.WHITE);
+        root.setBackgroundColor(BG);
+        root.setPadding(dp(14), dp(10), dp(14), dp(14));
 
-        // แถบหัวสีส้ม (กดเพื่อกลับหน้าขั้นตอน)
-        TextView hd = new TextView(act);
-        hd.setText("\u2039  Activation");
-        hd.setTextColor(Color.WHITE);
-        hd.setTextSize(16f);
-        hd.setBackgroundColor(ORANGE);
+        // หัวข้อ + ปุ่มย้อนกลับ (สไตล์เดียวกับหน้าขั้นตอน)
+        LinearLayout hd = new LinearLayout(act);
+        hd.setOrientation(LinearLayout.HORIZONTAL);
         hd.setGravity(Gravity.CENTER_VERTICAL);
-        hd.setPadding(dp(16), 0, dp(16), 0);
-        hd.setOnClickListener(v -> showStepsPage());
-        root.addView(hd, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(52)));
+        hd.setPadding(dp(2), 0, 0, dp(10));
 
-        // จุดขั้นตอน
-        LinearLayout steps = new LinearLayout(act);
-        steps.setGravity(Gravity.CENTER);
-        steps.setPadding(0, dp(24), 0, dp(8));
-        steps.addView(dot(true));
-        steps.addView(dotLine());
-        steps.addView(dot(true));
-        steps.addView(dotLine());
-        steps.addView(dot(false));
-        root.addView(steps, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        TextView back = new TextView(act);
+        back.setText("\u2039");
+        back.setTextColor(Color.WHITE);
+        back.setTextSize(20);
+        back.setTypeface(Typeface.DEFAULT_BOLD);
+        back.setGravity(Gravity.CENTER);
+        back.setBackground(oval(BTN));
+        back.setOnClickListener(v -> showStepsPage());
+        hd.addView(back, new LinearLayout.LayoutParams(dp(30), dp(30)));
 
         TextView title = new TextView(act);
-        title.setText("Wireless debugging Pair & Activate");
-        title.setTextColor(Color.BLACK);
-        title.setTextSize(17f);
-        title.setTypeface(null, Typeface.BOLD);
-        title.setGravity(Gravity.CENTER);
-        title.setPadding(0, dp(4), 0, dp(20));
-        root.addView(title);
+        title.setText("Pair device");
+        title.setTextColor(Color.parseColor("#8BE9FD"));
+        title.setTextSize(20);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        tp.leftMargin = dp(12);
+        hd.addView(title, tp);
+        root.addView(hd);
 
-        // ช่องรหัส + ปุ่มสายฟ้า
+        // แถวช่องรหัส + ปุ่ม ⚡
         LinearLayout row = new LinearLayout(act);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(20), 0, dp(20), 0);
+        row.setBackgroundColor(ROW);
+        row.setPadding(dp(12), dp(6), dp(10), dp(6));
 
         codeInput = new EditText(act);
         codeInput.setHint("Pairing code");
-        codeInput.setTextColor(Color.BLACK);
-        codeInput.setHintTextColor(Color.GRAY);
+        codeInput.setTextColor(Color.WHITE);
+        codeInput.setHintTextColor(SUB);
+        codeInput.setBackground(null);
         codeInput.setInputType(InputType.TYPE_CLASS_NUMBER);
         codeInput.setFilters(new InputFilter[]{new InputFilter.LengthFilter(6)});
         codeInput.setSingleLine(true);
@@ -373,52 +370,23 @@ public class WirelessActivationDialog {
 
         TextView go = new TextView(act);
         go.setText("\u26A1");
-        go.setTextColor(ORANGE);
-        go.setTextSize(26f);
+        go.setTextColor(Color.WHITE);
+        go.setTextSize(18f);
         go.setGravity(Gravity.CENTER);
-        go.setPadding(dp(12), dp(4), dp(4), dp(4));
+        go.setBackground(pill(BTN));
         go.setOnClickListener(v -> submitCode());
-        row.addView(go);
-        root.addView(row, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(dp(56), dp(34));
+        gp.leftMargin = dp(8);
+        row.addView(go, gp);
+        root.addView(row, rowParams());
 
         pairStatus = new TextView(act);
-        pairStatus.setTextColor(Color.GRAY);
-        pairStatus.setTextSize(13f);
-        pairStatus.setPadding(dp(20), dp(10), dp(20), 0);
+        pairStatus.setTextColor(Color.parseColor("#FFD54F"));
+        pairStatus.setTextSize(12);
+        pairStatus.setPadding(dp(4), dp(8), dp(4), 0);
         root.addView(pairStatus);
 
-        TextView help = new TextView(act);
-        help.setText("Pair first and then activate.\n"
-                + "Settings is open beside this window.\n\n"
-                + "1. In Settings, open Developer options > Wireless debugging;\n"
-                + "2. Tap Pair device with pairing code;\n"
-                + "3. Type the six-digit code above, then tap the lightning button.");
-        help.setTextColor(ORANGE);
-        help.setTextSize(14f);
-        help.setLineSpacing(dp(3), 1f);
-        help.setPadding(dp(20), dp(24), dp(20), dp(20));
-        root.addView(help);
-
         return root;
-    }
-
-    private View dot(boolean filled) {
-        View v = new View(act);
-        GradientDrawable g = new GradientDrawable();
-        g.setShape(GradientDrawable.OVAL);
-        if (filled) g.setColor(ORANGE);
-        else { g.setColor(Color.WHITE); g.setStroke(dp(2), ORANGE); }
-        v.setBackground(g);
-        v.setLayoutParams(new LinearLayout.LayoutParams(dp(18), dp(18)));
-        return v;
-    }
-
-    private View dotLine() {
-        View v = new View(act);
-        v.setBackgroundColor(ORANGE);
-        v.setLayoutParams(new LinearLayout.LayoutParams(dp(60), dp(2)));
-        return v;
     }
 
     // ---------- ตัวช่วยเดิม ----------
