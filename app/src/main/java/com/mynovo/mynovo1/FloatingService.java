@@ -2740,6 +2740,16 @@ public class FloatingService extends Service implements MouseController.MouseEve
             try {
                 final String currentApp = getForegroundAppRobust();
 
+                // debug: ดูใน Logcat (แท็ก FLOATDBG) ว่าระบบเห็นแอปไหนเปิดอยู่ ทุก 2 วินาที
+                long dbgNow = android.os.SystemClock.uptimeMillis();
+                if (dbgNow - lastFgDebugLog >= 2000) {
+                    lastFgDebugLog = dbgNow;
+                    Log.i("FLOATDBG", "cur=" + currentApp + " src=" + fgSource
+                            + " target=" + targetPackage + " seen=" + targetSeen
+                            + " awayMs=" + (awaySince == 0 ? 0 : dbgNow - awaySince)
+                            + " open=" + openActivities.keySet());
+                }
+
                 final boolean nowForeground =
                         targetPackage.isEmpty() || targetPackage.equals(currentApp);
 
@@ -2906,6 +2916,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         return usage;
     }
 
+    private long lastFgDebugLog = 0;
     private String lastForegroundApp = "None";
     private String lastForegroundClass = "";
     private long lastUsageQueryTime = 0;
