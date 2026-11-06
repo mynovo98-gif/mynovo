@@ -122,6 +122,10 @@ public class PairingCodeOverlay {
         }
     }
 
+    public static boolean isShowing() {
+        return current != null && current.getParent() != null;
+    }
+
     public static void dismiss() {
         try {
             if (current != null && currentWm != null && current.getParent() != null) {
