@@ -54,6 +54,15 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private android.view.Display targetDisplay;
     private Context displayContext;
 
+    // ===== [ใหม่] ระบบตรวจจับการเปลี่ยนแปลงจอภาพ (DeX เชื่อมต่อ/ถอดออก) =====
+    // เดิม targetDisplay/windowManager ถูกเลือกครั้งเดียวตอน onCreate() เท่านั้น
+    // พอถอด DeX ออก จอที่ overlay ผูกอยู่จะหายไป ระบบจะทำลาย window ทุกตัวทิ้งเอง
+    // แต่ไม่มีใครสร้างใหม่บนจอหลักให้ -> แอปเลย "เล่นไม่ได้" หลังปิด DeX
+    // ตัว listener นี้จะคอยเช็คและสลับ overlay ไปอยู่จอที่ถูกต้องให้อัตโนมัติทั้งสองทิศทาง
+    private android.hardware.display.DisplayManager.DisplayListener displayListener;
+    private Runnable pendingDisplaySwitch = null;
+    private static final long DISPLAY_SWITCH_DEBOUNCE_MS = 700;
+
     // ระบบจัดการพื้นหลังขณะเข้าโหมดแก้ไขตำแหน่งปุ่ม (Edit Mode)
     private FrameLayout editModeBackgroundView;
     private WindowManager.LayoutParams editBgParams;
@@ -289,9 +298,134 @@ public class FloatingService extends Service implements MouseController.MouseEve
             monitorHandler = new Handler(monitorThread.getLooper());
 
             checkFirstTimeLaunch();
+
+            // ===== [ใหม่] เริ่มฟังการเปลี่ยนแปลงจอภาพ (ต่อ/ถอด DeX) =====
+            registerDisplayListener();
         } catch (Exception e) {
             e.printStackTrace();
         }
+    }
+
+    // ===== [ใหม่] ลงทะเบียนฟังเหตุการณ์จอภาพเพิ่ม/หาย/เปลี่ยน =====
+    private void registerDisplayListener() {
+        try {
+            android.hardware.display.DisplayManager dm =
+                    (android.hardware.display.DisplayManager) getSystemService(DISPLAY_SERVICE);
+            if (dm == null) return;
+            displayListener = new android.hardware.display.DisplayManager.DisplayListener() {
+                @Override public void onDisplayAdded(int displayId) { scheduleDisplayReevaluation(); }
+                @Override public void onDisplayRemoved(int displayId) { scheduleDisplayReevaluation(); }
+                @Override public void onDisplayChanged(int displayId) { scheduleDisplayReevaluation(); }
+            };
+            dm.registerDisplayListener(displayListener, handler);
+        } catch (Exception e) {
+            Log.w("DEX", "registerDisplayListener failed", e);
+        }
+    }
+
+    // ===== [ใหม่] หน่วงเวลาเล็กน้อยกันเหตุการณ์จอภาพยิงรัวตอนต่อ/ถอดสาย =====
+    private void scheduleDisplayReevaluation() {
+        if (destroyed) return;
+        if (pendingDisplaySwitch != null) handler.removeCallbacks(pendingDisplaySwitch);
+        pendingDisplaySwitch = () -> {
+            if (destroyed) return;
+            try {
+                android.view.Display best = findTargetDisplay();
+                if (best != null && (targetDisplay == null || best.getDisplayId() != targetDisplay.getDisplayId())) {
+                    rebuildOverlayForDisplay(best);
+                }
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+        };
+        handler.postDelayed(pendingDisplaySwitch, DISPLAY_SWITCH_DEBOUNCE_MS);
+    }
+
+    // ===== [ใหม่] ย้าย overlay ทั้งหมดไปอยู่บนจอใหม่ (ใช้ได้ทั้งตอน DeX ต่อเข้ามาและถอดออก) =====
+    private void rebuildOverlayForDisplay(android.view.Display newDisplay) {
+        if (destroyed || newDisplay == null) return;
+        if (targetDisplay != null && targetDisplay.getDisplayId() == newDisplay.getDisplayId()) return;
+
+        Log.w("DEX", "Switching overlay display -> " + newDisplay.getDisplayId());
+        try {
+            // บันทึกตำแหน่ง/ปุ่มปัจจุบันไว้ก่อน เผื่อจอเก่ายังลบ view ไม่ทัน
+            if (!targetPackage.isEmpty()) savePresetToCloud();
+
+            // ปิดสถานะชั่วคราวทั้งหมดก่อนรื้อ UI
+            if (dPadController != null) { dPadController.release(); dPadController = null; }
+            stopAllRapidTaps();
+            TouchSimulator.releaseTouch();
+            mouseLeftToken = 0;
+            if (isWaitingForKey) cancelKeyWait();
+            closeSubWindows();
+            closeButtonSettings();
+            closeWarningDialog();
+
+            // พยายามลบ view เก่าออกจากจอเดิม (ถ้าจอเดิมหายไปแล้วจะโยน exception เฉยๆ ไม่เป็นไร เพราะ system ลบให้แล้ว)
+            removeViewSafely(editModeBackgroundView);
+            removeViewSafely(floatingView);
+            removeViewSafely(menuView);
+            removeViewSafely(addMenuView);
+            removeViewSafely(iconSettingsView);
+            removeViewSafely(cloudView);
+            for (View btn : new ArrayList<>(mappingButtons)) removeViewSafely(btn);
+
+            mappingButtons.clear();
+            buttonKeyMap.clear();
+            buttonTextViewMap.clear();
+            buttonSizeDpMap.clear();
+            buttonAlphaMap.clear();
+            buttonSensXMap.clear();
+            buttonSensYMap.clear();
+            buttonHzMap.clear();
+            clearAllRapidData();
+
+            if (mouseController != null) {
+                mouseController.destroy();
+                mouseController = null;
+            }
+
+            // ผูกเข้ากับจอใหม่
+            targetDisplay = newDisplay;
+            displayContext = buildDisplayContext(targetDisplay);
+            windowManager = (WindowManager) displayContext.getSystemService(WINDOW_SERVICE);
+            int[] sz = realScreenSize();
+            maxScreenWidth = sz[0];
+            maxScreenHeight = sz[1];
+            pushDisplayIdToSimulator(targetDisplay.getDisplayId());
+
+            // สร้าง overlay ใหม่ทั้งหมดบนจอใหม่
+            createEditModeBackground();
+            createFloatingIcon();
+            createMenuWindow();
+            createAddMenuWindow();
+            createIconSettingsWindow();
+            createCloudWindow();
+
+            mouseController = new MouseController(this, windowManager, maxScreenWidth, maxScreenHeight,
+                    cursorSize, mouseSensitivity, this);
+
+            // โหลดปุ่ม mapping กลับมาวางตำแหน่งเดิมบนจอใหม่
+            if (!targetPackage.isEmpty()) {
+                handler.post(this::loadPresetFromCloud);
+            }
+
+            // ถ้าตอนนี้เกมเป้าหมายไม่ได้อยู่หน้าสุด ให้ซ่อน overlay ให้ตรงสถานะเดิม
+            if (!isTargetInForeground) {
+                handler.post(() -> applyForegroundChange(false));
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    // ===== [ใหม่] ลบ view อย่างปลอดภัยโดยไม่ทำให้แอปพัง แม้จอเดิมจะหายไปแล้ว =====
+    private void removeViewSafely(View v) {
+        try {
+            if (v != null && v.getParent() != null && windowManager != null) {
+                windowManager.removeView(v);
+            }
+        } catch (Exception ignored) {}
     }
 
     @Override
@@ -2737,21 +2871,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
         @Override
         public void run() {
             if (destroyed) return;
-            long nextDelayMs = 250;
             try {
                 final String currentApp = getForegroundAppRobust();
-                // เกมอยู่หน้า: ตรวจห่างลงเป็น 500ms (เกณฑ์ออกเกมคือ 3 วินาที ยังทันสบาย)
-                if (!targetPackage.isEmpty() && targetPackage.equals(currentApp)) nextDelayMs = 500;
-
-                // debug: ดูใน Logcat (แท็ก FLOATDBG) ว่าระบบเห็นแอปไหนเปิดอยู่ ทุก 2 วินาที
-                long dbgNow = android.os.SystemClock.uptimeMillis();
-                if (dbgNow - lastFgDebugLog >= 2000) {
-                    lastFgDebugLog = dbgNow;
-                    Log.i("FLOATDBG", "cur=" + currentApp + " src=" + fgSource
-                            + " target=" + targetPackage + " seen=" + targetSeen
-                            + " awayMs=" + (awaySince == 0 ? 0 : dbgNow - awaySince)
-                            + " open=" + openActivities.keySet());
-                }
 
                 final boolean nowForeground =
                         targetPackage.isEmpty() || targetPackage.equals(currentApp);
@@ -2794,7 +2915,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     });
                 }
             } catch (Exception e) {}
-            if (isChecking && !destroyed && monitorHandler != null) monitorHandler.postDelayed(this, nextDelayMs);
+            if (isChecking && !destroyed && monitorHandler != null) monitorHandler.postDelayed(this, 250);
         }
     };
 
@@ -2900,12 +3021,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         long now = android.os.SystemClock.uptimeMillis();
         if (!usage.equals(prevUsage)) { prevUsage = usage; usageChangedAt = now; }
 
-        // เกมอยู่หน้าอยู่แล้ว: ไม่ต้องยืนยันด้วย dumpsys (คำสั่งนี้หนักและล็อกระบบ ทำให้เมาส์หน่วงเป็นช่วงๆ ทุก 2 วินาที)
-        if (!targetPackage.isEmpty() && targetPackage.equals(usage)) {
-            fgSource = "usage";
-            return usage;
-        }
-
         if (!shizukuBusy && now - lastShizukuCheck >= 2000) {
             lastShizukuCheck = now;
             shizukuBusy = true;
@@ -2925,7 +3040,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         return usage;
     }
 
-    private long lastFgDebugLog = 0;
     private String lastForegroundApp = "None";
     private String lastForegroundClass = "";
     private long lastUsageQueryTime = 0;
@@ -2972,6 +3086,16 @@ public class FloatingService extends Service implements MouseController.MouseEve
     public void onDestroy() {
         destroyed = true;
         isChecking = false;
+
+        // ===== [ใหม่] เลิกฟังเหตุการณ์จอภาพและยกเลิกงานที่รอ debounce อยู่ =====
+        try {
+            if (pendingDisplaySwitch != null) handler.removeCallbacks(pendingDisplaySwitch);
+            if (displayListener != null) {
+                android.hardware.display.DisplayManager dm =
+                        (android.hardware.display.DisplayManager) getSystemService(DISPLAY_SERVICE);
+                if (dm != null) dm.unregisterDisplayListener(displayListener);
+            }
+        } catch (Exception ignored) {}
 
         if (killOnDestroy) {
             final int pid = android.os.Process.myPid();
@@ -3032,5 +3156,3 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 }
 
-
- 
