@@ -2737,8 +2737,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
         @Override
         public void run() {
             if (destroyed) return;
+            long nextDelayMs = 250;
             try {
                 final String currentApp = getForegroundAppRobust();
+                // เกมอยู่หน้า: ตรวจห่างลงเป็น 500ms (เกณฑ์ออกเกมคือ 3 วินาที ยังทันสบาย)
+                if (!targetPackage.isEmpty() && targetPackage.equals(currentApp)) nextDelayMs = 500;
 
                 // debug: ดูใน Logcat (แท็ก FLOATDBG) ว่าระบบเห็นแอปไหนเปิดอยู่ ทุก 2 วินาที
                 long dbgNow = android.os.SystemClock.uptimeMillis();
@@ -2791,7 +2794,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     });
                 }
             } catch (Exception e) {}
-            if (isChecking && !destroyed && monitorHandler != null) monitorHandler.postDelayed(this, 250);
+            if (isChecking && !destroyed && monitorHandler != null) monitorHandler.postDelayed(this, nextDelayMs);
         }
     };
 
@@ -2896,6 +2899,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
         String usage = getForegroundApp();
         long now = android.os.SystemClock.uptimeMillis();
         if (!usage.equals(prevUsage)) { prevUsage = usage; usageChangedAt = now; }
+
+        // เกมอยู่หน้าอยู่แล้ว: ไม่ต้องยืนยันด้วย dumpsys (คำสั่งนี้หนักและล็อกระบบ ทำให้เมาส์หน่วงเป็นช่วงๆ ทุก 2 วินาที)
+        if (!targetPackage.isEmpty() && targetPackage.equals(usage)) {
+            fgSource = "usage";
+            return usage;
+        }
 
         if (!shizukuBusy && now - lastShizukuCheck >= 2000) {
             lastShizukuCheck = now;
@@ -3023,7 +3032,5 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 }
 
-
- 
 
  
