@@ -141,6 +141,15 @@ public class MouseController {
     private boolean pressing = false;
     // คลิกขวากำลังถูกกดอยู่ (กัน onRightClick ถูกเรียกซ้ำจาก DOWN + BUTTON_PRESS ของการคลิกครั้งเดียว)
     private boolean rightDown = false;
+
+    // [เพิ่ม] นิ้วหลอกตัวที่ 3 แปะนิ่งตลอดช่วงล็อคเมาส์ (โหมดมุมมอง)
+    // เหตุผล: บางเกมตีความ "2 นิ้วพร้อมกัน (ยิง + ลากมุมมอง) โดยนิ้วหนึ่งนิ่ง อีกนิ้วลาก"
+    // เป็นท่า pinch/rotate แทนที่จะมองกล้องปกติ ปล่อย MOVE ไม่ขึ้น ถ้ามีนิ้วที่ 3 (เช่นเดินด้วย)
+    // เกมจะหลุดเงื่อนไข 2-finger gesture แล้วอ่านนิ้วแยกกันตามปกติ กล้องเลยขึ้น
+    // เราเลยแปะนิ้วหลอกตัวที่ 3 ไว้นิ่งๆ ตลอดเวลาที่ล็อคเมาส์ ให้มีนิ้วครบ 3 เสมอไม่ว่าจะเดินอยู่หรือไม่
+    private static final int ANCHOR_POINTER_ID = 4;
+    private long anchorToken = 0;
+
     // เก็บเป็น double กันค่าสะสมถูกปัดทิ้งเมื่อนิ้วเสมือนลอยไกลมาก (float ละเอียดลดลงตามขนาดตัวเลข)
     private double viewX = 0.0;
     private double viewY = 0.0;
@@ -409,6 +418,12 @@ public class MouseController {
                 TouchSimulator.simulateUp(mouseMoveToken, 2, Math.round((float) (viewX / sx)), Math.round((float) (viewY / sy)));
                 mouseMoveToken = 0;
             }
+            // [เพิ่ม] ปล่อยนิ้วหลอกด้วย เดี๋ยวค้างตำแหน่งเก่า (ครั้งหน้าเข้าโหมดมุมมองใหม่จะ DOWN ให้เอง)
+            if (anchorToken != 0) {
+                TouchSimulator.simulateUp(anchorToken, ANCHOR_POINTER_ID,
+                        Math.round((float) (viewX / sx)), Math.round((float) (viewY / sy)));
+                anchorToken = 0;
+            }
         } catch (Exception ignored) {}
     }
 
@@ -595,6 +610,13 @@ public class MouseController {
                         viewX = hasCustomTarget ? targetBtnX : maxScreenWidth * 0.75f;
                         viewY = hasCustomTarget ? targetBtnY : maxScreenHeight * 0.5f;
                         mouseMoveToken = TouchSimulator.simulateDown(2, Math.round((float) viewX), Math.round((float) viewY));
+                    }
+
+                    // [เพิ่ม] กันเหนียวเช่นเดียวกัน: ถ้านิ้วหลอกหลุดไปด้วยเหตุผลใดก็ตาม ให้แปะกลับที่จุดเริ่ม
+                    if (anchorToken == 0 || !TouchSimulator.isPointerDown(ANCHOR_POINTER_ID)) {
+                        float ax = hasCustomTarget ? targetBtnX : maxScreenWidth * 0.75f;
+                        float ay = hasCustomTarget ? targetBtnY : maxScreenHeight * 0.5f;
+                        anchorToken = TouchSimulator.simulateDown(ANCHOR_POINTER_ID, Math.round(ax), Math.round(ay));
                     }
 
                     // กันเหวี่ยงแรงเกินจนพิกัดกระโดดไกลในเฟรมเดียว (อาการ "ล็อค"/สะบัดกลับตอนหันไว)
@@ -787,6 +809,13 @@ public class MouseController {
                 viewY = hasCustomTarget ? targetBtnY : maxScreenHeight * 0.5f;
 
                 mouseMoveToken = TouchSimulator.simulateDown(2, Math.round((float) viewX), Math.round((float) viewY));
+
+                // [เพิ่ม] แปะนิ้วหลอกตัวที่ 3 นิ่งๆ ที่จุดเดียวกับจุดเริ่มมุมมอง
+                // ให้มีนิ้วครบ 3 เสมอตลอดช่วงล็อคเมาส์ (กันเกมตีความ "ยิง+ลากมุมมอง" (2 นิ้ว) เป็นท่า pinch/rotate)
+                if (anchorToken == 0) {
+                    anchorToken = TouchSimulator.simulateDown(ANCHOR_POINTER_ID,
+                            Math.round((float) viewX), Math.round((float) viewY));
+                }
             }
 
             // แก้ช้า: แค่ซ่อนเคอร์เซอร์ ไม่ลบ view ทิ้ง (ครั้งหน้าไม่ต้องสร้าง/โหลดรูปใหม่)
@@ -797,6 +826,12 @@ public class MouseController {
             if (wasMouseMode && mouseMoveToken != 0) {
                 TouchSimulator.simulateUp(mouseMoveToken, 2, Math.round((float) viewX), Math.round((float) viewY));
                 mouseMoveToken = 0;
+            }
+            // [เพิ่ม] ปล่อยนิ้วหลอกตอนออกจากโหมดล็อคเมาส์
+            if (wasMouseMode && anchorToken != 0) {
+                TouchSimulator.simulateUp(anchorToken, ANCHOR_POINTER_ID,
+                        Math.round((float) viewX), Math.round((float) viewY));
+                anchorToken = 0;
             }
 
             // ปลดล็อคเมาส์ -> เคอร์เซอร์กลับมาอยู่กลางจอ
@@ -890,6 +925,11 @@ public class MouseController {
             TouchSimulator.simulateUp(mouseMoveToken, 2, Math.round((float) viewX), Math.round((float) viewY));
             mouseMoveToken = 0;
         }
+        // [เพิ่ม] ปล่อยนิ้วหลอกคู่กันทุกครั้งที่ปล่อยนิ้วมุมมอง
+        if (anchorToken != 0) {
+            TouchSimulator.simulateUp(anchorToken, ANCHOR_POINTER_ID, Math.round((float) viewX), Math.round((float) viewY));
+            anchorToken = 0;
+        }
     }
 
     public void updateSensitivity(float sensitivity) {
@@ -914,6 +954,7 @@ public class MouseController {
         injectScheduled = false;
         // ไม่ inject UP ตรงนี้ (กัน main thread ค้างตอนปิด) FloatingService จะ CANCEL ทุกนิ้วให้เอง
         mouseMoveToken = 0;
+        anchorToken = 0; // [เพิ่ม] เคลียร์ไว้กันค้าง (ไม่ inject UP ด้วยเหตุผลเดียวกับ mouseMoveToken ข้างบน)
         try {
             if (mouseLockView != null) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
