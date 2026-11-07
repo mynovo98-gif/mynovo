@@ -2386,7 +2386,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private void toggleMenu() {
-        if (isMenuShown) {
             menuView.setVisibility(View.GONE);
             closeSubWindows();
             isMenuShown = false;
@@ -2440,6 +2439,18 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 int rangeX = Math.max(1, scr[0] - containerSize);
                 int rangeY = Math.max(1, scr[1] - containerSize);
                 actualX = Math.max(0, actualX % rangeX);
+                actualY = Math.max(0, actualY % rangeY);
+            }
+            btnParams.x = actualX;
+            btnParams.y = actualY;
+
+            if (type.equals("DPAD")) {
+                ImageView dpadImgView = new ImageView(this);
+                int dpadResId = getDrawableId("ic_dpad_blue", 0);
+                if (dpadResId != 0) {
+                    dpadImgView.setImageResource(dpadResId);
+                } else {
+                    GradientDrawable circleBg = new GradientDrawable();
                     circleBg.setShape(GradientDrawable.OVAL);
                     circleBg.setColor(Color.parseColor("#4D000000"));
                     circleBg.setStroke(dpToPx(1), Color.WHITE);
@@ -2500,36 +2511,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             FrameLayout.LayoutParams mainParams = new FrameLayout.LayoutParams(mainSize, mainSize);
             mainParams.gravity = Gravity.CENTER;
             mapBtn.setLayoutParams(mainParams);
-            mapBtnContainer.addView(mapBtn);
-
-            buttonTextViewMap.put(mapBtnContainer, mapBtn);
-
-            ImageView btnClose = new ImageView(this);
-            btnClose.setImageResource(getDrawableId("ic_close", android.R.drawable.ic_menu_close_clear_cancel));
-            btnClose.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            btnClose.setTag("BTN_CLOSE");
-            btnClose.setVisibility(isEditModeActive() ? View.VISIBLE : View.GONE);
-            FrameLayout.LayoutParams closeParams = new FrameLayout.LayoutParams(subSize, subSize);
-            closeParams.gravity = Gravity.TOP | Gravity.END;
-            btnClose.setLayoutParams(closeParams);
-            btnClose.setClickable(true); btnClose.setFocusable(true);
-            btnClose.setOnClickListener(v -> {
-                try {
-                    if (pendingMappingButton == mapBtnContainer) cancelKeyWait();
-                    if ("DPAD".equals(mapBtnContainer.getTag())) {
-                        if (dPadController != null) dPadController.release();
-                        dPadController = null;
-                    }
-                    removeRapidData(mapBtnContainer);
-                    windowManager.removeView(mapBtnContainer);
-                    mappingButtons.remove(mapBtnContainer);
-                    buttonKeyMap.remove(mapBtnContainer);
-                    buttonTextViewMap.remove(mapBtnContainer);
-                    buttonSizeDpMap.remove(mapBtnContainer);
-                    buttonAlphaMap.remove(mapBtnContainer);
-                    buttonSensXMap.remove(mapBtnContainer);
-                    buttonSensYMap.remove(mapBtnContainer);
-                    buttonHzMap.remove(mapBtnContainer);
                     savePresetToCloud();
                 } catch (Exception ignored) {}
             });
@@ -2552,16 +2533,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                             initialTouchX = event.getRawX(); initialTouchY = event.getRawY();
                             isMoved = false;
                             handledAsDouble = false;
-
-                            long downNow = android.os.SystemClock.uptimeMillis();
-                            if (lastTapTime != 0 && downNow - lastTapTime < DOUBLE_CLICK_TIME_DELTA) {
-                                lastTapTime = 0;
-                                handledAsDouble = true;
-                                if (isWaitingForKey) cancelKeyWait();
-                                openButtonSettings(mapBtnContainer);
-                            }
-                            return true;
-                        }
 
                         case MotionEvent.ACTION_MOVE: {
                             if (handledAsDouble) return true;
@@ -2586,20 +2557,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                                 lastTapTime = android.os.SystemClock.uptimeMillis();
                                 if (!"DPAD".equals(mapBtnContainer.getTag())) startKeyWait(mapBtnContainer);
                             }
-                            return true;
-                        }
-                    }
-                    return false;
-                }
-            });
-
-            windowManager.addView(mapBtnContainer, btnParams);
-            bringCursorToFront();
-            mappingButtons.add(mapBtnContainer);
-            if (!isTargetInForeground) mapBtnContainer.setVisibility(View.GONE);
-            
-            if ("FIRE".equals(type) && savedKey == -1) {
-                savedKey = makeKeyId(60001, 0);
             }
 
             if (savedKey != -1) {
@@ -2624,106 +2581,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 lp.y += (lp.height - total) / 2;
                 lp.width = total;
                 lp.height = total;
-                windowManager.updateViewLayout(container, lp);
-            }
-            TextView tv = buttonTextViewMap.get(container);
-            if (tv != null) {
-                android.view.ViewGroup.LayoutParams p = tv.getLayoutParams();
-                p.width = main;
-                p.height = main;
-                tv.setLayoutParams(p);
-            }
-            buttonSizeDpMap.put(container, sizeDp);
-        } catch (Exception ignored) {}
-    }
-
-    private void applyGlobalButtonSize(int dp) {
-        globalBtnSizeDp = dp;
-        for (View b : new ArrayList<>(mappingButtons)) {
-            if (b == null || "DPAD".equals(b.getTag())) continue;
-            applyButtonSize(b, dp);
-        }
-    }
-
-    private void applyButtonAlpha(View container, float a) {
-        try {
-            container.setAlpha(a);
-            buttonAlphaMap.put(container, a);
-        } catch (Exception ignored) {}
-    }
-
-    private void applyGlobalButtonAlpha(float a) {
-        globalBtnAlpha = Math.max(0.1f, Math.min(1.0f, a));
-        for (View b : new ArrayList<>(mappingButtons)) {
-            if (b == null) continue;
-            applyButtonAlpha(b, globalBtnAlpha);
-        }
-    }
-
-    private android.widget.ScrollView makeCappedScrollView(final int reservePx) {
-        android.widget.ScrollView sv = new android.widget.ScrollView(this) {
-            @Override
-            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-                int maxH = Math.max(dpToPx(120), realScreenSize()[1] - reservePx);
-                super.onMeasure(widthMeasureSpec,
-                        View.MeasureSpec.makeMeasureSpec(maxH, View.MeasureSpec.AT_MOST));
-            }
-        };
-        sv.setFillViewport(false);
-        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        return sv;
-    }
-
-    private String buttonTypeName(String type) {
-        if ("DPAD".equals(type)) return "จอยสติ๊ก";
-        if ("HIDE_MOUSE".equals(type)) return "มุมมอง";
-        if ("RAPID_FIRE".equals(type)) return "แตะซ้ำ";
-        if ("MOUSE_LOCK".equals(type)) return "ล็อกเมาส์";
-        if ("SWIPE".equals(type)) return "ปัด";
-        if ("ZOOM".equals(type)) return "ซูม";
-        if ("FIRE".equals(type)) return "ยิง";
-        return "แตะ";
-    }
-
-    private void closeButtonSettings() {
-        try {
-            if (buttonSettingsView != null && buttonSettingsView.getParent() != null) {
-                windowManager.removeView(buttonSettingsView);
-            }
-        } catch (Exception ignored) {}
-        buttonSettingsView = null;
-    }
-
-    // ระบบหน้าต่างตั้งค่าปุ่มรายตัว (Button Settings Window)
-    private void openButtonSettings(final View container) {
-        if (destroyed || container == null) return;
-        closeButtonSettings();
-        try {
-            final boolean isDpad = "DPAD".equals(container.getTag());
-            final String type = container.getTag() != null ? container.getTag().toString() : "NORMAL";
-
-            final LinearLayout outer = new LinearLayout(this);
-            outer.setOrientation(LinearLayout.VERTICAL);
-            outer.setPadding(dpToPx(24), dpToPx(14), dpToPx(24), dpToPx(20));
-
-            int bgRes = getDrawableId("bg_settings", 0);
-            if (bgRes != 0) {
-                outer.setBackgroundResource(bgRes);
-            } else {
-                GradientDrawable bg = new GradientDrawable();
-                bg.setColor(Color.parseColor("#1B1E2E"));
-                bg.setCornerRadius(dpToPx(16));
-                bg.setStroke(dpToPx(2), Color.parseColor("#44496B"));
-                outer.setBackground(bg);
-            }
-
-            TextView tvTitle = new TextView(this);
-            tvTitle.setText("ตั้งค่าปุ่ม (Button Settings)");
-            tvTitle.setTextColor(Color.WHITE);
-            tvTitle.setTextSize(18f);
-            tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
-            tvTitle.setGravity(Gravity.CENTER);
-            tvTitle.setPadding(0, 0, 0, dpToPx(4));
             outer.addView(tvTitle);
 
             Integer keyId = buttonKeyMap.get(container);
@@ -2750,13 +2607,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if ("HIDE_MOUSE".equals(type)) {
                 addSensRow(layout, container, true);
                 addSensRow(layout, container, false);
-                addHzRow(layout, container);
-            }
-
-            if ("RAPID_FIRE".equals(type)) {
-                Integer r = buttonRateMap.get(container);
-                addIntRow(layout, "ความเร็วแตะ (ครั้ง/วิ): ", 1, 30, r != null ? r : 10,
-                        v -> buttonRateMap.put(container, v));
                 Integer p = buttonPressMsMap.get(container);
                 addIntRow(layout, "เวลากดต่อครั้ง (ms): ", 16, 100, p != null ? p : 25,
                         v -> buttonPressMsMap.put(container, v));
@@ -2781,9 +2631,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             buttonSettingsParams = new WindowManager.LayoutParams(
                     dpToPx(360), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
-            buttonSettingsParams.gravity = Gravity.CENTER;
-
-            buttonSettingsView = outer;
             windowManager.addView(buttonSettingsView, buttonSettingsParams);
             bringCursorToFront();
             updateEditModeUI();
@@ -2807,64 +2654,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (p == null) continue;
 
                 JSONObject obj = new JSONObject();
-                obj.put("x", p.x);
-                obj.put("y", p.y);
-                obj.put("type", btn.getTag() != null ? btn.getTag().toString() : "NORMAL");
-                Integer kc = buttonKeyMap.get(btn);
-                obj.put("key", kc != null ? kc : -1);
-                Integer sz = buttonSizeDpMap.get(btn);
-                if (sz != null) obj.put("size", sz);
-                Float sxv = buttonSensXMap.get(btn);
-                if (sxv != null) obj.put("sx", (double) sxv);
-                Float syv = buttonSensYMap.get(btn);
-                if (syv != null) obj.put("sy", (double) syv);
-                Integer hzv = buttonHzMap.get(btn);
-                if (hzv != null) obj.put("hz", (int) hzv);
-                Integer rr = buttonRateMap.get(btn);
-                if (rr != null) obj.put("rate", (int) rr);
-                Integer pp = buttonPressMsMap.get(btn);
-                if (pp != null) obj.put("pms", (int) pp);
-                jsonArray.put(obj);
-            }
-            json = jsonArray.toString();
-        } catch (Exception e) {
-            return;
-        }
-        try {
-            SharedPreferences prefs = getSharedPreferences("MynovoMappingPrefs", MODE_PRIVATE);
-            prefs.edit()
-                    .putString(key, json)
-                    .putString(key + "_size", (int) maxScreenWidth + "," + (int) maxScreenHeight)
-                    .apply();
-        } catch (Exception ignored) {}
-    }
-
-    // ระบบโหลดพรีเซ็ตจาก SharedPreferences
-    // [แก้ไข] โหลดตามคีย์ของจอปัจจุบัน ถ้ายังไม่เคยบันทึกบนจอนี้ ให้ดึงของอีกจอมาย่อ/ขยายตามขนาดจอ
-    private void loadPresetFromCloud() {
-        handler.post(() -> {
-            if (destroyed) return;
-            batchLoading = true;
-            try {
-                stopAllRapidTaps();
-                for (View btn : mappingButtons) {
-                    try { windowManager.removeView(btn); } catch (Exception ignored) {}
-                }
-                mappingButtons.clear();
-                buttonKeyMap.clear();
-                buttonTextViewMap.clear();
-                buttonSizeDpMap.clear();
-                buttonAlphaMap.clear();
-                buttonSensXMap.clear();
-                buttonSensYMap.clear();
-                buttonHzMap.clear();
-                clearAllRapidData();
-                if (dPadController != null) dPadController.release();
-                dPadController = null;
-
-                SharedPreferences prefs = getSharedPreferences("MynovoMappingPrefs", MODE_PRIVATE);
-                boolean ext = onExternalDisplay();
-                String jsonStr = prefs.getString(presetKey(ext), "");
                 float scaleX = 1f, scaleY = 1f;
 
                 if (jsonStr.isEmpty()) {
@@ -2889,86 +2678,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (!jsonStr.isEmpty()) {
                     JSONArray jsonArray = new JSONArray(jsonStr);
                     for (int i = 0; i < jsonArray.length(); i++) {
-                        JSONObject obj = jsonArray.getJSONObject(i);
-                        int x = Math.round(obj.getInt("x") * scaleX);
-                        int y = Math.round(obj.getInt("y") * scaleY);
-                        String type = obj.has("type") ? obj.getString("type") : "NORMAL";
-                        int key = obj.has("key") ? obj.getInt("key") : -1;
-                        if ("FIRE".equals(type) && key == -1) {
-                            key = makeKeyId(60001, 0);
-                        }
-                        int before = mappingButtons.size();
-                        addNewMappingButton(type, x, y, false, key, false);
-                        if (mappingButtons.size() > before) {
-                            View added = mappingButtons.get(mappingButtons.size() - 1);
-                            if (obj.has("sx")) buttonSensXMap.put(added, (float) obj.getDouble("sx"));
-                            if (obj.has("sy")) buttonSensYMap.put(added, (float) obj.getDouble("sy"));
-                            if (obj.has("hz")) buttonHzMap.put(added, obj.getInt("hz"));
-                            if (obj.has("rate")) buttonRateMap.put(added, obj.getInt("rate"));
-                            if (obj.has("pms")) buttonPressMsMap.put(added, obj.getInt("pms"));
-                        }
-                    }
-                }
-            } catch (Exception ignored) {
-            } finally {
-                batchLoading = false;
-            }
-            bringCursorToFront();
-            updateEditModeUI();
-        });
-    }
-
-    private void startAppMonitor() {
-        if (isChecking || monitorHandler == null) return;
-        isChecking = true;
-        monitorHandler.post(checkAppRunnable);
-        handler.removeCallbacks(focusGuardRunnable);
-        handler.post(focusGuardRunnable);
-    }
-
-    // ระบบตรวจสอบเกมเป้าหมายที่กำลังรันอยู่เบื้องหลัง (App Monitor)
-    private Runnable checkAppRunnable = new Runnable() {
-        @Override
-        public void run() {
-            if (destroyed) return;
-            try {
-                final String currentApp = getForegroundAppRobust();
-
-                final boolean nowForeground =
-                        targetPackage.isEmpty() || targetPackage.equals(currentApp);
-
-                // ===== [แก้ไข] ถ้าเกมอยู่คนละจอกับที่ overlay ผูกอยู่ ให้ย้ายตาม =====
-                if (gameDisplayId >= 0) {
-                    handler.post(() -> {
-                        if (destroyed || targetDisplay == null || pendingDisplaySwitch != null) return;
-                        android.view.Display want = findTargetDisplay();
-                        if (want != null && want.getDisplayId() != targetDisplay.getDisplayId()) {
-                            Log.w("DEX", "game on display=" + gameDisplayId
-                                    + " overlay on=" + targetDisplay.getDisplayId() + " -> reschedule");
-                            scheduleDisplayReevaluation();
-                        }
-                    });
-                }
-
-                if (!targetPackage.isEmpty()) {
-                    if (targetPackage.equals(currentApp)) {
-                        targetSeen = true;
-                        ownAppCount = 0;
-                        awaySince = 0;
-                    } else if (targetSeen) {
-                        long nowMs = android.os.SystemClock.uptimeMillis();
-                        if (awaySince == 0) awaySince = n owMs;
-                        boolean inOwnApp = getPackageName().equals(currentApp);
-                        ownAppCount = inOwnApp ? ownAppCount + 1 : 0;
-                        boolean stopNow = false;
-                        if (inOwnApp && ownAppCount >= 2) {
-                            stopNow = true;
-                        } else if (!inOwnApp && nowMs - awaySince >= AWAY_STOP_MS) {
-                            killOnDestroy = true;
-                            stopNow = true;
-                        }
-                        if (stopNow) {
-                            Log.w("FLOAT", "AUTO-STOP cur=" + currentApp
                                     + " target=" + targetPackage
                                     + " inOwn=" + inOwnApp
                                     + " src=" + fgSource
@@ -2992,78 +2701,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
     };
 
-    private void applyForegroundChange(boolean nowForeground) {
-        boolean prevForeground = isTargetInForeground;
-        isTargetInForeground = nowForeground;
-
-        if (!prevForeground && nowForeground) {
-            activeTouchPointers.clear();
-            TouchSimulator.releaseTouch();
-            mouseLeftToken = 0;
-        }
-
-        if (floatingView == null) return;
-
-        if (nowForeground) {
-            if (!isEditModeActive() && floatingView.getVisibility() != View.VISIBLE) {
-                floatingView.setVisibility(View.VISIBLE);
-            }
-            // คืนปุ่มเสมอ ไม่ผูกกับสถานะของ floatingView
-            for (View btn : mappingButtons) btn.setVisibility(View.VISIBLE);
-            if (mouseController != null) mouseController.resume();
-        } else {
-            if (dPadController != null) dPadController.release();
-            stopAllRapidTaps();
-            TouchSimulator.releaseTouch();
-            mouseLeftToken = 0;
-            for (Runnable r : rapidFireRunnables.values()) handler.removeCallbacks(r);
-            rapidFireRunnables.clear();
-            activeTouchPointers.clear();
-
-            if (isTypingMode) setTypingMode(false);
-
-            if (mouseController != null) {
-                mouseController.pause();
-                isMouseMode = false;
-            }
-
-            if (menuView != null) menuView.setVisibility(View.GONE);
-            closeSubWindows();
-            updateEditModeUI();
-            for (View btn : mappingButtons) btn.setVisibility(View.GONE);
-            floatingView.setVisibility(View.GONE); // ซ่อนไอคอนลอยด้วย ให้สมมาตรกับกิ่ง foreground
-        }
-    }
-
-    private Runnable focusGuardRunnable = new Runnable() {
-        @Override
-        public void run() {
-            if (destroyed) return;
-            try {
-                if (isTargetInForeground && !isEditModeActive() && mouseController != null) {
-                    mouseController.checkAndRegainFocus();
-                }
-            } catch (Exception ignored) {}
-            if (isChecking && !destroyed) handler.postDelayed(this, 400);
-        }
-    };
-
-    private java.lang.reflect.Method shizukuNewProcess = null;
-    private long lastShizukuCheck = 0;
-    private String fgSource = "usage";
-
-    // ===== [แก้ไข] อ่านทั้งแอปหน้าสุด และ "จอ" ที่เกมเป้าหมายเปิดอยู่ =====
-    // - บรรทัดสรุปรวม (topResumedActivity / mLastResumed) ไม่อยู่ใน Display section ใด ห้ามใช้ระบุจอ
-    // - เกมอยู่จอมือถือ (display 0) -> ยึดจอมือถือทันที
-    // - เกมอยู่จอนอกจริงๆ -> ต้องเจอตรงกัน 2 รอบติดถึงจะย้าย (กันค่ากระตุก)
-    private String getTopAppViaShizuku() {
-        try {
-            if (!Shizuku.pingBinder()) return null;
-            if (shizukuNewProcess == null) {
-                shizukuNewProcess = Shizuku.class.getDeclaredMethod("newProcess", String[].class, String[].class, String.class);
-                shizukuNewProcess.setAccessible(true);
-            }
-            Process proc = (Process) shizukuNewProcess.invoke(null, new Object[]{
                     new String[]{"sh", "-c", "dumpsys activity activities | grep -E 'Display #|ResumedActivity'"}, null, null});
             java.util.regex.Pattern pat = java.util.regex.Pattern.compile("u\\d+\\s+([A-Za-z0-9_.]+)/");
             java.util.regex.Pattern dispPat = java.util.regex.Pattern.compile("Display #(\\d+)");
@@ -3087,69 +2724,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 // บรรทัดสรุปรวม (ไม่ได้อยู่ใน Display section ของจอใดจอหนึ่ง) ห้ามใช้ระบุจอ
                 boolean isGlobalLine = line.contains("topResumedActivity") || line.contains("mLastResumed");
 
-                if (!targetPackage.isEmpty() && targetPackage.equals(m.group(1))) {
-                    targetResumed = true;
-                    if (!isGlobalLine && curDisplay >= 0) {
-                        if (curDisplay == android.view.Display.DEFAULT_DISPLAY) onDefault = true;
-                        else otherId = curDisplay;
-                    }
-                }
-                if (line.contains("topResumedActivity")) { if (top == null) top = m.group(1); }
-                else if (fallback == null) fallback = m.group(1);
-            }
-            try { reader.close(); } catch (Exception ignored) {}
-            try { proc.waitFor(); } catch (Exception ignored) {}
-
-            if (targetResumed) {
-                if (onDefault) {
-                    // เกมอยู่บนมือถือ -> ยึดจอมือถือทันที
-                    pendingExtId = -1; pendingExtCount = 0;
-                    if (gameDisplayId != android.view.Display.DEFAULT_DISPLAY) {
-                        Log.i("DEX", "game display detected = 0 (phone)");
-                        gameDisplayId = android.view.Display.DEFAULT_DISPLAY;
-                    }
-                } else if (otherId > 0) {
-                    // เกมอยู่บนจอนอกจริงๆ ต้องเจอตรงกัน 2 รอบติดถึงจะย้าย
-                    if (otherId == gameDisplayId) {
-                        pendingExtId = -1; pendingExtCount = 0;
-                    } else {
-                        if (pendingExtId == otherId) pendingExtCount++;
-                        else { pendingExtId = otherId; pendingExtCount = 1; }
-                        if (pendingExtCount >= 2) {
-                            Log.i("DEX", "game display detected = " + otherId + " (external)");
-                            gameDisplayId = otherId;
-                            pendingExtId = -1; pendingExtCount = 0;
-                        }
-                    }
-                }
-                return targetPackage;
-            }
-            return top != null ? top : fallback;
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
-    private volatile String shizukuTopApp = null;
-    private volatile long shizukuAt = 0;
-    private volatile boolean shizukuBusy = false;
-    private long usageChangedAt = 0;
-    private String prevUsage = "";
-
-    private String getForegroundAppRobust() {
-        String usage = getForegroundApp();
-        long now = android.os.SystemClock.uptimeMillis();
-        if (!usage.equals(prevUsage)) { prevUsage = usage; usageChangedAt = now; }
-
-        if (!shizukuBusy && now - lastShizukuCheck >= 2000) {
-            lastShizukuCheck = now;
-            shizukuBusy = true;
-            new Thread(() -> {
-                try {
-                    String r = getTopAppViaShizuku();
-                    if (r != null) { shizukuTopApp = r; shizukuAt = android.os.SystemClock.uptimeMillis(); }
-                } finally { shizukuBusy = false; }
-            }).start();
         }
         String sz = shizukuTopApp;
         if (sz != null && shizukuAt > usageChangedAt && now - shizukuAt < 5000) {
@@ -3169,77 +2743,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // จะค้างว่าเกมยังอยู่ตลอด (แอปเลยไม่ออกให้) จึงต้องลบออกเมื่อ STOPPED/DESTROYED
     private final java.util.LinkedHashMap<String, String> openActivities = new java.util.LinkedHashMap<>();
 
-    private String getForegroundApp() {
-        try {
-            UsageStatsManager usm = (UsageStatsManager) getSystemService(Context.USAGE_STATS_SERVICE);
-            long now = System.currentTimeMillis();
-            long from = (lastUsageQueryTime == 0) ? now - 1000L * 3600 : lastUsageQueryTime - 1000L;
-            UsageEvents usageEvents = usm.queryEvents(from, now);
-            UsageEvents.Event event = new UsageEvents.Event();
-            while (usageEvents.hasNextEvent()) {
-                usageEvents.getNextEvent(event);
-                int type = event.getEventType();
-                String pkg = event.getPackageName();
-                String cls = event.getClassName();
-                if (pkg == null) continue;
-                String key = pkg + "/" + (cls != null ? cls : "");
-                if (type == UsageEvents.Event.ACTIVITY_RESUMED) {
-                    openActivities.remove(key);      // ย้ายไปท้ายสุด = ล่าสุด
-                    openActivities.put(key, pkg);
-                } else if (type == 23 /* ACTIVITY_STOPPED */ || type == 24 /* ACTIVITY_DESTROYED */) {
-                    openActivities.remove(key);
-                }
-            }
-            lastUsageQueryTime = now;
-
-            String top = "None";
-            for (String p : openActivities.values()) top = p; // ตัวสุดท้าย = เปิดล่าสุด
-            // DeX: เกมกับแอปอื่นเปิดพร้อมกันได้ ถ้าเกมยังเปิดอยู่ ถือว่าเกมอยู่หน้าเสมอ
-            if (!targetPackage.isEmpty() && openActivities.containsValue(targetPackage)) top = targetPackage;
-            lastForegroundApp = top;
-            return top;
-        } catch (Exception e) { return lastForegroundApp; }
-    }
-
-    // ระบบทำลายการทำงานและเคลียร์หน่วยความจำ (Destroy Service)
-    @Override
-    public void onDestroy() {
-        destroyed = true;
-        isChecking = false;
-
-        // เลิกฟังเหตุการณ์จอภาพและยกเลิกงานที่รอ debounce อยู่
-        try {
-            if (pendingDisplaySwitch != null) handler.removeCallbacks(pendingDisplaySwitch);
-            if (displayListener != null) {
-                android.hardware.display.DisplayManager dm =
-                        (android.hardware.display.DisplayManager) getSystemService(DISPLAY_SERVICE);
-                if (dm != null) dm.unregisterDisplayListener(displayListener);
-            }
-        } catch (Exception ignored) {}
-
-        if (killOnDestroy) {
-            final int pid = android.os.Process.myPid();
-            new Thread(() -> {
-                try { TouchSimulator.releaseTouch(); } catch (Exception ignored) {}
-                try { Thread.sleep(150); } catch (Exception ignored) {}
-                android.os.Process.killProcess(pid);
-            }).start();
-        }
-
-        try { handler.removeCallbacksAndMessages(null); } catch (Exception ignored) {}
-        try {
-            if (monitorHandler != null) monitorHandler.removeCallbacksAndMessages(null);
-            monitorThread.quitSafely();
-        } catch (Exception ignored) {}
-
-        try { closeWarningDialog(); } catch (Exception ignored) {}
-        try { closeButtonSettings(); } catch (Exception ignored) {}
-
-        try {
-            if (mouseController != null) {
-                mouseController.destroy();
-                mouseController = null;
-            }
         } catch (Exception ignored) {}
 
         try { stopAllRapidTaps(); } catch (Exception ignored) {}
@@ -3274,5 +2777,5 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         super.onDestroy();
     }
-}
-        
+} 
+         
