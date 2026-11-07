@@ -131,6 +131,14 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private int rapidPtrCounter = 0;
     private View rapidMouseHeld = null;
 
+    // [เพิ่ม] ตัวนับหมุนเวียนสำหรับ pointerId ของปุ่มแตะทั่วไป (NORMAL/อื่นๆ ที่ map คีย์ไว้ ไม่ใช่ DPAD/เมาส์/rapid-fire)
+    // เดิมใช้ ptr=0 เป็นค่าเริ่มต้นทุกครั้งที่เรียก handleKey() ใหม่ (ตัวแปร tapCount รีเซ็ตทุกครั้ง)
+    // ทำให้กด 2 ปุ่มคนละคีย์พร้อมกัน (คนละการเรียกฟังก์ชัน handleKey) ไปใช้ pointerId=0 ชนกัน นิ้วเลยมั่ว
+    // ตอนนี้หมุนเวียนข้ามการเรียกแทน ใช้ช่วง 40-59 กันไม่ให้ชนกับ DPAD(=1), เมาส์(=2/3/4), rapid-fire(=10-24)
+    private int tapPtrCounter = 0;
+    private static final int TAP_PTR_BASE = 40;
+    private static final int TAP_PTR_POOL = 20;
+
     // ระบบควบคุมเมาส์จำลอง (Mouse Controller)
     private MouseController mouseController;
     private boolean isMouseMode = false;
@@ -1574,7 +1582,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (event.getRepeatCount() > 0) return isKeyMapped(event);
 
         boolean handled = false;
-        int tapCount = 0;
         for (Map.Entry<View, Integer> entry : new ArrayList<>(buttonKeyMap.entrySet())) {
             Integer v = entry.getValue();
             if (v != null && keyMatches(v, event)) {
@@ -1604,8 +1611,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
                 int[] loc = new int[2];
                 b.getLocationOnScreen(loc);
-                int ptr = (tapCount == 0) ? 0 : 29 + tapCount;
-                tapCount++;
+                // [แก้ไข] เดิม ptr = (tapCount==0)?0:29+tapCount ซึ่ง tapCount รีเซ็ตเป็น 0 ทุกครั้งที่ handleKey
+                // ถูกเรียกใหม่ ทำให้ปุ่มคนละคีย์ที่กดพร้อมกัน (คนละการเรียกฟังก์ชัน) ไปชน pointerId=0 กัน
+                // ตอนนี้หมุนเวียนข้ามการเรียกแทน (tapPtrCounter เป็น field ของ instance ไม่รีเซ็ต)
+                int ptr = TAP_PTR_BASE + (tapPtrCounter++ % TAP_PTR_POOL);
                 TouchSimulator.simulateClick(ptr, loc[0] + b.getWidth() / 2, loc[1] + b.getHeight() / 2);
                 handled = true;
             }
@@ -2431,18 +2440,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 int rangeX = Math.max(1, scr[0] - containerSize);
                 int rangeY = Math.max(1, scr[1] - containerSize);
                 actualX = Math.max(0, actualX % rangeX);
-                actualY = Math.max(0, actualY % rangeY);
-            }
-            btnParams.x = actualX;
-            btnParams.y = actualY;
-
-            if (type.equals("DPAD")) {
-                ImageView dpadImgView = new ImageView(this);
-                int dpadResId = getDrawableId("ic_dpad_blue", 0);
-                if (dpadResId != 0) {
-                    dpadImgView.setImageResource(dpadResId);
-                } else {
-                    GradientDrawable circleBg = new GradientDrawable();
                     circleBg.setShape(GradientDrawable.OVAL);
                     circleBg.setColor(Color.parseColor("#4D000000"));
                     circleBg.setStroke(dpToPx(1), Color.WHITE);
@@ -2960,7 +2957,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         awaySince = 0;
                     } else if (targetSeen) {
                         long nowMs = android.os.SystemClock.uptimeMillis();
-                        if (awaySince == 0) awaySince = nowMs;
+                        if (awaySince == 0) awaySince = n owMs;
                         boolean inOwnApp = getPackageName().equals(currentApp);
                         ownAppCount = inOwnApp ? ownAppCount + 1 : 0;
                         boolean stopNow = false;
@@ -3278,3 +3275,4 @@ public class FloatingService extends Service implements MouseController.MouseEve
         super.onDestroy();
     }
 }
+        
