@@ -59,6 +59,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // ตอนนี้ใช้จอหลักเป็นค่าเริ่มต้น แล้วค่อยย้ายตามจอที่เกมอยู่จริง
     private volatile int gameDisplayId = -1;
 
+    // ===== [เพิ่ม] ตัวนับกันค่ากระตุก: จะย้ายไปจอนอกต้องเจอตรงกัน 2 รอบติด =====
+    private volatile int pendingExtId = -1;
+    private volatile int pendingExtCount = 0;
+
     // ===== ระบบตรวจจับการเปลี่ยนแปลงจอภาพ (DeX เชื่อมต่อ/ถอดออก) =====
     private android.hardware.display.DisplayManager.DisplayListener displayListener;
     private Runnable pendingDisplaySwitch = null;
@@ -845,6 +849,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             ownAppCount = 0;
             awaySince = 0;
             gameDisplayId = -1; // [แก้ไข] เริ่มใหม่ รอตรวจว่าเกมอยู่จอไหน
+            pendingExtId = -1;  // [เพิ่ม] เคลียร์ตัวนับกันกระตุก
+            pendingExtCount = 0;
             unblockUntrustedTouches();
             startAppMonitor();
             handler.post(this::loadPresetFromCloud);
@@ -3050,6 +3056,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private String fgSource = "usage";
 
     // ===== [แก้ไข] อ่านทั้งแอปหน้าสุด และ "จอ" ที่เกมเป้าหมายเปิดอยู่ =====
+    // - บรรทัดสรุปรวม (topResumedActivity / mLastResumed) ไม่อยู่ใน Display section ใด ห้ามใช้ระบุจอ
+    // - เกมอยู่จอมือถือ (display 0) -> ยึดจอมือถือทันที
+    // - เกมอยู่จอนอกจริงๆ -> ต้องเจอตรงกัน 2 รอบติดถึงจะย้าย (กันค่ากระตุก)
     private String getTopAppViaShizuku() {
         try {
             if (!Shizuku.pingBinder()) return null;
@@ -3063,7 +3072,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
             java.util.regex.Pattern dispPat = java.util.regex.Pattern.compile("Display #(\\d+)");
             String top = null, fallback = null;
             boolean targetResumed = false;
-            int curDisplay = -1, foundDisplay = -1;
+            boolean onDefault = false;
+            int otherId = -1;
+            int curDisplay = -1;
             java.io.BufferedReader reader = new java.io.BufferedReader(
                     new java.io.InputStreamReader(proc.getInputStream()));
             String line;
@@ -3075,20 +3086,47 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 }
                 java.util.regex.Matcher m = pat.matcher(line);
                 if (!m.find()) continue;
+
+                // บรรทัดสรุปรวม (ไม่ได้อยู่ใน Display section ของจอใดจอหนึ่ง) ห้ามใช้ระบุจอ
+                boolean isGlobalLine = line.contains("topResumedActivity") || line.contains("mLastResumed");
+
                 if (!targetPackage.isEmpty() && targetPackage.equals(m.group(1))) {
                     targetResumed = true;
-                    if (curDisplay >= 0) foundDisplay = curDisplay;
+                    if (!isGlobalLine && curDisplay >= 0) {
+                        if (curDisplay == android.view.Display.DEFAULT_DISPLAY) onDefault = true;
+                        else otherId = curDisplay;
+                    }
                 }
                 if (line.contains("topResumedActivity")) { if (top == null) top = m.group(1); }
                 else if (fallback == null) fallback = m.group(1);
             }
             try { reader.close(); } catch (Exception ignored) {}
             try { proc.waitFor(); } catch (Exception ignored) {}
-            if (foundDisplay >= 0 && foundDisplay != gameDisplayId) {
-                Log.i("DEX", "game display detected = " + foundDisplay);
-                gameDisplayId = foundDisplay;
+
+            if (targetResumed) {
+                if (onDefault) {
+                    // เกมอยู่บนมือถือ -> ยึดจอมือถือทันที
+                    pendingExtId = -1; pendingExtCount = 0;
+                    if (gameDisplayId != android.view.Display.DEFAULT_DISPLAY) {
+                        Log.i("DEX", "game display detected = 0 (phone)");
+                        gameDisplayId = android.view.Display.DEFAULT_DISPLAY;
+                    }
+                } else if (otherId > 0) {
+                    // เกมอยู่บนจอนอกจริงๆ ต้องเจอตรงกัน 2 รอบติดถึงจะย้าย
+                    if (otherId == gameDisplayId) {
+                        pendingExtId = -1; pendingExtCount = 0;
+                    } else {
+                        if (pendingExtId == otherId) pendingExtCount++;
+                        else { pendingExtId = otherId; pendingExtCount = 1; }
+                        if (pendingExtCount >= 2) {
+                            Log.i("DEX", "game display detected = " + otherId + " (external)");
+                            gameDisplayId = otherId;
+                            pendingExtId = -1; pendingExtCount = 0;
+                        }
+                    }
+                }
+                return targetPackage;
             }
-            if (targetResumed) return targetPackage; // DeX: เกมอยู่คนละจอกับแอปอื่น
             return top != null ? top : fallback;
         } catch (Throwable t) {
             return null;
@@ -3240,5 +3278,3 @@ public class FloatingService extends Service implements MouseController.MouseEve
         super.onDestroy();
     }
 }
-
-  
