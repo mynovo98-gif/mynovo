@@ -378,8 +378,12 @@ public class TouchSimulator {
                 } else if (threw) {
                     handleInjectFailure(true);
                 } else if (!accepted) {
-                    Log.w(TAG, "injectInputEvent returned false, resetting state");
-                    handleInjectFailure(false);
+                    // [แก้ไข] เดิมเรียก handleInjectFailure() ซึ่งล้างนิ้ว "ทุกตัว" ที่ active อยู่ทิ้งหมด
+                    // (รวมนิ้วมุมมอง id=2 และนิ้วหลอก id=4) ทุกครั้งที่มีนิ้วใดนิ้วหนึ่ง accepted=false
+                    // ซึ่งเกิดได้บ่อยเวลามีหลายนิ้วพร้อมกัน (เช่น มองกล้อง+กดปุ่มอื่นพร้อมกัน)
+                    // ทำให้กล้องหยุด/หันไม่ได้ทันทีที่มีนิ้วอื่นมาชนจังหวะ
+                    // ตอนนี้แค่ log เฉยๆ ไม่ล้างสถานะ เก็บ hard-reset ไว้เฉพาะ exception จริง (threw) กับ server พัง (serverFailed)
+                    Log.w(TAG, "injectInputEvent returned false (ignored, keeping pointer state)");
                 }
             }
         }
