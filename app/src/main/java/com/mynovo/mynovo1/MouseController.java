@@ -45,6 +45,12 @@ public class MouseController {
     // เมาส์หยุดขยับกี่ ms ถึงรีเซ็ตนิ้วกลับจุดเริ่ม (กล้องนิ่งอยู่ จึงไม่เห็นกระตุก)
     private static final long VIEW_IDLE_RECENTER_MS = 150L;
 
+    // [เพิ่ม] ช่วงปลอดภัยของ Y ตอน "วางนิ้วใหม่" (สัดส่วนของความสูงจอ)
+    // DOWN ใหม่ห้ามอยู่ติดขอบบน/ล่าง ไม่งั้นระบบมองเป็นการปัดจากขอบ (ดึงแถบแจ้งเตือน/ท่าทางโฮม)
+    // นิ้วที่ลากเลยขอบหลังวางแล้วยังทะลุได้เหมือนเดิม (ไม่เกี่ยวกับค่านี้)
+    private static final float DOWN_SAFE_Y_MIN = 0.12f;
+    private static final float DOWN_SAFE_Y_MAX = 0.88f;
+
     // ระยะลากสูงสุดของโหมดมุมมองจากจุดเริ่ม (สัดส่วนของความกว้าง/สูงจอ) เกินแล้วจะยกนิ้วแล้ววางใหม่
     // เพิ่มค่า = ลากได้ไกลขึ้นก่อนรีเซ็ต, ลดค่า = รีเซ็ตถี่ขึ้น
     private static final float VIEW_RANGE_X = 0.10f;
@@ -150,12 +156,17 @@ public class MouseController {
     private final Runnable injectRunnable = this::doViewInject;
 
     // ยก-วางนิ้วเสมือนใหม่ที่พิกัด (nx, ny) UP ที่ตำแหน่งเดิม (บีบให้อยู่ในจอ) แล้ว DOWN ที่ตำแหน่งใหม่
+    // [แก้ไข] DOWN ใหม่ต้องไม่อยู่ติดขอบบน/ล่าง ไม่งั้นระบบมองเป็นการปัดจากขอบ (ดึงแถบแจ้งเตือน/ท่าทางโฮม)
+    // ตอนนี้นิ้วเก่ายกขึ้นแล้วและนิ้วใหม่ยังไม่ขยับ กล้องจึงไม่กระตุกจากการบีบ Y
     private void recenterTo(float nx, float ny) {
         if (mouseMoveToken != 0) {
             float ux = (float) Math.max(0.0, Math.min(maxScreenWidth - 1, viewX));
             float uy = (float) Math.max(0.0, Math.min(maxScreenHeight - 1, viewY));
             TouchSimulator.simulateUp(mouseMoveToken, 2, Math.round(ux), Math.round(uy));
         }
+        final float safeTop = maxScreenHeight * DOWN_SAFE_Y_MIN;
+        final float safeBottom = maxScreenHeight * DOWN_SAFE_Y_MAX;
+        ny = Math.max(safeTop, Math.min(safeBottom, ny));
         viewX = nx;
         viewY = ny;
         mouseMoveToken = TouchSimulator.simulateDown(2, Math.round((float) viewX), Math.round((float) viewY));
