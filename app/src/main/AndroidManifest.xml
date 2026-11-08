@@ -69,6 +69,18 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|uiMode"
             android:theme="@style/Theme.AppCompat.NoActionBar" />
 
+        <!-- [เพิ่ม] Activity จิ๋วโปร่งใส ใช้เปิดบนจอ DeX ผ่าน Shizuku (am start --display N)
+             เพื่อให้ระบบยอมให้แอปมองเห็นจอ private นั้น ต้องมี exported=true เพราะถูกเปิดโดย shell (uid 2000) -->
+        <activity
+            android:name=".DisplayProbeActivity"
+            android:exported="true"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:resizeableActivity="true"
+            android:launchMode="singleInstance"
+            android:noHistory="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- อัปเดต Service ระบุประเภท specialUse ให้รอดจากระบบจัดการแบตของ Android 16 -->
         <service
             android:name=".FloatingService"
