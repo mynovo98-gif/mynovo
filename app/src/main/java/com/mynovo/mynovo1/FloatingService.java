@@ -64,6 +64,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // ===== [เพิ่ม] กันสร้าง overlay ซ้ำ: true แปลว่าสร้าง UI ไปแล้วครั้งหนึ่ง =====
     private boolean overlayInitialized = false;
 
+    // ===== [เพิ่ม v2] true เมื่อ buildOverlay() สร้างสำเร็จแล้ว (กัน monitorThread.start() ซ้ำตอน retry) =====
+    private boolean overlayBuilt = false;
+
     // ===== ระบบตรวจจับการเปลี่ยนแปลงจอภาพ (DeX เชื่อมต่อ/ถอดออก) =====
     private android.hardware.display.DisplayManager.DisplayListener displayListener;
     private Runnable pendingDisplaySwitch = null;
@@ -185,7 +188,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
         return Math.round((float) dp * density);
     }
 
-    // ===== [แก้ไข] เลือกจอเป้าหมาย: ตามจอที่เกมอยู่จริง ถ้ายังไม่รู้/ไม่พบ ใช้จอหลัก =====
+    // ===== [แก้ไข v2] เลือกจอเป้าหมาย: ตามจอที่เกมอยู่จริง =====
+    // ถ้ารู้ว่าเกมอยู่จอนอก (DeX) แต่จอยังมองไม่เห็น (กำลังรอ probe) -> คืน null
+    // ห้าม fallback ไปจอมือถือ ไม่งั้น overlay จะหลุดมาขึ้นบนมือถือ
     private android.view.Display findTargetDisplay() {
         android.hardware.display.DisplayManager dm =
                 (android.hardware.display.DisplayManager) getSystemService(DISPLAY_SERVICE);
@@ -203,6 +208,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             Log.w("DEX", lastDisplayDiag);
             // [แก้ไข] เลิกปฏิเสธจอเพราะ state: ถ้าเกมอยู่บนจอนี้ ก็ใช้จอนี้
             if (d != null) return d;
+            // [เพิ่ม v2] เกมอยู่จอนอก แต่ยังมองไม่เห็นจอ -> ห้ามตกมามือถือ
+            if (probeActive) return null;
         }
         return dm.getDisplay(android.view.Display.DEFAULT_DISPLAY);
     }
@@ -321,11 +328,16 @@ public class FloatingService extends Service implements MouseController.MouseEve
         // ซึ่งเรียกจาก onStartCommand หลังตรวจจอที่ถูกต้องแล้ว
     }
 
-    private void buildOverlay() {
+    // ===== [แก้ไข v2] คืน false ถ้ายังไม่มีจอที่ถูกต้อง (ยังไม่สร้างอะไรเลย ให้ผู้เรียก retry ได้) =====
+    private boolean buildOverlay() {
+        if (overlayBuilt) return true;
+        android.view.Display d = findTargetDisplay();
+        if (d == null) return false; // เกมอยู่ DeX แต่จอยังไม่พร้อม ห้ามสร้างบนมือถือ
         try {
-            targetDisplay = findTargetDisplay();
+            targetDisplay = d;
             displayContext = buildDisplayContext(targetDisplay);
             windowManager = (WindowManager) displayContext.getSystemService(WINDOW_SERVICE);
+            overlayBuilt = true; // ตั้งตรงนี้ กัน retry สร้างซ้ำถ้ามี exception กลางทาง
             int[] initSize = realScreenSize();
             maxScreenWidth = initSize[0];
             maxScreenHeight = initSize[1];
@@ -362,6 +374,27 @@ public class FloatingService extends Service implements MouseController.MouseEve
         } catch (Exception e) {
             e.printStackTrace();
         }
+        return true;
+    }
+
+    // ===== [เพิ่ม v2] ลองสร้าง overlay ซ้ำจนกว่าจอ DeX จะพร้อม (สูงสุด ~6 วิ) แล้วค่อยยอมใช้มือถือ =====
+    private void tryBuild(final int attempt) {
+        if (destroyed) return;
+        if (buildOverlay()) {
+            startAppMonitor();
+            loadPresetFromCloud();
+        } else if (attempt < 20) {
+            handler.postDelayed(() -> tryBuild(attempt + 1), 300);
+        } else {
+            // เกินเวลา จอ DeX ไม่โผล่ ยอมใช้มือถือ
+            Log.w("DEX", "display " + gameDisplayId + " never became accessible -> fallback to phone");
+            gameDisplayId = -1;
+            probeActive = false;
+            if (buildOverlay()) {
+                startAppMonitor();
+                loadPresetFromCloud();
+            }
+        }
     }
 
     // ลงทะเบียนฟังเหตุการณ์จอภาพเพิ่ม/หาย/เปลี่ยน
@@ -372,7 +405,16 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (dm == null) return;
             displayListener = new android.hardware.display.DisplayManager.DisplayListener() {
                 @Override public void onDisplayAdded(int displayId) { scheduleDisplayReevaluation(); }
-                @Override public void onDisplayRemoved(int displayId) { scheduleDisplayReevaluation(); }
+                // [แก้ไข v2] ถอด DeX: รีเซ็ตสถานะจอเกม ไม่งั้น probeActive ค้างแล้ว overlay ไม่ยอมกลับมามือถือ
+                @Override public void onDisplayRemoved(int displayId) {
+                    if (displayId == gameDisplayId) {
+                        gameDisplayId = -1;
+                        probeActive = false;
+                        pendingExtId = -1;
+                        pendingExtCount = 0;
+                    }
+                    scheduleDisplayReevaluation();
+                }
                 @Override public void onDisplayChanged(int displayId) { scheduleDisplayReevaluation(); }
             };
             dm.registerDisplayListener(displayListener, handler);
@@ -1051,9 +1093,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (destroyed) return;
                 displayConfirmed = result >= 0;
                 gameDisplayId = (result > 0) ? result : -1;
-                buildOverlay();
-                startAppMonitor();
-                loadPresetFromCloud();
+                // [แก้ไข v2] เดิมเรียก buildOverlay() ตรงๆ ตอนนี้ retry จนกว่าจอ DeX จะพร้อม
+                tryBuild(0);
             });
         }).start();
     }
@@ -2297,7 +2338,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             tvTitle.setTextSize(18f);
             tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
             tvTitle.setGravity(Gravity.CENTER);
-            tvTitle.setPadding(0, 0, 0, dpToPx(20));
+            tvTitle.setPaddin(0, 0, 0, dpToPx(20));
             outer.addView(tvTitle);
 
             android.widget.ScrollView sv = makeCappedScrollView(dpToPx(200));
@@ -3470,8 +3511,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
         try { handler.removeCallbacksAndMessages(null); } catch (Exception ignored) {}
         try {
             if (monitorHandler != null) monitorHandler.removeCallbacksAndMessages(null);
-            // [แก้ไข] กันค้าง: ถ้า service ถูกทำลายก่อนเคยสร้าง overlay เลย monitorThread ไม่เคย start
-            if (overlayInitialized) monitorThread.quitSafely();
+            // [แก้ไข v2] quit เฉพาะเมื่อ monitorThread เคย start แล้วจริง (overlayBuilt)
+            if (overlayBuilt) monitorThread.quitSafely();
         } catch (Exception ignored) {}
 
         try { closeWarningDialog(); } catch (Exception ignored) {}
@@ -3505,7 +3546,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         try { if (iconSettingsView != null) windowManager.removeView(iconSettingsView); } catch (Exception ignored) {}
         try { if (cloudView != null) windowManager.removeView(cloudView); } catch (Exception ignored) {}
 
-        try { saveSettings(); } catch (Exception ignored) {}
+        try { if (overlayBuilt) saveSettings(); } catch (Exception ignored) {}
         try { stopForeground(true); } catch (Exception ignored) {}
 
         if (!killOnDestroy) {
@@ -3517,5 +3558,3 @@ public class FloatingService extends Service implements MouseController.MouseEve
         super.onDestroy();
     }
 }
- 
-    
