@@ -2328,7 +2328,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         for (Runnable r : rapidFireRunnables.values()) handler.removeCallbacks(r);
         rapidFireRunnables.clear();
-        activeTouchPointers.clear()
+        activeTouchPointers.clear(); // [แก้ไข] เดิมขาด ; ทำให้ compile ไม่ผ่าน
 
         for (View btn : new ArrayList<>(mappingButtons)) {
             try { windowManager.removeView(btn); } catch (Exception ignored) {}
