@@ -915,6 +915,72 @@ public class FloatingService extends Service implements MouseController.MouseEve
         return result[0];
     }
 
+    // [เพิ่ม] true เมื่อรู้จอของเกมแน่นอนแล้ว (ถ้ายังไม่รู้ ให้เชื่อค่าที่ตรวจเจอครั้งแรกทันที)
+    private volatile boolean displayConfirmed = false;
+
+    // [เพิ่ม] ถามว่าเกมเปิดอยู่จอไหน คืน -1 ถ้ายังไม่เจอ (ต้องเรียกจากเธรดพื้นหลัง)
+    private int queryGameDisplay(String pkg) {
+        try {
+            if (pkg == null || pkg.isEmpty() || !Shizuku.pingBinder()) return -1;
+            if (shizukuNewProcess == null) {
+                shizukuNewProcess = Shizuku.class.getDeclaredMethod(
+                        "newProcess", String[].class, String[].class, String.class);
+                shizukuNewProcess.setAccessible(true);
+            }
+            Process proc = (Process) shizukuNewProcess.invoke(null, new Object[]{
+                    new String[]{"sh", "-c", "dumpsys activity activities | grep -E 'Display #|ResumedActivity'"},
+                    null, null});
+            java.util.regex.Pattern pat = java.util.regex.Pattern.compile("u\\d+\\s+([A-Za-z0-9_.]+)/");
+            java.util.regex.Pattern dispPat = java.util.regex.Pattern.compile("Display #(\\d+)");
+            int curDisplay = -1;
+            int found = -1;
+            java.io.BufferedReader reader = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(proc.getInputStream()));
+            String line;
+            while ((line = reader.readLine()) != null) {
+                java.util.regex.Matcher dm2 = dispPat.matcher(line);
+                if (dm2.find()) {
+                    curDisplay = Integer.parseInt(dm2.group(1));
+                    continue;
+                }
+                java.util.regex.Matcher m = pat.matcher(line);
+                if (!m.find()) continue;
+                boolean isGlobalLine = line.contains("topResumedActivity") || line.contains("mLastResumed");
+                if (!isGlobalLine && curDisplay >= 0 && pkg.equals(m.group(1))) {
+                    found = curDisplay;
+                    break;
+                }
+            }
+            try { reader.close(); } catch (Exception ignored) {}
+            try { proc.waitFor(); } catch (Exception ignored) {}
+            return found;
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    // [เพิ่ม] รอให้เกมขึ้นหน้าจอก่อน แล้วค่อยสร้าง overlay บนจอที่เกมอยู่จริง
+    private void waitForGameDisplayThenBuild(final String pkg) {
+        new Thread(() -> {
+            int id = -1;
+            long deadline = android.os.SystemClock.uptimeMillis() + 6000;
+            while (!destroyed && android.os.SystemClock.uptimeMillis() < deadline) {
+                id = queryGameDisplay(pkg);
+                if (id >= 0) break;
+                try { Thread.sleep(250); } catch (InterruptedException ignored) {}
+            }
+            final int result = id;
+            handler.post(() -> {
+                if (destroyed) return;
+                displayConfirmed = result >= 0;
+                gameDisplayId = (result > 0) ? result : -1;
+                buildOverlay();
+                startAppMonitor();
+                loadPresetFromCloud();
+            });
+        }).start();
+    }
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null || ACTION_STOP.equals(intent.getAction())) {
@@ -933,24 +999,27 @@ public class FloatingService extends Service implements MouseController.MouseEve
             pendingExtId = -1;
             pendingExtCount = 0;
 
-            // [เพิ่ม] ตรวจจับจอที่เกมเป้าหมายน่าจะอยู่แบบรวดเร็วตั้งแต่ตอนนี้เลย ไม่รอ checkAppRunnable
-            int detected = detectInitialDisplaySync(targetPackage);
+            unblockUntrustedTouches();
 
+            // [แก้ไข] ครั้งแรก: อย่าเพิ่งสร้าง overlay เพราะเกมอาจยังไม่ขึ้นบนจอ (DeX)
+            // ให้รอจนเจอว่าเกมอยู่จอไหนก่อน (สูงสุด ~6 วิ) แล้วค่อยสร้างบนจอนั้น
             if (!overlayInitialized) {
-                gameDisplayId = detected;
                 overlayInitialized = true;
-                buildOverlay();
-            } else {
-                gameDisplayId = (detected != android.view.Display.DEFAULT_DISPLAY) ? detected : -1;
-                if (targetDisplay != null) {
-                    android.view.Display want = findTargetDisplay();
-                    if (want != null && want.getDisplayId() != targetDisplay.getDisplayId()) {
-                        rebuildOverlayForDisplay(want);
-                    }
+                // ต้องเรียก startForeground ให้ทันใน 5 วิ แม้ยังไม่ได้สร้าง overlay
+                try { startForegroundServiceForAndroid16(); } catch (Exception ignored) {}
+                waitForGameDisplayThenBuild(targetPackage);
+                return START_NOT_STICKY;
+            }
+
+            int detected = detectInitialDisplaySync(targetPackage);
+            gameDisplayId = (detected != android.view.Display.DEFAULT_DISPLAY) ? detected : -1;
+            if (targetDisplay != null) {
+                android.view.Display want = findTargetDisplay();
+                if (want != null && want.getDisplayId() != targetDisplay.getDisplayId()) {
+                    rebuildOverlayForDisplay(want);
                 }
             }
 
-            unblockUntrustedTouches();
             startAppMonitor();
             handler.post(this::loadPresetFromCloud);
         }
@@ -3203,8 +3272,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     } else {
                         if (pendingExtId == otherId) pendingExtCount++;
                         else { pendingExtId = otherId; pendingExtCount = 1; }
-                        if (pendingExtCount >= 2) {
+                        if (pendingExtCount >= 2 || !displayConfirmed) {
                             Log.i("DEX", "game display detected = " + otherId + " (external)");
+                            displayConfirmed = true;
                             gameDisplayId = otherId;
                             pendingExtId = -1; pendingExtCount = 0;
                         }
