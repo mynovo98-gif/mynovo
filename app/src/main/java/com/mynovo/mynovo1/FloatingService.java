@@ -2338,7 +2338,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             tvTitle.setTextSize(18f);
             tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
             tvTitle.setGravity(Gravity.CENTER);
-            tvTitle.setPaddin(0, 0, 0, dpToPx(20));
+            tvTitle.setPadding(0, 0, 0, dpToPx(20));
             outer.addView(tvTitle);
 
             android.widget.ScrollView sv = makeCappedScrollView(dpToPx(200));
