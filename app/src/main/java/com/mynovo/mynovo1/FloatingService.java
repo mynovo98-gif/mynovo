@@ -978,6 +978,63 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
     }
 
+    // [เพิ่ม] true ระหว่างที่มี DisplayProbeActivity ค้างอยู่บนจอ DeX (ใช้กันไม่ให้ระบบนับเป็น "ออกจากเกมไปแอปตัวเอง")
+    private volatile boolean probeActive = false;
+
+    // [เพิ่ม] รันคำสั่ง shell ผ่าน Shizuku (เรียกจากเธรดพื้นหลังเท่านั้น)
+    private String runShizukuShell(String cmd) {
+        try {
+            if (!Shizuku.pingBinder()) return null;
+            if (shizukuNewProcess == null) {
+                shizukuNewProcess = Shizuku.class.getDeclaredMethod(
+                        "newProcess", String[].class, String[].class, String.class);
+                shizukuNewProcess.setAccessible(true);
+            }
+            Process p = (Process) shizukuNewProcess.invoke(null, new Object[]{
+                    new String[]{"sh", "-c", cmd + " 2>&1"}, null, null});
+            java.io.BufferedReader r = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(p.getInputStream()));
+            StringBuilder sb = new StringBuilder();
+            String l;
+            while ((l = r.readLine()) != null) sb.append(l).append('\n');
+            try { r.close(); } catch (Exception ignored) {}
+            try { p.waitFor(); } catch (Exception ignored) {}
+            return sb.toString();
+        } catch (Throwable t) {
+            Log.w("DEX", "runShizukuShell failed: " + t);
+            return null;
+        }
+    }
+
+    // [เพิ่ม] จอ DeX แบบ private ระบบซ่อนไว้จนกว่าแอปเราจะมี Activity อยู่บนจอนั้น
+    // จึงสั่งเปิด DisplayProbeActivity (โปร่งใส ไม่รับโฟกัส) บนจอนั้นผ่าน Shizuku ก่อน
+    private void ensureDisplayAccessible(int id) {
+        try {
+            if (id <= 0) return;
+            android.hardware.display.DisplayManager dm =
+                    (android.hardware.display.DisplayManager) getSystemService(DISPLAY_SERVICE);
+            if (dm == null || dm.getDisplay(id) != null) return;
+
+            String out = runShizukuShell("am start --display " + id
+                    + " --activity-no-animation -n " + getPackageName()
+                    + "/com.mynovo.mynovo1.DisplayProbeActivity");
+            Log.w("DEX", "probe launch display=" + id + " -> " + out);
+            probeActive = true;
+
+            long end = android.os.SystemClock.uptimeMillis() + 3000;
+            while (android.os.SystemClock.uptimeMillis() < end && !destroyed) {
+                if (dm.getDisplay(id) != null) {
+                    Log.w("DEX", "display " + id + " is now accessible");
+                    return;
+                }
+                try { Thread.sleep(150); } catch (InterruptedException ignored) {}
+            }
+            Log.w("DEX", "display " + id + " still not accessible after probe");
+        } catch (Throwable t) {
+            Log.w("DEX", "ensureDisplayAccessible failed: " + t);
+        }
+    }
+
     // [เพิ่ม] รอให้เกมขึ้นหน้าจอก่อน แล้วค่อยสร้าง overlay บนจอที่เกมอยู่จริง
     private void waitForGameDisplayThenBuild(final String pkg) {
         new Thread(() -> {
@@ -988,6 +1045,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (id >= 0) break;
                 try { Thread.sleep(250); } catch (InterruptedException ignored) {}
             }
+            if (id > 0 && !destroyed) ensureDisplayAccessible(id);
             final int result = id;
             handler.post(() -> {
                 if (destroyed) return;
@@ -3116,7 +3174,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
         public void run() {
             if (destroyed) return;
             try {
-                final String currentApp = getForegroundAppRobust();
+                String cur0 = getForegroundAppRobust();
+                // [เพิ่ม] DisplayProbeActivity เป็นของแอปเราเอง ห้ามนับว่าผู้ใช้ออกจากเกม
+                if (probeActive && !targetPackage.isEmpty() && getPackageName().equals(cur0)) {
+                    cur0 = targetPackage;
+                }
+                final String currentApp = cur0;
 
                 final boolean nowForeground =
                         targetPackage.isEmpty() || targetPackage.equals(currentApp);
@@ -3294,6 +3357,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         if (pendingExtCount >= 2 || !displayConfirmed) {
                             Log.i("DEX", "game display detected = " + otherId + " (external)");
                             displayConfirmed = true;
+                            ensureDisplayAccessible(otherId);
                             gameDisplayId = otherId;
                             pendingExtId = -1; pendingExtCount = 0;
                         }
@@ -3379,6 +3443,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
     public void onDestroy() {
         destroyed = true;
         isChecking = false;
+        probeActive = false;
+        try {
+            final DisplayProbeActivity probe = DisplayProbeActivity.instance;
+            if (probe != null) probe.runOnUiThread(probe::finish);
+        } catch (Exception ignored) {}
 
         try {
             if (pendingDisplaySwitch != null) handler.removeCallbacks(pendingDisplaySwitch);
@@ -3448,3 +3517,5 @@ public class FloatingService extends Service implements MouseController.MouseEve
         super.onDestroy();
     }
 }
+ 
+    
