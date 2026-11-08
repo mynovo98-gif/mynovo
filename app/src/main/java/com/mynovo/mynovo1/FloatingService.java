@@ -192,10 +192,22 @@ public class FloatingService extends Service implements MouseController.MouseEve
         int want = gameDisplayId;
         if (want > 0) {
             android.view.Display d = dm.getDisplay(want);
-            if (d != null && d.getState() != android.view.Display.STATE_OFF) return d;
+            StringBuilder sb = new StringBuilder("want=" + want);
+            if (d == null) {
+                sb.append(" getDisplay=null เห็นแค่=");
+                for (android.view.Display x : dm.getDisplays()) sb.append(x.getDisplayId()).append(',');
+            } else {
+                sb.append(" state=").append(d.getState()).append(" flags=").append(d.getFlags());
+            }
+            lastDisplayDiag = sb.toString();
+            Log.w("DEX", lastDisplayDiag);
+            // [แก้ไข] เลิกปฏิเสธจอเพราะ state: ถ้าเกมอยู่บนจอนี้ ก็ใช้จอนี้
+            if (d != null) return d;
         }
         return dm.getDisplay(android.view.Display.DEFAULT_DISPLAY);
     }
+
+    private String lastDisplayDiag = "";
 
     private Context buildDisplayContext(android.view.Display d) {
         Context c = createDisplayContext(d);
@@ -321,7 +333,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     + " size=" + initSize[0] + "x" + initSize[1]);
             try {
                 Toast.makeText(this, "Overlay จอ=" + targetDisplay.getDisplayId()
-                        + " เกมจอ=" + gameDisplayId + " ยืนยัน=" + displayConfirmed,
+                        + " เกมจอ=" + gameDisplayId + " ยืนยัน=" + displayConfirmed + "\n" + lastDisplayDiag,
                         Toast.LENGTH_LONG).show();
             } catch (Exception ignored) {}
 
@@ -3436,5 +3448,3 @@ public class FloatingService extends Service implements MouseController.MouseEve
         super.onDestroy();
     }
 }
-
-             
