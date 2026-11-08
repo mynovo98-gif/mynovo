@@ -7,10 +7,10 @@
     <uses-permission android:name="moe.shizuku.privileged.permission.POST_BINDER" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
-    <!-- ใช้เชื่อม socket localhost กับ InputServer (activate.sh) และจับคู่ ADB -->
+    <!-- Localhost socket to InputServer (activate.sh) and ADB pairing -->
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- ใช้ค้นหา mDNS (พอร์ต pair/connect ของ Wireless debugging) -->
+    <!-- mDNS discovery (pair/connect port of Wireless debugging) -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission
@@ -18,10 +18,10 @@
         android:usesPermissionFlags="neverForLocation"
         tools:targetApi="33" />
 
-    <!-- แจ้งเตือนสำหรับพิมพ์โค้ด pair (Wireless activation) — Android 13+ -->
+    <!-- Notification for pairing code input (Wireless activation), Android 13+ -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- สิทธิ์สำหรับ Foreground Service (จำเป็นสำหรับ Android 16 เพื่อไม่ให้โดนฆ่าแอป) -->
+    <!-- Foreground service permissions (required on Android 16 to avoid being killed) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
@@ -59,7 +59,7 @@
             </intent-filter>
         </activity>
 
-        <!-- หน้าจับคู่สำหรับโหมด DeX (เปิดเป็นหน้าต่างแยกข้างหน้าตั้งค่า) -->
+        <!-- Pairing screen for DeX mode (opens as a separate window) -->
         <activity
             android:name=".PairingActivity"
             android:exported="false"
@@ -69,8 +69,7 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|uiMode"
             android:theme="@style/Theme.AppCompat.NoActionBar" />
 
-        <!-- [เพิ่ม] Activity จิ๋วโปร่งใส ใช้เปิดบนจอ DeX ผ่าน Shizuku
-             เพื่อให้ระบบยอมให้แอปมองเห็นจอ private นั้น ต้องมี exported=true เพราะถูกเปิดโดย shell -->
+        <!-- Tiny transparent activity launched on the DeX display via Shizuku so the system exposes that private display. Must be exported because it is started by shell -->
         <activity
             android:name=".DisplayProbeActivity"
             android:exported="true"
@@ -81,7 +80,7 @@
             android:noHistory="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
-        <!-- อัปเดต Service ระบุประเภท specialUse ให้รอดจากระบบจัดการแบตของ Android 16 -->
+        <!-- Service declared as specialUse to survive Android 16 battery management -->
         <service
             android:name=".FloatingService"
             android:enabled="true"
