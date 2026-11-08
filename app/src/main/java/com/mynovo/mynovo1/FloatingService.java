@@ -319,6 +319,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
             maxScreenHeight = initSize[1];
             Log.i("DEX", "display=" + targetDisplay.getDisplayId()
                     + " size=" + initSize[0] + "x" + initSize[1]);
+            try {
+                Toast.makeText(this, "Overlay จอ=" + targetDisplay.getDisplayId()
+                        + " เกมจอ=" + gameDisplayId + " ยืนยัน=" + displayConfirmed,
+                        Toast.LENGTH_LONG).show();
+            } catch (Exception ignored) {}
 
             TouchSimulator.setContext(this);
             pushDisplayIdToSimulator(targetDisplay.getDisplayId());
@@ -928,12 +933,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 shizukuNewProcess.setAccessible(true);
             }
             Process proc = (Process) shizukuNewProcess.invoke(null, new Object[]{
-                    new String[]{"sh", "-c", "dumpsys activity activities | grep -E 'Display #|ResumedActivity'"},
+                    new String[]{"sh", "-c", "dumpsys activity activities | grep -E 'Display #|ActivityRecord'"},
                     null, null});
             java.util.regex.Pattern pat = java.util.regex.Pattern.compile("u\\d+\\s+([A-Za-z0-9_.]+)/");
             java.util.regex.Pattern dispPat = java.util.regex.Pattern.compile("Display #(\\d+)");
             int curDisplay = -1;
             int found = -1;
+            int anyFound = -1;
             java.io.BufferedReader reader = new java.io.BufferedReader(
                     new java.io.InputStreamReader(proc.getInputStream()));
             String line;
@@ -947,13 +953,14 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (!m.find()) continue;
                 boolean isGlobalLine = line.contains("topResumedActivity") || line.contains("mLastResumed");
                 if (!isGlobalLine && curDisplay >= 0 && pkg.equals(m.group(1))) {
-                    found = curDisplay;
-                    break;
+                    if (line.contains("esumedActivity")) { found = curDisplay; break; }
+                    if (anyFound < 0) anyFound = curDisplay;
                 }
             }
             try { reader.close(); } catch (Exception ignored) {}
             try { proc.waitFor(); } catch (Exception ignored) {}
-            return found;
+            Log.i("DEX", "queryGameDisplay pkg=" + pkg + " resumed=" + found + " any=" + anyFound);
+            return found >= 0 ? found : anyFound;
         } catch (Throwable t) {
             return -1;
         }
@@ -3429,3 +3436,5 @@ public class FloatingService extends Service implements MouseController.MouseEve
         super.onDestroy();
     }
 }
+
+             
