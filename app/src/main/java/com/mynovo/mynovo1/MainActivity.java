@@ -1108,8 +1108,27 @@ public class MainActivity extends AppCompatActivity {
         return -1;
     }
 
+    // [เพิ่ม] เกมนี้มี ActivityRecord อยู่บนจออื่นที่ไม่ใช่จอเป้าหมายหรือไม่
+    private boolean hasTaskOnOtherDisplay(String dump, String pkg, int targetDisplay) {
+        Pattern dispPat = Pattern.compile("Display #(\\d+)");
+        int cur = -1;
+        for (String line : dump.split("\n")) {
+            Matcher dm = dispPat.matcher(line);
+            if (dm.find()) { cur = Integer.parseInt(dm.group(1)); continue; }
+            if (cur >= 0 && cur != targetDisplay && line.contains(" " + pkg + "/")) return true;
+        }
+        return false;
+    }
+
     // [เพิ่ม] สั่งเปิดเกมบนจอ displayId ที่กำหนด คืน true ถ้าสำเร็จ (เรียกจากเธรดพื้นหลัง)
     private boolean startGameOnDisplayViaShell(Intent intent, String pkg, int displayId) {
+        // [เพิ่ม] ถ้าเกมมี task ค้างอยู่คนละจอ (เช่นบนมือถือ) ต้องปิดก่อน ไม่งั้น am start จะแค่ดึง task เดิม
+        String dump = runShizukuShell("dumpsys activity activities | grep -E 'Display #|ActivityRecord'");
+        if (dump != null && hasTaskOnOtherDisplay(dump, pkg, displayId)) {
+            Log.w("DEX", "game has old task on another display -> force-stop before launch");
+            runShizukuShell("am force-stop " + pkg);
+            try { Thread.sleep(500); } catch (InterruptedException ignored) {}
+        }
         String cmd;
         ComponentName cn = intent.getComponent();
         if (cn != null) {
