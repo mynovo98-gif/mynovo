@@ -1206,7 +1206,13 @@ public class MainActivity extends AppCompatActivity {
 
                 final boolean done = launched;
                 final int did = displayId;
+                final boolean shOk = runShizukuShell("echo ok") != null;
                 runOnUiThread(() -> {
+                    // [เพิ่ม] แสดงผลวินิจฉัยบนจอ เพื่อดูว่าติดที่ขั้นไหน
+                    Toast.makeText(MainActivity.this,
+                            "DeX=" + dex + " จอแอป=" + minePre + " จอเป้าหมาย=" + did
+                                    + " Shizuku shell=" + shOk + " สั่งเปิดสำเร็จ=" + done,
+                            Toast.LENGTH_LONG).show();
                     if (!done) {
                         // DeX ไม่เปิด หรือเปิดบนจอ DeX ไม่ได้ ใช้วิธีเดิม (จอที่ MainActivity อยู่)
                         if (dex && did <= 0 && minePre == Display.DEFAULT_DISPLAY) {
@@ -1221,6 +1227,8 @@ public class MainActivity extends AppCompatActivity {
                     new Handler(Looper.getMainLooper()).postDelayed(() -> {
                         Intent serviceIntent = new Intent(MainActivity.this, FloatingService.class);
                         serviceIntent.putExtra("GAME_PACKAGE", packageName);
+                        // [เพิ่ม] บอก service ว่าเกมถูกสั่งเปิดบนจอไหน ไม่ต้องเดาจาก dumpsys
+                        if (done && did > 0) serviceIntent.putExtra("GAME_DISPLAY", did);
                         startService(serviceIntent);
                     }, 1200);
                 });
