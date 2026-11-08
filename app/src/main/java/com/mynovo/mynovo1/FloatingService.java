@@ -57,6 +57,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // ===== [แก้ไข] จอที่เกมเปิดอยู่จริง (อ่านจาก Shizuku dumpsys) =====
     private volatile int gameDisplayId = -1;
 
+    // ===== [เพิ่ม v3] จอที่ MainActivity สั่งเปิดเกมไว้ (ส่งมาทาง Intent extra GAME_DISPLAY) เชื่อค่านี้ก่อน ไม่เดาจาก dumpsys =====
+    private volatile int forcedDisplayId = -1;
+
     // ===== [เพิ่ม] ตัวนับกันค่ากระตุก: จะย้ายไปจอนอกต้องเจอตรงกัน 2 รอบติด =====
     private volatile int pendingExtId = -1;
     private volatile int pendingExtCount = 0;
@@ -188,7 +191,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         return Math.round((float) dp * density);
     }
 
-    // ===== [แก้ไข v2] เลือกจอเป้าหมาย: ตามจอที่เกมอยู่จริง =====
+    // ===== [แก้ไข v3] เลือกจอเป้าหมาย: ตามจอที่เกมอยู่จริง =====
     // ถ้ารู้ว่าเกมอยู่จอนอก (DeX) แต่จอยังมองไม่เห็น (กำลังรอ probe) -> คืน null
     // ห้าม fallback ไปจอมือถือ ไม่งั้น overlay จะหลุดมาขึ้นบนมือถือ
     private android.view.Display findTargetDisplay() {
@@ -209,7 +212,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             // [แก้ไข] เลิกปฏิเสธจอเพราะ state: ถ้าเกมอยู่บนจอนี้ ก็ใช้จอนี้
             if (d != null) return d;
             // [เพิ่ม v2] เกมอยู่จอนอก แต่ยังมองไม่เห็นจอ -> ห้ามตกมามือถือ
-            if (probeActive) return null;
+            // [แก้ไข v3] ถ้า MainActivity สั่งเปิดเกมบนจอนี้ไว้ ก็ไม่ตกมามือถือเช่นกัน
+            if (probeActive || forcedDisplayId > 0) return null;
         }
         return dm.getDisplay(android.view.Display.DEFAULT_DISPLAY);
     }
@@ -389,6 +393,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             // เกินเวลา จอ DeX ไม่โผล่ ยอมใช้มือถือ
             Log.w("DEX", "display " + gameDisplayId + " never became accessible -> fallback to phone");
             gameDisplayId = -1;
+            forcedDisplayId = -1; // [เพิ่ม v3] ยอมแพ้ ให้ fallback มือถือได้จริง
             probeActive = false;
             if (buildOverlay()) {
                 startAppMonitor();
@@ -409,6 +414,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 @Override public void onDisplayRemoved(int displayId) {
                     if (displayId == gameDisplayId) {
                         gameDisplayId = -1;
+                        forcedDisplayId = -1; // [เพิ่ม v3] จอที่บังคับไว้หายไปแล้ว
                         probeActive = false;
                         pendingExtId = -1;
                         pendingExtCount = 0;
@@ -515,7 +521,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             mouseController = new MouseController(this, windowManager, maxScreenWidth, maxScreenHeight,
                     cursorSize, mouseSensitivity, this);
 
-            // โหลดปุ่ม mapping ของจอใหม่ (คีย์ตามจอ ถ้ายังไม่มีจะย่อ/ขยายจากอีกจอให้)
+            // โหลดปุ่ม mapping ของจอใหม่ (แยกชุดตามจอ ไม่ดึงจากอีกจอมาใช้)
             if (!targetPackage.isEmpty()) {
                 handler.post(this::loadPresetFromCloud);
             }
@@ -887,25 +893,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }).start();
     }
 
-    // [แก้ไข] แยกไฟล์ตั้งค่าตามจอ (มือถือ/DeX) คัดลอกค่าจากอีกจอมาตั้งต้นให้ถ้ายังไม่เคยมีไฟล์ของจอนี้
+    // [แก้ไข] แยกไฟล์ตั้งค่าตามจอ (มือถือ/DeX) แยกขาดจากกันจริง ไม่คัดลอกค่าข้ามจอ
+    // ถ้าจอนี้ยังไม่เคยตั้งค่า จะใช้ค่าเริ่มต้นของแอป
     private void loadSettings() {
-        String name = settingsPrefsName();
-        SharedPreferences prefs = getSharedPreferences(name, MODE_PRIVATE);
-
-        if (!prefs.contains("sensitivity")) {
-            String otherName = onExternalDisplay() ? "MynovoSettings" : "MynovoSettingsDex";
-            SharedPreferences other = getSharedPreferences(otherName, MODE_PRIVATE);
-            if (other.contains("sensitivity")) {
-                prefs.edit()
-                        .putFloat("alpha", other.getFloat("alpha", 0.9f))
-                        .putFloat("sensitivity", other.getFloat("sensitivity", 4.0f))
-                        .putInt("cursorSize", other.getInt("cursorSize", dpToPx(36)))
-                        .putInt("dpadSizeDp", other.getInt("dpadSizeDp", 160))
-                        .putInt("btnSizeDp", other.getInt("btnSizeDp", 32))
-                        .putFloat("btnViewAlpha", other.getFloat("btnViewAlpha", 1.0f))
-                        .apply();
-            }
-        }
+        SharedPreferences prefs = getSharedPreferences(settingsPrefsName(), MODE_PRIVATE);
 
         currentAlpha = Math.max(0.4f, prefs.getFloat("alpha", 0.9f));
         mouseSensitivity = prefs.getFloat("sensitivity", 4.0f);
@@ -1078,11 +1069,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     // [เพิ่ม] รอให้เกมขึ้นหน้าจอก่อน แล้วค่อยสร้าง overlay บนจอที่เกมอยู่จริง
+    // [แก้ไข v3] ถ้า MainActivity บอกจอมาแล้ว (forcedDisplayId) ใช้ค่านั้นเลย ไม่ต้องเดาจาก dumpsys
     private void waitForGameDisplayThenBuild(final String pkg) {
         new Thread(() -> {
-            int id = -1;
+            int id = forcedDisplayId > 0 ? forcedDisplayId : -1;
             long deadline = android.os.SystemClock.uptimeMillis() + 6000;
-            while (!destroyed && android.os.SystemClock.uptimeMillis() < deadline) {
+            while (forcedDisplayId <= 0 && !destroyed
+                    && android.os.SystemClock.uptimeMillis() < deadline) {
                 id = queryGameDisplay(pkg);
                 if (id >= 0) break;
                 try { Thread.sleep(250); } catch (InterruptedException ignored) {}
@@ -1111,6 +1104,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (intent.hasExtra("GAME_PACKAGE")) {
             targetPackage = intent.getStringExtra("GAME_PACKAGE");
             if (targetPackage == null) targetPackage = "";
+            // [เพิ่ม v3] จอที่ MainActivity สั่งเปิดเกมไว้ (-1 = ไม่ได้ระบุ)
+            forcedDisplayId = intent.getIntExtra("GAME_DISPLAY", -1);
             targetSeen = false;
             ownAppCount = 0;
             awaySince = 0;
@@ -1130,7 +1125,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
             }
 
             int detected = detectInitialDisplaySync(targetPackage);
-            gameDisplayId = (detected != android.view.Display.DEFAULT_DISPLAY) ? detected : -1;
+            if (forcedDisplayId > 0) {
+                gameDisplayId = forcedDisplayId;
+            } else {
+                gameDisplayId = (detected != android.view.Display.DEFAULT_DISPLAY) ? detected : -1;
+            }
             if (targetDisplay != null) {
                 android.view.Display want = findTargetDisplay();
                 if (want != null && want.getDisplayId() != targetDisplay.getDisplayId()) {
@@ -2311,7 +2310,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                             FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) child.getLayoutParams();
                             flp.width = mainSize;
                             flp.height = mainSize;
-                            child.setLayoutParams(flp);
+                            child.setLayoutParams(flp);;
                         }
                     }
                 }
@@ -3078,7 +3077,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
     }
 
-    // ระบบบันทึกพรีเซ็ตไปยัง SharedPreferences
+    // ระบบบันทึกพรีเซ็ตไปยัง SharedPreferences (แยกคีย์ตามจอ: มือถือ/DeX)
     private void savePresetToCloud() {
         if (batchLoading) return;
         final String key = presetKey(onExternalDisplay());
@@ -3124,6 +3123,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     // ระบบโหลดพรีเซ็ตจาก SharedPreferences
+    // [แก้ไข] โหลดเฉพาะชุดของจอที่ใช้อยู่ (มือถือ/DeX) แยกขาดจากกัน ไม่ดึง/ย่อขยายจากอีกจอมาใช้
     private void loadPresetFromCloud() {
         handler.post(() -> {
             if (destroyed) return;
@@ -3146,35 +3146,14 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 dPadController = null;
 
                 SharedPreferences prefs = getSharedPreferences("MynovoMappingPrefs", MODE_PRIVATE);
-                boolean ext = onExternalDisplay();
-                String jsonStr = prefs.getString(presetKey(ext), "");
-                float scaleX = 1f, scaleY = 1f;
-
-                if (jsonStr.isEmpty()) {
-                    String otherKey = presetKey(!ext);
-                    String otherJson = prefs.getString(otherKey, "");
-                    if (!otherJson.isEmpty()) {
-                        jsonStr = otherJson;
-                        try {
-                            String[] sz = prefs.getString(otherKey + "_size", "").split(",");
-                            if (sz.length == 2) {
-                                float ow = Float.parseFloat(sz[0].trim());
-                                float oh = Float.parseFloat(sz[1].trim());
-                                if (ow > 0 && oh > 0 && maxScreenWidth > 0 && maxScreenHeight > 0) {
-                                    scaleX = maxScreenWidth / ow;
-                                    scaleY = maxScreenHeight / oh;
-                                }
-                            }
-                        } catch (Exception ignored) {}
-                    }
-                }
+                String jsonStr = prefs.getString(presetKey(onExternalDisplay()), "");
 
                 if (!jsonStr.isEmpty()) {
                     JSONArray jsonArray = new JSONArray(jsonStr);
                     for (int i = 0; i < jsonArray.length(); i++) {
                         JSONObject obj = jsonArray.getJSONObject(i);
-                        int x = Math.round(obj.getInt("x") * scaleX);
-                        int y = Math.round(obj.getInt("y") * scaleY);
+                        int x = obj.getInt("x");
+                        int y = obj.getInt("y");
                         String type = obj.has("type") ? obj.getString("type") : "NORMAL";
                         int key = obj.has("key") ? obj.getInt("key") : -1;
                         if ("FIRE".equals(type) && key == -1) {
@@ -3383,7 +3362,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
             try { proc.waitFor(); } catch (Exception ignored) {}
 
             if (targetResumed) {
-                if (onDefault) {
+                if (forcedDisplayId > 0) {
+                    // [เพิ่ม v3] MainActivity บอกจอเกมมาแล้ว ไม่เขียนทับด้วยค่าที่เดาจาก dumpsys
+                } else if (onDefault) {
                     pendingExtId = -1; pendingExtCount = 0;
                     if (gameDisplayId != android.view.Display.DEFAULT_DISPLAY) {
                         Log.i("DEX", "game display detected = 0 (phone)");
@@ -3558,3 +3539,5 @@ public class FloatingService extends Service implements MouseController.MouseEve
         super.onDestroy();
     }
 }
+
+          
