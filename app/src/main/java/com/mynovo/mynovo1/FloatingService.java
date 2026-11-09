@@ -157,7 +157,19 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // ระบบควบคุมจอยสติ๊ก (DPAD) และขนาดปุ่ม
     private int dpadSizeDp = 160;
     private int globalBtnSizeDp = 32;
-    private static final float BTN_WINDOW_ALPHA = 0.4f;
+
+    // [แก้ไข] ความโปร่งใสระดับ "หน้าต่าง" ของปุ่ม
+    // Android 12+ จะบล็อกการแตะทะลุหน้าต่าง overlay ที่ alpha > 0.8 (max obscuring opacity)
+    // จึงต้องไม่เกิน 0.8 เด็ดขาด ใช้ 0.79 = เข้มที่สุดที่ยังแตะทะลุได้
+    // (เดิม 0.4 ทำให้จางมาก) ส่วนความชัดที่เหลือไปเพิ่มที่ตัวปุ่มแทน (พื้นเข้ม + ขอบสว่าง)
+    // [แก้ v2] ความทึบของหน้าต่างทุกบานที่ซ้อนทับจุดแตะเดียวกัน (จากแอปเดียวกัน) จะถูกรวมกัน
+    // สูตร 1-(1-a)^k ต้อง <= 0.8 เช่น 2 หน้าต่างซ้อน a ต้อง <= 0.55, 3 หน้าต่างซ้อน a ต้อง <= 0.41
+    // 0.79 เดิมจึงยังโดนบล็อกเมื่อมีปุ่ม/เคอร์เซอร์ซ้อนกัน ใช้ 0.45 (ถ้ายังกดไม่ได้ให้ลดเหลือ 0.4)
+    private static final float BTN_WINDOW_ALPHA = 0.45f;
+
+    // [แก้ไข] ค่าต่ำสุดของความโปร่งใสปุ่ม (ตัวปุ่ม) ปรับจาก 10% เป็น 40% กันปรับจนมองไม่เห็น
+    private static final float BTN_MIN_ALPHA = 0.4f;
+
     private float globalBtnAlpha = 1.0f;
     private int dpadSize;
     private DPadController dPadController;
@@ -277,6 +289,17 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private int overlayType() {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ?
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : WindowManager.LayoutParams.TYPE_PHONE;
+    }
+
+    // [เพิ่ม] พื้นหลังปุ่มแบบเข้มชัด: วงกลมสีเข้มเกือบทึบ + ขอบสีฟ้าสว่างหนา 2dp
+    // อ่านง่ายกว่าเดิมมากแม้หน้าต่างถูกจำกัด alpha ไว้ที่ 0.79
+    private GradientDrawable makeButtonBg() {
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        // [แก้ v2] หน้าต่างโดนจำกัด alpha จึงใช้สีสว่างทึบเต็มที่ (ไซยาน) + ขอบขาวหนา ให้เห็นชัดแม้ alpha ต่ำ
+        g.setColor(Color.parseColor("#FF00BCD4"));
+        g.setStroke(dpToPx(3), Color.WHITE);
+        return g;
     }
 
     // ระบบเริ่มการกดซ้ำรัวๆ (Rapid Fire Start)
@@ -904,7 +927,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
         dpadSizeDp = prefs.getInt("dpadSizeDp", 160);
         dpadSize = dpToPx(dpadSizeDp);
         globalBtnSizeDp = Math.max(20, Math.min(96, prefs.getInt("btnSizeDp", 32)));
-        globalBtnAlpha = Math.max(0.1f, Math.min(1.0f, prefs.getFloat("btnViewAlpha", 1.0f)));
+        // [แก้ไข] ใช้ค่าต่ำสุด BTN_MIN_ALPHA (ค่าเก่าที่เซฟไว้ต่ำกว่านี้จะถูกยกขึ้นให้อ่านออก)
+        globalBtnAlpha = Math.max(BTN_MIN_ALPHA, Math.min(1.0f, prefs.getFloat("btnViewAlpha", 1.0f)));
     }
 
     private void saveSettings() {
@@ -1198,13 +1222,29 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 int eyeRes = getDrawableId("btn_fps_eye", 0);
                 if (mtv != null) {
                     if (editMode) {
+                        // [แก้ไข] ไม่มี ic_circle ให้ใช้พื้นหลังเข้มชัดของเราแทน
                         if (circleRes != 0) mtv.setBackgroundResource(circleRes);
+                        else mtv.setBackground(makeButtonBg());
                         if (!(isWaitingForKey && pendingMappingButton == container)) {
                             restoreLabel(container);
                         }
                     } else if (eyeRes != 0) {
                         mtv.setBackgroundResource(eyeRes);
                         mtv.setText("");
+                    }
+                }
+            }
+
+            // [เพิ่ม] ปุ่มมุมมอง (HIDE_MOUSE): โชว์ตัวหนังสือ (คีย์ที่ตั้งไว้) เฉพาะตอนโหมดแก้ไข ซ่อนเวลาใช้งานจริง
+            if ("HIDE_MOUSE".equals(String.valueOf(container.getTag()))) {
+                TextView htv = buttonTextViewMap.get(container);
+                if (htv != null) {
+                    if (editMode) {
+                        if (!(isWaitingForKey && pendingMappingButton == container)) {
+                            restoreLabel(container);
+                        }
+                    } else {
+                        htv.setText("");
                     }
                 }
             }
@@ -1408,8 +1448,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 updateEditModeUI();
             }));
 
+            // [แก้ไข] ปุ่มโหมดพิมพ์: ใช้รูป btn_keyboard (ไม่ตกไปใช้ btn_mouse อีก)
             rowLayout.addView(createMenuImageButton(
-                    getDrawableId("btn_keyboard", getDrawableId("btn_mouse", R.drawable.btn_b)),
+                    getDrawableId("btn_keyboard", R.drawable.btn_b),
                     v -> setTypingMode(true)));
 
             rowLayout.addView(createMenuImageButton(getDrawableId("btn_cloud", R.drawable.btn_b), v -> {
@@ -2170,7 +2211,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             int idSwipe = getDrawableId("btn_swipe", R.drawable.btn_b);
             int idZoom = getDrawableId("btn_zoom", R.drawable.btn_b);
 
-            int idFire = getDrawableId("ic_fire_box", R.drawable.btn_b);
+            // [แก้ไข] ชื่อ resource ต้องไม่มีนามสกุลไฟล์ (เดิม "btn_fire_box.png" หาไม่เจอ เลยตกไปใช้ btn_b)
+            int idFire = getDrawableId("btn_fire_box", R.drawable.btn_b);
 
             int defaultCenterX = (int)(maxScreenWidth / 2f) - dpToPx(80);
             int defaultCenterY = (int)(maxScreenHeight / 2f) - dpToPx(80);
@@ -2195,17 +2237,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 "แตะซ้ำ", idRapid, v -> addNewMappingButton("RAPID_FIRE", defaultCenterX, defaultCenterY, false, -1, true)
             ));
 
+            // [แก้] เอาเมนู "ล็อกเมาส์" ออก เพราะซ้ำกับ "มุมมอง" (ปุ่มที่เคยสร้างไว้แล้วยังโหลดและใช้งานได้ตามปกติ)
             rows.addView(createButtonRow(
-                "ล็อกเมาส์", idFps, v -> addNewMappingButton("MOUSE_LOCK", defaultCenterX, defaultCenterY, false, -1, true),
-                "ปัด", idSwipe, v -> addNewMappingButton("SWIPE", defaultCenterX, defaultCenterY, false, -1, true)
-            ));
-
-            rows.addView(createButtonRow(
+                "ปัด", idSwipe, v -> addNewMappingButton("SWIPE", defaultCenterX, defaultCenterY, false, -1, true),
                 "ยิง", idFire, v -> {
                     int fireKeyId = makeKeyId(60001, 0);
                     addNewMappingButton("FIRE", defaultCenterX, defaultCenterY, false, fireKeyId, true);
-                },
-                null, 0, null
+                }
             ));
 
             addMenuLayout.addView(sv, new LinearLayout.LayoutParams(
@@ -2310,7 +2348,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                             FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) child.getLayoutParams();
                             flp.width = mainSize;
                             flp.height = mainSize;
-                            child.setLayoutParams(flp);;
+                            child.setLayoutParams(flp);
                         }
                     }
                 }
@@ -2403,16 +2441,18 @@ public class FloatingService extends Service implements MouseController.MouseEve
             });
             layout.addView(btnSizeBar);
 
-            int curBtnPct = Math.max(10, Math.min(100, Math.round(globalBtnAlpha * 100f)));
+            // [แก้ไข] ช่วงความโปร่งใสปุ่ม: 40% - 100% (เดิม 10% - 100% ปรับต่ำแล้วมองไม่เห็น)
+            final int minPct = Math.round(BTN_MIN_ALPHA * 100f);
+            int curBtnPct = Math.max(minPct, Math.min(100, Math.round(globalBtnAlpha * 100f)));
             final TextView tvBtnAlpha = createSettingsLabel("ความโปร่งใสปุ่มทุกปุ่ม (Button Opacity): " + curBtnPct + "%");
             layout.addView(tvBtnAlpha);
             SeekBar btnAlphaBar = new SeekBar(this);
-            btnAlphaBar.setMax(90);
-            btnAlphaBar.setProgress(curBtnPct - 10);
+            btnAlphaBar.setMax(100 - minPct);
+            btnAlphaBar.setProgress(curBtnPct - minPct);
             btnAlphaBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 @Override
                 public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                    int pct = 10 + progress;
+                    int pct = minPct + progress;
                     tvBtnAlpha.setText("ความโปร่งใสปุ่มทุกปุ่ม (Button Opacity): " + pct + "%");
                     applyGlobalButtonAlpha(pct / 100f);
                     saveSettings();
@@ -2696,6 +2736,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     containerSize, containerSize, overlayType(), flags, PixelFormat.TRANSLUCENT
             );
             btnParams.gravity = Gravity.TOP | Gravity.START;
+            // [แก้ไข] alpha ระดับหน้าต่างต้อง <= 0.8 ไม่งั้น Android บล็อกการแตะทะลุ (ปุ่มเข้มแล้วกดหน้าจอไม่ได้)
             btnParams.alpha = BTN_WINDOW_ALPHA;
             mapBtnContainer.setAlpha(globalBtnAlpha);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -2724,11 +2765,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (dpadResId != 0) {
                     dpadImgView.setImageResource(dpadResId);
                 } else {
-                    GradientDrawable circleBg = new GradientDrawable();
-                    circleBg.setShape(GradientDrawable.OVAL);
-                    circleBg.setColor(Color.parseColor("#4D000000"));
-                    circleBg.setStroke(dpToPx(1), Color.WHITE);
-                    dpadImgView.setBackground(circleBg);
+                    dpadImgView.setBackground(makeButtonBg());
                 }
                 dpadImgView.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 FrameLayout.LayoutParams imgParams = new FrameLayout.LayoutParams(mainSize, mainSize);
@@ -2747,21 +2784,38 @@ public class FloatingService extends Service implements MouseController.MouseEve
             mapBtn.setTextColor(Color.WHITE);
             mapBtn.setTypeface(null, android.graphics.Typeface.BOLD);
             mapBtn.setGravity(Gravity.CENTER);
-            mapBtn.setTextSize(10f);
+            // [แก้ไข] ตัวอักษรใหญ่ขึ้นและเงาเข้มขึ้น อ่านง่ายบนฉากหลังทุกสี
+            mapBtn.setTextSize(12f);
             mapBtn.setMaxLines(1);
             mapBtn.setPadding(dpToPx(1), 0, dpToPx(1), 0);
-            mapBtn.setShadowLayer(3f, 0f, 0f, Color.BLACK);
+            mapBtn.setShadowLayer(4f, 0f, 0f, Color.BLACK);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                mapBtn.setAutoSizeTextTypeUniformWithConfiguration(6, 11, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+                mapBtn.setAutoSizeTextTypeUniformWithConfiguration(8, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
             }
 
             if (type.equals("DPAD")) {
                 mapBtn.setText("");
             } else {
                 String label;
-                if (type.equals("HIDE_MOUSE")) { label = "👁️"; }
-                else if (type.equals("RAPID_FIRE")) { label = "⚡"; }
-                else if (type.equals("MOUSE_LOCK")) { label = "🖱️"; }
+                // [แก้ไข] ทุกชนิดปุ่ม (ยกเว้นปุ่มยิงที่มีรูปของตัวเอง) ใช้พื้นหลังเข้มชัด + ขอบสว่าง
+                if (type.equals("HIDE_MOUSE")) {
+                    int fpsEyeRes = getDrawableId("btn_fps_eye", 0);
+                    if (fpsEyeRes != 0) {
+                        mapBtn.setBackgroundResource(fpsEyeRes);
+                        label = "";
+                    } else {
+                        label = "👁️";
+                        mapBtn.setBackground(makeButtonBg());
+                    }
+                }
+                else if (type.equals("RAPID_FIRE")) {
+                    label = "⚡";
+                    mapBtn.setBackground(makeButtonBg());
+                }
+                else if (type.equals("MOUSE_LOCK")) {
+                    label = "🖱️";
+                    mapBtn.setBackground(makeButtonBg());
+                }
                 else if (type.equals("FIRE")) {
                     int fireRes = getDrawableId("btn_fire", 0);
                     if (fireRes != 0) {
@@ -2769,15 +2823,23 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         label = "";
                     } else {
                         label = "Fire";
+                        mapBtn.setBackground(makeButtonBg());
+                    }
+                }
+                // [เพิ่ม] ปุ่มแตะทั่วไป (NORMAL) ที่วางลงบนจอ: ใช้รูป btn_circle_outline แทนพื้นหลังวงกลมเดิม
+                else if (type.equals("NORMAL")) {
+                    int tapRes = getDrawableId("btn_circle_outline", 0);
+                    if (tapRes != 0) {
+                        mapBtn.setBackgroundResource(tapRes);
+                        label = "";
+                    } else {
+                        label = "?";
+                        mapBtn.setBackground(makeButtonBg());
                     }
                 }
                 else {
                     label = "?";
-                    GradientDrawable circleBg = new GradientDrawable();
-                    circleBg.setShape(GradientDrawable.OVAL);
-                    circleBg.setColor(Color.parseColor("#4D000000"));
-                    circleBg.setStroke(dpToPx(1), Color.WHITE);
-                    mapBtn.setBackground(circleBg);
+                    mapBtn.setBackground(makeButtonBg());
                 }
                 mapBtn.setText(label);
             }
@@ -2938,7 +3000,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private void applyGlobalButtonAlpha(float a) {
-        globalBtnAlpha = Math.max(0.1f, Math.min(1.0f, a));
+        // [แก้ไข] ใช้ค่าต่ำสุด BTN_MIN_ALPHA แทน 0.1
+        globalBtnAlpha = Math.max(BTN_MIN_ALPHA, Math.min(1.0f, a));
         for (View b : new ArrayList<>(mappingButtons)) {
             if (b == null) continue;
             applyButtonAlpha(b, globalBtnAlpha);
@@ -3539,5 +3602,3 @@ public class FloatingService extends Service implements MouseController.MouseEve
         super.onDestroy();
     }
 }
-
-          
