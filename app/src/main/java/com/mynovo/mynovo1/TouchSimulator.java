@@ -33,6 +33,9 @@ public class TouchSimulator {
     // เวลาค้างนิ้วของ simulateClick (ms) เกมที่รับปุ่มไม่ติดให้เพิ่ม (เช่น 40-60) ถ้าอยากให้ไวสุดให้ลด (เช่น 10-15)
     private static final long CLICK_HOLD_MS = 12L;
 
+    // accepted=false ติดกันกี่ครั้งถึงจะแจ้งผู้ใช้ว่า ROM อาจบล็อก
+    private static final int REJECT_STREAK_LIMIT = 8;
+
     private static volatile Object iInputManager = null;
     private static volatile Method injectInputEventMethod = null;
 
@@ -60,6 +63,9 @@ public class TouchSimulator {
 
     private static Context appContext = null;
     private static long lastInitTime = 0;
+
+    // นับ accepted=false ติดกัน (ใช้เฉพาะเธรดส่ง event)
+    private static int failStreak = 0;
 
     // cache ผลเช็คสิทธิ์ Shizuku กันเรียก binder ซ้ำทุกครั้งที่กด
     private static volatile long permOkUntil = 0;
@@ -352,6 +358,7 @@ public class TouchSimulator {
                 boolean accepted = true;
                 boolean threw = false;
                 boolean serverFailed = false;
+                Throwable err = null;
                 try {
                     if (viaServer) {
                         serverFailed = !ShellServerClient.send(ev);
@@ -361,7 +368,8 @@ public class TouchSimulator {
                     }
                 } catch (Throwable t) {
                     threw = true;
-                    Log.e(TAG, "Shizuku multi-touch injection error", rootCause(t));
+                    err = rootCause(t);
+                    Log.e(TAG, "Shizuku multi-touch injection error", err);
                 } finally {
                     ev.recycle();
                 }
@@ -371,19 +379,24 @@ public class TouchSimulator {
                             + " via=" + (viaServer ? "server" : "shizuku") + " accepted=" + accepted);
                 }
 
+                if (accepted && !threw && !serverFailed) failStreak = 0;
+
                 if (serverFailed) {
                     Log.w(TAG, "shell server send failed, resetting state");
                     handleInjectFailure(false);
                     ShellServerClient.ensureConnectedAsync();
                 } else if (threw) {
+                    if (err instanceof SecurityException) {
+                        RomGuide.markNeeded(appContext, "ROM ปฏิเสธสิทธิ์");
+                    }
                     handleInjectFailure(true);
                 } else if (!accepted) {
-                    // [แก้ไข] เดิมเรียก handleInjectFailure() ซึ่งล้างนิ้ว "ทุกตัว" ที่ active อยู่ทิ้งหมด
-                    // (รวมนิ้วมุมมอง id=2 และนิ้วหลอก id=4) ทุกครั้งที่มีนิ้วใดนิ้วหนึ่ง accepted=false
-                    // ซึ่งเกิดได้บ่อยเวลามีหลายนิ้วพร้อมกัน (เช่น มองกล้อง+กดปุ่มอื่นพร้อมกัน)
-                    // ทำให้กล้องหยุด/หันไม่ได้ทันทีที่มีนิ้วอื่นมาชนจังหวะ
-                    // ตอนนี้แค่ log เฉยๆ ไม่ล้างสถานะ เก็บ hard-reset ไว้เฉพาะ exception จริง (threw) กับ server พัง (serverFailed)
+                    // ไม่ล้างสถานะนิ้ว (กันกล้องหยุดเวลามีหลายนิ้วชนกัน) แค่นับไว้แจ้งผู้ใช้
                     Log.w(TAG, "injectInputEvent returned false (ignored, keeping pointer state)");
+                    if (++failStreak >= REJECT_STREAK_LIMIT) {
+                        failStreak = 0;
+                        RomGuide.markNeeded(appContext, "ระบบไม่รับ event");
+                    }
                 }
             }
         }
