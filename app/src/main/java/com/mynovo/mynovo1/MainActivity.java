@@ -142,6 +142,9 @@ public class MainActivity extends AppCompatActivity {
         navAccount.setOnClickListener(v -> loadAccountView());
         navActivation.setOnClickListener(v -> handleActivationClick());
         navSettings.setOnClickListener(v -> loadSettingsView());
+
+        // [ใหม่] ปุ่มปากกากลางแถบเมนูล่าง
+        addCenterPenButton();
     }
 
     @Override
@@ -180,6 +183,9 @@ public class MainActivity extends AppCompatActivity {
             checkRealActivationStatus();
             if (ok) refreshCurrentDialog();
         });
+
+        // [ใหม่] ถ้าเพิ่งส่งทัชไม่ผ่าน (ROM บล็อก) แสดงวิธีเปิดสวิตช์ของยี่ห้อนั้น
+        RomGuide.showIfNeeded(this);
     }
 
     private void refreshCurrentDialog() {
@@ -365,6 +371,45 @@ public class MainActivity extends AppCompatActivity {
         layout.addView(tv);
         fragmentContainer.removeAllViews();
         fragmentContainer.addView(layout);
+    }
+
+    // ===== [ใหม่] ปุ่มปากกากลางแถบเมนูล่าง (แทรกระหว่าง Account กับ Activation) =====
+    // แทรกจากโค้ด ไม่ต้องแก้ activity_main.xml ต้องมี res/drawable/btn_pen.png
+    private void addCenterPenButton() {
+        try {
+            ViewGroup parent = (ViewGroup) navAccount.getParent();
+            if (!(parent instanceof LinearLayout)) {
+                Log.w("NAV", "nav parent is not LinearLayout -> skip pen button");
+                return;
+            }
+            if (parent.findViewWithTag("NAV_PEN") != null) return;
+
+            float d = getResources().getDisplayMetrics().density;
+            int size = Math.round(44 * d);
+
+            FrameLayout slot = new FrameLayout(this);
+            slot.setTag("NAV_PEN");
+            slot.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+            ImageView pen = new ImageView(this);
+            pen.setImageResource(R.drawable.btn_pen);
+            pen.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            pen.setContentDescription("Pen");
+            pen.setClickable(true);
+            pen.setFocusable(true);
+            pen.setLayoutParams(new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
+            pen.setOnClickListener(v -> onPenButtonClick());
+            slot.addView(pen);
+
+            parent.addView(slot, parent.indexOfChild(navAccount) + 1);
+        } catch (Exception e) {
+            Log.w("NAV", "addCenterPenButton failed: " + e);
+        }
+    }
+
+    // TODO: ใส่หน้าที่ของปุ่มปากกาตรงนี้
+    private void onPenButtonClick() {
+        Toast.makeText(this, "✏️ Pen: coming soon", Toast.LENGTH_SHORT).show();
     }
 
     private void handleActivationClick() {
