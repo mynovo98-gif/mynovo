@@ -115,6 +115,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private View addMenuView;
     private View iconSettingsView;
     private View cloudView;
+<<<<<<< HEAD
+=======
+    private int presetSlot = 0;                       // 0,1,2 = พรีเซ็ต 1,2,3
+    private final Button[] btnSlot = new Button[3];
+    private EditText etShareCode;
+>>>>>>> ปุ่ม
     private View buttonSettingsView;
     private WindowManager.LayoutParams buttonSettingsParams;
 
@@ -2476,20 +2482,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (last != null && now - last < 150) return true;
         lastTapAt.put(keyCode, now);
         return false;
-    }
-
-    private void applyViewSettingsFromButton() {
-        if (mouseController == null) return;
-        for (View b : mappingButtons) {
-            if (b == null) continue;
-            String tag = String.valueOf(b.getTag());
-            if ("HIDE_MOUSE".equals(tag)) {
-                int[] loc = new int[2];
-                b.getLocationOnScreen(loc);
-                mouseController.setTargetButtonPosition(
-                        loc[0] + b.getWidth() / 2f,
-                        loc[1] + b.getHeight() / 2f);
-                Float sx = buttonSensXMap.get(b);
                 Float sy = buttonSensYMap.get(b);
                 mouseController.setViewSensitivity(sx != null ? sx : 1f, sy != null ? sy : 1f);
                 Integer hz = buttonHzMap.get(b);
@@ -2522,45 +2514,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         cur = Math.max(MIN, Math.min(MAX, cur));
 
         final TextView tv = createSettingsLabel(name + String.format(java.util.Locale.US, "%.2f", cur));
-        layout.addView(tv);
-
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-
-        final SeekBar bar = new SeekBar(this);
-        bar.setMax(Math.round((MAX - MIN) * 100f));
-        bar.setProgress(Math.round((cur - MIN) * 100f));
-        bar.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                float v = MIN + progress / 100f;
-                tv.setText(name + String.format(java.util.Locale.US, "%.2f", v));
-                map.put(container, v);
-                applyViewSettingsFromButton();
-            }
-            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
-            @Override public void onStopTrackingTouch(SeekBar seekBar) { savePresetToCloud(); }
-        });
-
-        TextView minus = createStepButton("−");
-        minus.setOnClickListener(v -> {
-            bar.setProgress(Math.max(0, bar.getProgress() - 1));
-            savePresetToCloud();
-        });
-        TextView plus = createStepButton("+");
-        plus.setOnClickListener(v -> {
-            bar.setProgress(Math.min(bar.getMax(), bar.getProgress() + 1));
-            savePresetToCloud();
-        });
-
-        row.addView(minus);
-        row.addView(bar);
-        row.addView(plus);
-        layout.addView(row);
-    }
-
     private void addHzRow(LinearLayout layout, final View container) {
         final int[] STEPS = {125, 250, 500, 1000};
         Integer saved = buttonHzMap.get(container);
@@ -2573,6 +2526,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         final TextView tv = createSettingsLabel(name + STEPS[curIdx]);
         layout.addView(tv);
 
+<<<<<<< HEAD
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -2743,329 +2697,21 @@ public class FloatingService extends Service implements MouseController.MouseEve
         final TextView tv = createSettingsLabel(name + cur);
         layout.addView(tv);
 
+=======
+>>>>>>> ปุ่ม
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
 
         final SeekBar bar = new SeekBar(this);
-        bar.setMax(max - min);
-        bar.setProgress(cur - min);
+        bar.setMax(STEPS.length - 1);
+        bar.setProgress(curIdx);
         bar.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
-            public void onProgressChanged(SeekBar s, int progress, boolean fromUser) {
-                int v = min + progress;
-                tv.setText(name + v);
-                cb.on(v);
-            }
-            @Override public void onStartTrackingTouch(SeekBar s) {}
-            @Override public void onStopTrackingTouch(SeekBar s) { savePresetToCloud(); }
-        });
-
-        TextView minus = createStepButton("−");
-        minus.setOnClickListener(v -> bar.setProgress(Math.max(0, bar.getProgress() - 1)));
-        TextView plus = createStepButton("+");
-        plus.setOnClickListener(v -> bar.setProgress(Math.min(bar.getMax(), bar.getProgress() + 1)));
-
-        row.addView(minus);
-        row.addView(bar);
-        row.addView(plus);
-        layout.addView(row);
-    }
-
-    private void bringCursorToFront() {
-        if (batchLoading) return;
-        if (mouseController != null) mouseController.bringCursorToFront();
-    }
-
-    private void toggleMouseLock() {
-        if (isTypingMode) return;
-        releaseAllTapHolds();
-        if (dPadController != null) dPadController.release();
-        stopAllRapidTaps();
-        TouchSimulator.releaseTouch();
-        mouseLeftToken = 0;
-        if (mouseController == null) return;
-
-        boolean willLock = !mouseController.isMouseActive();
-        if (willLock) {
-            applyViewSettingsFromButton();
-            closeSubWindows();
-            isMenuShown = false;
-            if (menuView != null) menuView.setVisibility(View.GONE);
-            if (floatingView != null) floatingView.setVisibility(View.VISIBLE);
-            updateEditModeUI();
-        }
-
-        mouseController.toggleMouseMode();
-        isMouseMode = mouseController.isMouseActive();
-    }
-
-    private void createAddMenuWindow() {
-        try {
-            LinearLayout addMenuLayout = new LinearLayout(this);
-            addMenuLayout.setOrientation(LinearLayout.VERTICAL);
-            addMenuLayout.setPadding(dpToPx(8), dpToPx(8), dpToPx(8), dpToPx(8));
-
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.parseColor("#151823"));
-            bg.setCornerRadius(dpToPx(20));
-            bg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
-            addMenuLayout.setBackground(bg);
-
-            LinearLayout headerLayout = new LinearLayout(this);
-            headerLayout.setOrientation(LinearLayout.HORIZONTAL);
-            headerLayout.setGravity(Gravity.CENTER_VERTICAL);
-            headerLayout.setPadding(0, 0, 0, dpToPx(4));
-
-            LinearLayout titleContainer = new LinearLayout(this);
-            titleContainer.setOrientation(LinearLayout.VERTICAL);
-            titleContainer.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f));
-
-            TextView tvTitle = new TextView(this);
-            tvTitle.setText("เพิ่มตัวควบคุม");
-            tvTitle.setTextColor(Color.WHITE);
-            tvTitle.setTextSize(15f);
-            tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
-            titleContainer.addView(tvTitle);
-            headerLayout.addView(titleContainer);
-
-            TextView btnClose = new TextView(this);
-            btnClose.setText("✕");
-            btnClose.setTextColor(Color.parseColor("#8C92A4"));
-            btnClose.setTextSize(16f);
-            btnClose.setGravity(Gravity.CENTER);
-            btnClose.setPadding(dpToPx(6), dpToPx(6), dpToPx(6), dpToPx(6));
-            btnClose.setOnClickListener(v -> {
-                if (isWaitingForKey) cancelKeyWait();
-                addMenuView.setVisibility(View.GONE);
-                menuView.setVisibility(View.GONE);
-                menuView.setVisibility(View.VISIBLE);
-                updateEditModeUI();
-            });
-            headerLayout.addView(btnClose);
-            addMenuLayout.addView(headerLayout);
-
-            int idTap = getDrawableId("btn_tap", R.drawable.btn_b);
-            int idDpad = getDrawableId("btn_dpad", R.drawable.btn_b);
-            int idFps = getDrawableId("btn_fps", R.drawable.btn_b);
-            int idRapid = getDrawableId("btn_rapid", R.drawable.btn_b);
-            int idSwipe = getDrawableId("btn_swipe", R.drawable.btn_b);
-            int idZoom = getDrawableId("btn_zoom", R.drawable.btn_b);
-
-            int idFire = getDrawableId("btn_fire_box", R.drawable.btn_b);
-
-            int defaultCenterX = (int)(maxScreenWidth / 2f) - dpToPx(80);
-            int defaultCenterY = (int)(maxScreenHeight / 2f) - dpToPx(80);
-
-            android.widget.ScrollView sv = makeCappedScrollView(dpToPx(90));
-            LinearLayout rows = new LinearLayout(this);
-            rows.setOrientation(LinearLayout.VERTICAL);
-            sv.addView(rows, new android.widget.ScrollView.LayoutParams(
-                    android.widget.ScrollView.LayoutParams.MATCH_PARENT,
-                    android.widget.ScrollView.LayoutParams.WRAP_CONTENT));
-
-            rows.addView(createButtonRow(
-                "แตะ", idTap, v -> addNewMappingButton("NORMAL", defaultCenterX, defaultCenterY, false, -1, true),
-                "จอยสติ๊ก", idDpad, v -> {
-                    if (dPadController != null) return;
-                    addNewMappingButton("DPAD", defaultCenterX, defaultCenterY, false, -1, true);
-                }
-            ));
-
-            rows.addView(createButtonRow(
-                "มุมมอง", idFps, v -> addNewMappingButton("HIDE_MOUSE", defaultCenterX, defaultCenterY, false, -1, true),
-                "แตะซ้ำ", idRapid, v -> addNewMappingButton("RAPID_FIRE", defaultCenterX, defaultCenterY, false, -1, true)
-            ));
-
-            rows.addView(createButtonRow(
-                "ปัด", idSwipe, v -> addNewMappingButton("SWIPE", defaultCenterX, defaultCenterY, false, -1, true),
-                "ยิง", idFire, v -> {
-                    int fireKeyId = makeKeyId(60001, 0);
-                    addNewMappingButton("FIRE", defaultCenterX, defaultCenterY, false, fireKeyId, true);
-                }
-            ));
-
-            addMenuLayout.addView(sv, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-            addMenuView = addMenuLayout;
-            addMenuParams = new WindowManager.LayoutParams(
-                    dpToPx(280), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
-            addMenuParams.gravity = Gravity.TOP | Gravity.START;
-            addMenuParams.x = 0; addMenuParams.y = 0;
-            addMenuView.setVisibility(View.GONE);
-            windowManager.addView(addMenuView, addMenuParams);
-        } catch (Exception e) {}
-    }
-
-    private void showAddMenu() {
-        if (addMenuView == null) return;
-        try {
-            if (addMenuView.getParent() != null) windowManager.removeView(addMenuView);
-            windowManager.addView(addMenuView, addMenuParams);
-        } catch (Exception ignored) {}
-        addMenuView.setVisibility(View.VISIBLE);
-        bringCursorToFront();
-    }
-
-    private LinearLayout createButtonRow(String text1, int iconRes1, View.OnClickListener l1, String text2, int iconRes2, View.OnClickListener l2) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        rowParams.setMargins(0, dpToPx(3), 0, dpToPx(3));
-        row.setLayoutParams(rowParams);
-        row.addView(createSingleMenuCard(text1, iconRes1, l1));
-        if (text2 == null) {
-            View spacer = new View(this);
-            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, dpToPx(124), 1.0f);
-            sp.setMargins(dpToPx(3), 0, dpToPx(3), 0);
-            spacer.setLayoutParams(sp);
-            row.addView(spacer);
-        } else {
-            row.addView(createSingleMenuCard(text2, iconRes2, l2));
-        }
-        return row;
-    }
-
-    private View createSingleMenuCard(String title, int iconResId, View.OnClickListener listener) {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setGravity(Gravity.CENTER);
-        card.setPadding(dpToPx(4), dpToPx(2), dpToPx(4), dpToPx(2));
-
-        GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(Color.parseColor("#1B1F2D"));
-        cardBg.setCornerRadius(dpToPx(10));
-        cardBg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
-        card.setBackground(cardBg);
-
-        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(0, dpToPx(124), 1.0f);
-        cardParams.setMargins(dpToPx(3), 0, dpToPx(3), 0);
-        card.setLayoutParams(cardParams);
-
-        ImageView ivIcon = new ImageView(this);
-        ivIcon.setImageResource(iconResId);
-        ivIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        ivIcon.setLayoutParams(new LinearLayout.LayoutParams(dpToPx(84), dpToPx(84)));
-        card.addView(ivIcon);
-
-        TextView tvLabel = new TextView(this);
-        tvLabel.setText(title);
-        tvLabel.setTextColor(Color.WHITE);
-        tvLabel.setTextSize(11f);
-        tvLabel.setGravity(Gravity.CENTER);
-        tvLabel.setPadding(0, dpToPx(3), 0, 0);
-        card.addView(tvLabel);
-
-        card.setOnClickListener(listener);
-        return card;
-    }
-
-    private void updateDpadButtonsSize() {
-        for (View container : mappingButtons) {
-            if (container != null && "DPAD".equals(container.getTag())) {
-                int mainSize = dpadSize;
-                int padding = dpToPx(10);
-                int containerSize = mainSize + (padding * 2);
-
-                WindowManager.LayoutParams lp = (WindowManager.LayoutParams) container.getLayoutParams();
-                if (lp != null) {
-                    lp.width = containerSize;
-                    lp.height = containerSize;
-                    try {
-                        windowManager.updateViewLayout(container, lp);
-                    } catch (Exception ignored) {}
-                }
-
-                if (container instanceof FrameLayout) {
-                    FrameLayout fl = (FrameLayout) container;
-                    for (int i = 0; i < fl.getChildCount(); i++) {
-                        View child = fl.getChildAt(i);
-                        if (child instanceof TextView || "DPAD_IMG".equals(child.getTag())) {
-                            FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) child.getLayoutParams();
-                            flp.width = mainSize;
-                            flp.height = mainSize;
-                            child.setLayoutParams(flp);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private void createIconSettingsWindow() {
-        try {
-            final LinearLayout outer = new LinearLayout(this);
-            outer.setOrientation(LinearLayout.VERTICAL);
-            outer.setPadding(dpToPx(20), dpToPx(20), dpToPx(20), dpToPx(20));
-
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.parseColor("#282B3E"));
-            bg.setCornerRadius(dpToPx(16));
-            bg.setStroke(dpToPx(2), Color.parseColor("#44496B"));
-            outer.setBackground(bg);
-
-            TextView tvTitle = new TextView(this);
-            tvTitle.setText("ตั้งค่าระบบ (Settings)");
-            tvTitle.setTextColor(Color.WHITE);
-            tvTitle.setTextSize(18f);
-            tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
-            tvTitle.setGravity(Gravity.CENTER);
-            tvTitle.setPadding(0, 0, 0, dpToPx(20));
-            outer.addView(tvTitle);
-
-            android.widget.ScrollView sv = makeCappedScrollView(dpToPx(200));
-            final LinearLayout layout = new LinearLayout(this);
-            layout.setOrientation(LinearLayout.VERTICAL);
-            sv.addView(layout, new android.widget.ScrollView.LayoutParams(
-                    android.widget.ScrollView.LayoutParams.MATCH_PARENT,
-                    android.widget.ScrollView.LayoutParams.WRAP_CONTENT));
-            outer.addView(sv, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-            layout.addView(createSettingsLabel("ความโปร่งใสของไอคอนเมนู"));
-            SeekBar alphaSeekBar = new SeekBar(this);
-            alphaSeekBar.setMax(100);
-            alphaSeekBar.setProgress((int)(currentAlpha * 100));
-            alphaSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-                @Override
-                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                    currentAlpha = Math.max(0.3f, progress / 100f);
-                    if (floatingView != null) floatingView.setAlpha(currentAlpha);
-                    saveSettings();
-                }
-                @Override public void onStartTrackingTouch(SeekBar seekBar) {}
-                @Override public void onStopTrackingTouch(SeekBar seekBar) {}
-            });
-            layout.addView(alphaSeekBar);
-
-            final TextView tvDpadLabel = createSettingsLabel("ขนาดปุ่มจอยสติ๊ก (DPAD Size): " + dpadSizeDp + " dp");
-            layout.addView(tvDpadLabel);
-
-            SeekBar dpadSizeSeekBar = new SeekBar(this);
-            dpadSizeSeekBar.setMax(200);
-            dpadSizeSeekBar.setProgress(Math.max(0, dpadSizeDp - 80));
-            dpadSizeSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-                @Override
-                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                    dpadSizeDp = 80 + progress;
-                    dpadSize = dpToPx(dpadSizeDp);
-                    tvDpadLabel.setText("ขนาดปุ่มจอยสติ๊ก (DPAD Size): " + dpadSizeDp + " dp");
-                    updateDpadButtonsSize();
-                    saveSettings();
-                }
-                @Override public void onStartTrackingTouch(SeekBar seekBar) {}
-                @Override public void onStopTrackingTouch(SeekBar seekBar) {}
-            });
-            layout.addView(dpadSizeSeekBar);
-
-            final TextView tvBtnSize = createSettingsLabel("ขนาดปุ่มทุกปุ่ม (Button Size): " + globalBtnSizeDp + " dp");
-            layout.addView(tvBtnSize);
-            SeekBar btnSizeBar = new SeekBar(this);
-            btnSizeBar.setMax(96 - 20);
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                int hz = STEPS[progress];
+                tv.setText(name + hz);
             btnSizeBar.setProgress(Math.max(0, Math.min(96 - 20, globalBtnSizeDp - 20)));
             btnSizeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 @Override
@@ -3092,6 +2738,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                     int pct = minPct + progress;
                     tvBtnAlpha.setText("ความโปร่งใสปุ่มทุกปุ่ม (Button Opacity): " + pct + "%");
+<<<<<<< HEAD
                     applyGlobalButtonAlpha(pct / 100f);
                     saveSettings();
                 }
@@ -4350,6 +3997,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
         rapidFireRunnables.clear();
         activeTouchPointers.clear();
         dPadController = null;
+=======
+>>>>>>> ปุ่ม
         isMouseMode = false;
         mouseLeftToken = 0;
 
