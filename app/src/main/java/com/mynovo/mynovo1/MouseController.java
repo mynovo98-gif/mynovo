@@ -173,9 +173,8 @@ public class MouseController {
         resetMouseFilter();
     }
 
-    // ===== [เพิ่ม] Straight Line Correction (โหมดมุมมองเท่านั้น ทั้งแกน X และ Y) =====
+    // ===== Straight Line Correction (โหมดมุมมองเท่านั้น ทั้งแกน X และ Y) =====
     // ถ้าเมาส์ลากเกือบตรงแกนใดแกนหนึ่ง (เบี่ยงไม่เกิน slcAngleDeg) จะลดแกนที่เบี่ยงลง
-    // ยิ่งตรงมากยิ่งตัดมาก (ไล่ระดับนุ่มๆ ด้วย smoothstep ไม่มีรอยหักที่ขอบมุม)
     // slcStrength: 0 = ไม่ตัด, 1 = ตัดส่วนเบี่ยงทิ้งหมดเมื่อลากตรงเป๊ะ
     private volatile boolean slcEnabled = false;
     private volatile float slcAngleDeg = 10f;
@@ -314,6 +313,10 @@ public class MouseController {
     private boolean rightDown = false;
     private boolean prevSecondary = false;
     private boolean prevPrimary = false;
+    // [เพิ่ม] ปุ่มเสริมของเมาส์: 60003 = กลาง, 60004 = ข้างหลัง, 60005 = ข้างหน้า
+    private boolean prevBack = false, prevFwd = false, prevMid = false;
+    // [เพิ่ม] ระยะที่รีคอย์ลากไปสะสม (ใช้ดึงนิ้วกลับตอนปล่อยปุ่มยิง)
+    private double recoilOffX = 0, recoilOffY = 0;
 
     private int lostPointerStreak = 0;
 
@@ -546,6 +549,8 @@ public class MouseController {
         void onMouseLockedLeftDown();
         // ปล่อยคลิกซ้าย ตอนล็อคเมาส์
         void onMouseLockedLeftUp();
+        // [เพิ่ม] ปุ่มเสริมของเมาส์: 60003 = กลาง, 60004 = ข้างหลัง, 60005 = ข้างหน้า
+        void onMouseExtraButton(int code, boolean down);
     }
 
     public MouseController(Context context, WindowManager windowManager, float maxWidth, float maxHeight, int cursorSize, float sensitivity, MouseEventListener listener) {
@@ -596,6 +601,42 @@ public class MouseController {
         // สลับโหมดส่ง (Hz <-> ซิงค์เฟรม) ต้องเคลียร์งานที่นัดไว้ของโหมดเก่าก่อน
         cancelViewInject();
         this.viewInjectHz = newHz;
+    }
+
+    // [เพิ่ม] รีคอย์: ขยับนิ้วเสมือนของโหมดมุมมองแบบสัมพัทธ์ (เรียกจาก main thread)
+    public void injectMove(float dx, float dy) {
+        if (destroyed || isPaused || !isMouseMode || mouseMoveToken == 0) return;
+        viewX += dx;
+        viewY += dy;
+        recoilOffX += dx;
+        recoilOffY += dy;
+
+        final double yLim = maxScreenHeight * VIEW_Y_LIMIT_SCREENS;
+        if (viewY < -yLim) viewY = -yLim;
+        else if (viewY > maxScreenHeight + yLim) viewY = maxScreenHeight + yLim;
+
+        final double xLim = maxScreenWidth * VIEW_X_LIMIT_SCREENS;
+        if (viewX < -xLim) viewX = -xLim;
+        else if (viewX > maxScreenWidth + xLim) viewX = maxScreenWidth + xLim;
+
+        scheduleViewInject();
+    }
+
+    // [เพิ่ม] ปล่อยปุ่มยิง: ยกนิ้วแล้ววางใหม่ที่จุดก่อนรีคอย์ (กล้องไม่ขยับ)
+    public void endRecoil() {
+        double ox = recoilOffX, oy = recoilOffY;
+        recoilOffX = 0;
+        recoilOffY = 0;
+        if (ox == 0 && oy == 0) return;
+        if (destroyed || isPaused || !isMouseMode || mouseMoveToken == 0) return;
+
+        cancelViewInject();
+        TouchSimulator.simulateMoveF(mouseMoveToken, 2, (float) viewX, (float) viewY);
+        TouchSimulator.simulateUp(mouseMoveToken, 2, Math.round((float) viewX), Math.round((float) viewY));
+
+        viewX = Math.max(0.0, Math.min(maxScreenWidth - 1, viewX - ox));
+        viewY = Math.max(0.0, Math.min(maxScreenHeight - 1, viewY - oy));
+        mouseMoveToken = TouchSimulator.simulateDown(2, Math.round((float) viewX), Math.round((float) viewY));
     }
 
     private void initView() {
@@ -925,6 +966,15 @@ public class MouseController {
         if (!secNow) rightDown = false;
         prevSecondary = secNow;
 
+        // [เพิ่ม] ปุ่มเสริม: กลาง / ข้างหลัง / ข้างหน้า แยกออกจากคลิกซ้าย
+        final int bs = e.getButtonState();
+        boolean backNow = (bs & MotionEvent.BUTTON_BACK) != 0;
+        boolean fwdNow  = (bs & MotionEvent.BUTTON_FORWARD) != 0;
+        boolean midNow  = (bs & MotionEvent.BUTTON_TERTIARY) != 0;
+        if (backNow != prevBack) { prevBack = backNow; eventListener.onMouseExtraButton(60004, backNow); }
+        if (fwdNow  != prevFwd)  { prevFwd  = fwdNow;  eventListener.onMouseExtraButton(60005, fwdNow); }
+        if (midNow  != prevMid)  { prevMid  = midNow;  eventListener.onMouseExtraButton(60003, midNow); }
+
         // จับปุ่มซ้ายจากการเปลี่ยนของ buttonState (กดซ้ายตอนขวายังค้างอยู่)
         boolean priNow = (e.getButtonState() & MotionEvent.BUTTON_PRIMARY) != 0;
         int act0 = e.getActionMasked();
@@ -1009,7 +1059,7 @@ public class MouseController {
                     float dx = Math.max(-MAX_FRAME_DELTA_X, Math.min(MAX_FRAME_DELTA_X, inDx));
                     float dy = Math.max(-MAX_FRAME_DELTA, Math.min(MAX_FRAME_DELTA, inDy));
 
-                    // [เพิ่ม] Straight Line Correction (ทั้งแกน X และ Y) ใช้ได้ทั้งระบบคงที่และระบบบิต
+                    // Straight Line Correction (ทั้งแกน X และ Y) ใช้ได้ทั้งระบบคงที่และระบบบิต
                     applyStraightLine(dx, dy, dtMsFull);
                     dx = slcOut[0];
                     dy = slcOut[1];
@@ -1209,6 +1259,13 @@ public class MouseController {
                     }
                     break;
                 }
+                // [เพิ่ม] ปุ่มเสริม (กลาง/ข้างหลัง/ข้างหน้า) ห้ามนับเป็นคลิกซ้าย
+                boolean extraBtn = ab == MotionEvent.BUTTON_BACK || ab == MotionEvent.BUTTON_FORWARD
+                        || ab == MotionEvent.BUTTON_TERTIARY
+                        || (ab == 0 && (e.getButtonState() & MotionEvent.BUTTON_PRIMARY) == 0
+                                && (e.getButtonState() & (MotionEvent.BUTTON_BACK
+                                    | MotionEvent.BUTTON_FORWARD | MotionEvent.BUTTON_TERTIARY)) != 0);
+                if (extraBtn) break;
                 // ล็อคเมาส์อยู่: กดซ้ายลง -> FloatingService กดค้างที่ปุ่มซึ่งตั้งเป็น MS_L
                 if (isMouseMode) {
                     if (!pressing) {
@@ -1227,6 +1284,11 @@ public class MouseController {
 
             case MotionEvent.ACTION_BUTTON_RELEASE:
             case MotionEvent.ACTION_UP:
+                {
+                    int rab = e.getActionButton();
+                    if (rab == MotionEvent.BUTTON_BACK || rab == MotionEvent.BUTTON_FORWARD
+                            || rab == MotionEvent.BUTTON_TERTIARY) break;
+                }
                 if (isMouseMode && pressing && e.getActionButton() != MotionEvent.BUTTON_SECONDARY) {
                     pressing = false;
                     eventListener.onMouseLockedLeftUp();
@@ -1273,6 +1335,10 @@ public class MouseController {
         if (isMouseMode) {
             if (!wasMouseMode) {
                 lastMoveNs = 0;
+                // [เพิ่ม] เคลียร์งานส่งตำแหน่งที่ค้างและรีเซ็ตเวลา กันหน่วงหลังสลับโหมด
+                cancelViewInject();
+                lastInjectNs = 0;
+                recoilOffX = 0; recoilOffY = 0;
                 smoothedLeftSpeedPxMs = 0f;
                 lostPointerStreak = 0;
                 resetMouseFilter();
@@ -1382,6 +1448,9 @@ public class MouseController {
     public void releaseMouseState() {
         rightDown = false;
         prevSecondary = false;
+        // [เพิ่ม] กันปุ่มเสริมและรีคอย์ค้าง
+        prevBack = prevFwd = prevMid = false;
+        recoilOffX = 0; recoilOffY = 0;
         lostPointerStreak = 0;
         resetMouseFilter();
         // ปล่อยนิ้วคลิกซ้ายที่กดค้างอยู่ (ถ้ามี)
