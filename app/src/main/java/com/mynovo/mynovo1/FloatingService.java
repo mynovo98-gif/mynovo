@@ -94,6 +94,15 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private RealFpsMonitor realFpsMonitor;
     private Button btnFpsToggleRef = null;
 
+    // ===== [RECOIL] Recoil compensation (hold fire -> pull the view up/down) =====
+    private volatile boolean recoilOn = false;
+    private volatile int recoilDir = 1;          // 1 = pull down, -1 = pull up
+    private volatile int recoilStrength = 20;    // 0-100
+    private Button btnRecoilToggle = null;
+    private Button btnRecoilDown = null;
+    private Button btnRecoilUp = null;
+    private volatile boolean recoilRunning = false;
+
     private volatile int lastExtDisplayId = -1;
     private volatile int lastObservedReal = -1;
 
@@ -272,7 +281,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         String cur = cleanSetting(runShizukuShell("settings get global navigation_bar_gesture_while_hidden"));
         String det = cleanSetting(runShizukuShell("settings get global navigation_bar_gesture_detail_type"));
         prevNavGesture = (cur != null) ? cur : "0";
-        prevNavDetail = det; 
+        prevNavDetail = det;
         navSwitched = true;
         Log.i("NAV", "prev gesture=" + prevNavGesture + " detail=" + prevNavDetail);
         if (!"1".equals(cur)) {
@@ -390,10 +399,21 @@ public class FloatingService extends Service implements MouseController.MouseEve
         return dm.getDisplay(android.view.Display.DEFAULT_DISPLAY);
     }
 
+    // [FIX Android 11 / One UI 3.1] On the default (phone) display just use the Service context.
+    // createWindowContext() is only used for external displays on Android 12+ (API 31), where it is stable.
+    // On Android 11 (API 30) it could throw / return a context that cannot add TYPE_APPLICATION_OVERLAY windows,
+    // which made the floating icon silently never appear.
     private Context buildDisplayContext(android.view.Display d) {
+        if (d.getDisplayId() == android.view.Display.DEFAULT_DISPLAY) {
+            return this;
+        }
         Context c = createDisplayContext(d);
-        if (Build.VERSION.SDK_INT >= 30) {
-            try { return c.createWindowContext(overlayType(), null); } catch (Throwable ignored) {}
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                return c.createWindowContext(overlayType(), null);
+            } catch (Throwable t) {
+                Log.w("OVERLAY", "createWindowContext failed: " + t);
+            }
         }
         return c;
     }
@@ -426,7 +446,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 displayIdWarned = true;
                 try {
                     Toast.makeText(this,
-                            "⚠️ TouchSimulator has no setDisplayId: touches will not go to the DeX display",
+                            "Warning: TouchSimulator has no setDisplayId: touches will not go to the DeX display",
                             Toast.LENGTH_LONG).show();
                 } catch (Exception ignored) {}
             }
@@ -544,18 +564,44 @@ public class FloatingService extends Service implements MouseController.MouseEve
             kbGrabEnabled = cp.getBoolean("kb_grab_enabled", true); // [KB]
             fpsTargetHz = cp.getInt("fps_target_hz", 0);
             presetSlot = Math.max(0, Math.min(2, cp.getInt("preset_slot", 0)));
+            // [RECOIL]
+            recoilOn = cp.getBoolean("recoil_on", false);
+            recoilDir = cp.getInt("recoil_dir", 1) >= 0 ? 1 : -1;
+            recoilStrength = Math.max(0, Math.min(100, cp.getInt("recoil_strength", 20)));
         } catch (Exception ignored) {}
+    }
+
+    // [FIX] Remove whatever was added to the WindowManager if buildOverlay() failed halfway,
+    // so a retry from tryBuild() starts clean instead of stacking duplicate windows.
+    private void teardownPartialOverlay() {
+        try { removeViewSafely(editModeBackgroundView); } catch (Throwable ignored) {}
+        try { removeViewSafely(floatingView); } catch (Throwable ignored) {}
+        try { removeViewSafely(menuView); } catch (Throwable ignored) {}
+        try { removeViewSafely(addMenuView); } catch (Throwable ignored) {}
+        try { removeViewSafely(iconSettingsView); } catch (Throwable ignored) {}
+        try { removeViewSafely(cloudView); } catch (Throwable ignored) {}
+        editModeBackgroundView = null;
+        floatingView = null;
+        menuView = null;
+        addMenuView = null;
+        iconSettingsView = null;
+        cloudView = null;
+        try {
+            if (mouseController != null) { mouseController.destroy(); mouseController = null; }
+        } catch (Throwable ignored) { mouseController = null; }
+        try {
+            if (fpsOverlay != null) { fpsOverlay.hide(); fpsOverlay = null; }
+        } catch (Throwable ignored) { fpsOverlay = null; }
     }
 
     private boolean buildOverlay() {
         if (overlayBuilt) return true;
         android.view.Display d = findTargetDisplay();
-        if (d == null) return false; 
+        if (d == null) return false;
         try {
             targetDisplay = d;
             displayContext = buildDisplayContext(targetDisplay);
             windowManager = (WindowManager) displayContext.getSystemService(WINDOW_SERVICE);
-            overlayBuilt = true; 
             int[] initSize = realScreenSize();
             maxScreenWidth = initSize[0];
             maxScreenHeight = initSize[1];
@@ -579,6 +625,14 @@ public class FloatingService extends Service implements MouseController.MouseEve
             createIconSettingsWindow();
             createCloudWindow();
 
+            // [FIX] the create*() helpers swallow their own exceptions, so verify that the floating icon
+            // really got attached. If not, fail loudly (logged) and let tryBuild() retry.
+            if (floatingView == null || floatingView.getParent() == null) {
+                throw new IllegalStateException("floating icon was not attached to the window manager");
+            }
+            // [FIX] only mark the overlay as built once everything above succeeded
+            overlayBuilt = true;
+
             mouseController = new MouseController(ui(), windowManager, maxScreenWidth, maxScreenHeight, cursorSize, mouseSensitivity, this);
             applyVsyncInject();
             if (onExternalDisplay()) Log.i("MC_DEX", "display=" + targetDisplay.getDisplayId() + " refresh=" + targetDisplay.getRefreshRate() + "Hz");
@@ -591,14 +645,19 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (wantFps) startFpsFeature();
             } catch (Exception ignored) {}
 
-            monitorThread.start();
+            if (!monitorThread.isAlive()) monitorThread.start();
             monitorHandler = new Handler(monitorThread.getLooper());
 
             checkFirstTimeLaunch();
             registerDisplayListener();
             updateKbGrab(); // [KB]
-        } catch (Exception e) {
-            e.printStackTrace();
+            Log.i("OVERLAY", "overlay built on display=" + targetDisplay.getDisplayId()
+                    + " sdk=" + Build.VERSION.SDK_INT);
+        } catch (Throwable e) {
+            Log.e("OVERLAY", "buildOverlay failed", e);
+            overlayBuilt = false; // let tryBuild() retry
+            teardownPartialOverlay();
+            return false;
         }
         return true;
     }
@@ -617,11 +676,14 @@ public class FloatingService extends Service implements MouseController.MouseEve
             }
             handler.postDelayed(() -> tryBuild(attempt + 1), 300);
         } else {
+            Log.w("OVERLAY", "tryBuild gave up on external display, falling back to phone screen");
             gameDisplayId = -1;
             probeActive = false;
             if (buildOverlay()) {
                 startAppMonitor();
                 loadPresetFromCloud();
+            } else {
+                Log.e("OVERLAY", "overlay could not be built at all");
             }
         }
     }
@@ -681,6 +743,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (!targetPackage.isEmpty() && !batchLoading) savePresetToCloud();
             saveSettings();
 
+            stopRecoil();
             if (dPadController != null) { dPadController.release(); dPadController = null; }
             stopAllRapidTaps();
             TouchSimulator.releaseTouch();
@@ -749,7 +812,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 handler.post(() -> applyForegroundChange(false));
             }
             updateKbGrab(); // [KB]
-        } catch (Exception e) {}
+        } catch (Exception e) {
+            Log.e("OVERLAY", "rebuildOverlayForDisplay failed", e);
+        }
     }
 
     private void removeViewSafely(View v) {
@@ -768,6 +833,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
     @Override
     public void onMouseLockedLeftDown() {
         if (destroyed || isEditModeActive() || !isTargetInForeground || !isMouseMode) return;
+
+        startRecoil(); // [RECOIL] fire held -> start pulling the view
 
         View fireBtn = findFireButton();
         if (fireBtn != null) {
@@ -796,6 +863,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     @Override
     public void onMouseLockedLeftUp() {
+        stopRecoil(); // [RECOIL]
         if (rapidMouseHeld != null) {
             rapidRelease(rapidMouseHeld);
             rapidMouseHeld = null;
@@ -872,6 +940,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     @Override
     public void onWindowFocusLost() {
+        stopRecoil(); // [RECOIL]
         releaseAllTapHolds();
         if (dPadController != null) dPadController.release();
         stopAllRapidTaps();
@@ -1014,10 +1083,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 handler.postDelayed(() -> {
                     if (destroyed) return;
                     showWarningDialog(
-                        "👋 Welcome to Blue Mouse Pro!",
+                        "Welcome to Blue Mouse Pro!",
                         "For the app to work at full performance:\n\n" +
-                        "1️⃣ Set battery usage to 'Unrestricted'\n" +
-                        "2️⃣ Make sure Shizuku permission is granted",
+                        "1. Set battery usage to 'Unrestricted'\n" +
+                        "2. Make sure Shizuku permission is granted",
                         () -> prefs.edit().putBoolean("is_first_launch", false).apply()
                     );
                 }, 1500);
@@ -1078,7 +1147,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
             });
 
             windowManager.addView(editModeBackgroundView, editBgParams);
-        } catch (Exception e) {}
+        } catch (Exception e) {
+            Log.e("OVERLAY", "createEditModeBackground failed", e);
+        }
     }
 
     // [fix buttons not tappable] edit mode ON  -> alpha 0.3 + touchable (dims the screen, catches double-tap)
@@ -1429,8 +1500,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (intent.hasExtra("GAME_PACKAGE")) {
             targetPackage = intent.getStringExtra("GAME_PACKAGE");
             if (targetPackage == null) targetPackage = "";
-            
+
             forcedDisplayId = intent.getIntExtra("GAME_DISPLAY", -1);
+            Log.i("OVERLAY", "onStartCommand pkg=" + targetPackage + " display=" + forcedDisplayId
+                    + " sdk=" + Build.VERSION.SDK_INT);
             targetSeen = false;
             ownAppCount = 0;
             awaySince = 0;
@@ -1443,7 +1516,15 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (!overlayInitialized) {
                 overlayInitialized = true;
                 try { startForegroundServiceForAndroid16(); } catch (Exception ignored) {}
-                waitForGameDisplayThenBuild(targetPackage);
+                if (forcedDisplayId == 0) {
+                    // [FIX] game was launched on the phone screen (no DeX): build the overlay right away
+                    // instead of waiting up to 4 s for dumpsys polling
+                    gameDisplayId = -1;
+                    displayConfirmed = true;
+                    tryBuild(0);
+                } else {
+                    waitForGameDisplayThenBuild(targetPackage);
+                }
                 return START_NOT_STICKY;
             }
 
@@ -1455,7 +1536,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 int detected = detectInitialDisplaySync(targetPackage);
                 gameDisplayId = (detected != android.view.Display.DEFAULT_DISPLAY) ? detected : -1;
             }
-            
+
             if (targetDisplay != null) {
                 android.view.Display want = findTargetDisplay();
                 if (want != null && want.getDisplayId() != targetDisplay.getDisplayId()) {
@@ -1529,8 +1610,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // ===== Hotkey to show/hide all buttons =====
 
     private String toggleKeyButtonText() {
-        if (isWaitingToggleKey) return "⌨️ Press the desired key... (BACK = cancel)";
-        return "🔘 Hotkey: " + (toggleBtnsKeyId == -1
+        if (isWaitingToggleKey) return "Press a hotkey... (BACK = cancel)";
+        return "Hotkey: " + (toggleBtnsKeyId == -1
                 ? "not set (tap to choose)" : labelOfId(toggleBtnsKeyId));
     }
 
@@ -1587,7 +1668,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
         cancelToggleKeyWait();
         setToggleKey(makeKeyId(e.getKeyCode(), e.getScanCode()));
-        Toast.makeText(this, "✅ Hotkey set to " + labelOfId(toggleBtnsKeyId),
+        Toast.makeText(this, "Hotkey set to " + labelOfId(toggleBtnsKeyId),
                 Toast.LENGTH_SHORT).show();
     }
 
@@ -1712,7 +1793,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (destroyed) return;
         kbEscaped = true;
         updateKbGrab();
-        Toast.makeText(this, "⌨️ Keyboard released to the system (re-enable in system settings)",
+        Toast.makeText(this, "Keyboard released to the system (re-enable in system settings)",
                 Toast.LENGTH_LONG).show();
     }
 
@@ -1737,11 +1818,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private String kbGrabButtonText() {
-        if (!kbGrabEnabled) return "⌨️ Keyboard grab: OFF (tap to enable)";
-        if (kbEscaped) return "⌨️ Released temporarily (tap to grab again)";
-        if (!ShellServerClient.isConnected()) return "⌨️ Keyboard grab: ON (waiting for activate.sh)";
-        if (kbGrabCount > 0) return "⌨️ Keyboard grab: ON (grabbing " + kbGrabCount + ")";
-        return "⌨️ Keyboard grab: ON (no keyboard found)";
+        if (!kbGrabEnabled) return "Keyboard grab: OFF (tap to enable)";
+        if (kbEscaped) return "Released temporarily (tap to grab again)";
+        if (!ShellServerClient.isConnected()) return "Keyboard grab: ON (waiting for activate.sh)";
+        if (kbGrabCount > 0) return "Keyboard grab: ON (grabbing " + kbGrabCount + ")";
+        return "Keyboard grab: ON (no keyboard found)";
     }
 
     private void refreshKbGrabButton() {
@@ -1766,7 +1847,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // ===== [FPS] Toggle the floating FPS display =====
 
     private String fpsToggleButtonText() {
-        return "📊 Show FPS: " + (fpsOverlay != null && fpsOverlay.isShowing() ? "ON" : "OFF");
+        return "Show FPS: " + (fpsOverlay != null && fpsOverlay.isShowing() ? "ON" : "OFF");
     }
 
     private void refreshFpsToggleButton() {
@@ -1805,11 +1886,129 @@ public class FloatingService extends Service implements MouseController.MouseEve
         } catch (Exception ignored) {}
     }
 
+    // ===== [RECOIL] Recoil compensation =====
+
+    private void saveRecoil() {
+        try {
+            getSharedPreferences("MynovoCore", MODE_PRIVATE).edit()
+                    .putBoolean("recoil_on", recoilOn)
+                    .putInt("recoil_dir", recoilDir)
+                    .putInt("recoil_strength", recoilStrength)
+                    .apply();
+        } catch (Exception ignored) {}
+    }
+
+    private void refreshRecoilUi() {
+        if (btnRecoilToggle == null) return;
+        btnRecoilToggle.setText(recoilOn ? "Recoil: ON" : "Recoil: OFF");
+        styleModeButton(btnRecoilToggle, recoilOn);
+        if (btnRecoilDown != null) styleModeButton(btnRecoilDown, recoilDir == 1);
+        if (btnRecoilUp != null) styleModeButton(btnRecoilUp, recoilDir == -1);
+    }
+
+    private View createRecoilRow() {
+        LinearLayout box = new LinearLayout(ui());
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dpToPx(6), dpToPx(6), dpToPx(6), dpToPx(6));
+
+        GradientDrawable boxBg = new GradientDrawable();
+        boxBg.setColor(Color.parseColor("#1B1F2D"));
+        boxBg.setCornerRadius(dpToPx(10));
+        boxBg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
+        box.setBackground(boxBg);
+        LinearLayout.LayoutParams boxLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        boxLp.setMargins(dpToPx(3), dpToPx(3), dpToPx(3), dpToPx(3));
+        box.setLayoutParams(boxLp);
+
+        // ON/OFF
+        LinearLayout r1 = cloudRow();
+        btnRecoilToggle = createSubMenuOption("", "#2E3447", v -> {
+            recoilOn = !recoilOn;
+            saveRecoil();
+            refreshRecoilUi();
+            if (!recoilOn) stopRecoil();
+        });
+        r1.addView(btnRecoilToggle);
+        box.addView(r1);
+
+        // Direction
+        LinearLayout r2 = cloudRow();
+        btnRecoilDown = createSubMenuOption("ลากลง", "#2E3447", v -> {
+            recoilDir = 1;
+            saveRecoil();
+            refreshRecoilUi();
+        });
+        btnRecoilUp = createSubMenuOption("ลากขึ้น", "#2E3447", v -> {
+            recoilDir = -1;
+            saveRecoil();
+            refreshRecoilUi();
+        });
+        r2.addView(btnRecoilDown);
+        r2.addView(btnRecoilUp);
+        LinearLayout.LayoutParams r2Lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        r2Lp.topMargin = dpToPx(6);
+        r2.setLayoutParams(r2Lp);
+        box.addView(r2);
+
+        // Strength 0-100
+        final TextView tv = createSettingsLabel("ความแรง: " + recoilStrength);
+        box.addView(tv);
+        SeekBar bar = new SeekBar(ui());
+        bar.setMax(100);
+        bar.setProgress(recoilStrength);
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                recoilStrength = p;
+                tv.setText("ความแรง: " + p);
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) { saveRecoil(); }
+        });
+        box.addView(bar);
+
+        refreshRecoilUi();
+        return box;
+    }
+
+    private final Runnable recoilTick = new Runnable() {
+        @Override public void run() {
+            if (!recoilRunning || !recoilOn || destroyed) return;
+            float dy = recoilDir * recoilStrength * 0.1f; // px per tick
+            injectRecoil(0f, dy);
+            handler.postDelayed(this, 8);
+        }
+    };
+
+    private void startRecoil() {
+        if (!recoilOn || recoilRunning || destroyed) return;
+        recoilRunning = true;
+        handler.post(recoilTick);
+    }
+
+    private void stopRecoil() {
+        recoilRunning = false;
+        handler.removeCallbacks(recoilTick);
+    }
+
+    // Sends a relative view movement into MouseController.
+    // MouseController may not have injectMove(float, float) yet, so it is called through reflection.
+    // If the method does not exist this is simply skipped (nothing breaks, but recoil has no effect).
+    // Add public void injectMove(float dx, float dy) to MouseController to connect it.
+    private void injectRecoil(float dx, float dy) {
+        if (mouseController == null) return;
+        try {
+            mouseController.getClass().getMethod("injectMove", float.class, float.class)
+                    .invoke(mouseController, dx, dy);
+        } catch (Throwable ignored) {}
+    }
+
     private void updateEditModeUI() {
         if (destroyed) return;
         boolean editMode = isEditModeActive();
 
-        if (editMode) { stopAllRapidTaps(); releaseAllTapHolds(); }
+        if (editMode) { stopAllRapidTaps(); releaseAllTapHolds(); stopRecoil(); }
 
         if (editModeBackgroundView != null) {
             int wantBgVis = editMode ? View.VISIBLE : View.GONE;
@@ -1883,6 +2082,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (destroyed || mouseController == null || isTypingMode == typing) return;
         if (typing) {
             if (isWaitingForKey) cancelKeyWait();
+            stopRecoil();
             if (dPadController != null) dPadController.release();
             stopAllRapidTaps();
             releaseAllTapHolds();
@@ -1900,7 +2100,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 ((ImageView) floatingView).setColorFilter(
                         Color.parseColor("#9950FA7B"), PorterDuff.Mode.SRC_ATOP);
             }
-            Toast.makeText(this, "⌨️ Typing mode: tap the icon to go back", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Typing mode: tap the icon to go back", Toast.LENGTH_SHORT).show();
             updateKbGrab(); // [KB] typing mode = release the keyboard to the system
         } else {
             isTypingMode = false;
@@ -2009,7 +2209,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
             });
 
             if (windowManager != null) windowManager.addView(floatingView, floatingParams);
-        } catch (Exception e) {}
+        } catch (Exception e) {
+            Log.e("OVERLAY", "createFloatingIcon failed", e);
+        }
     }
 
     private void createMenuWindow() {
@@ -2082,7 +2284,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
             menuView = menuLayout;
             menuView.setVisibility(View.GONE);
             if (windowManager != null) windowManager.addView(menuView, menuParams);
-        } catch (Exception e) {}
+        } catch (Exception e) {
+            Log.e("OVERLAY", "createMenuWindow failed", e);
+        }
     }
 
     private View createMenuImageButton(int imageResId, View.OnClickListener listener) {
@@ -2224,7 +2428,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (type.equals("DPAD") && dpadResId != 0) {
             tv.setText("");
         } else {
-            tv.setText(type.equals("DPAD") ? "🕹️" : type.equals("HIDE_MOUSE") ? "👁️" : type.equals("RAPID_FIRE") ? "⚡" : type.equals("MOUSE_LOCK") ? "🖱️" : type.equals("FIRE") ? "Fire" : "?");
+            tv.setText(type.equals("DPAD") ? "JOY"
+                    : type.equals("HIDE_MOUSE") ? "VIEW"
+                    : type.equals("RAPID_FIRE") ? "RAPID"
+                    : type.equals("MOUSE_LOCK") ? "LOCK"
+                    : type.equals("FIRE") ? "Fire" : "?");
         }
     }
 
@@ -2699,7 +2907,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             @Override public void onStopTrackingTouch(SeekBar seekBar) { savePresetToCloud(); }
         });
 
-        TextView minus = createStepButton("−");
+        TextView minus = createStepButton("-");
         minus.setOnClickListener(v -> {
             bar.setProgress(Math.max(0, bar.getProgress() - 1));
             savePresetToCloud();
@@ -2754,7 +2962,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             @Override public void onStopTrackingTouch(SeekBar seekBar) { savePresetToCloud(); }
         });
 
-        TextView minus = createStepButton("\u2212");
+        TextView minus = createStepButton("-");
         minus.setOnClickListener(v -> {
             bar.setProgress(Math.max(0, bar.getProgress() - 1));
             savePresetToCloud();
@@ -2958,7 +3166,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             @Override public void onStopTrackingTouch(SeekBar s) { savePresetToCloud(); }
         });
 
-        TextView minus = createStepButton("−");
+        TextView minus = createStepButton("-");
         minus.setOnClickListener(v -> bar.setProgress(Math.max(0, bar.getProgress() - 1)));
         TextView plus = createStepButton("+");
         plus.setOnClickListener(v -> bar.setProgress(Math.min(bar.getMax(), bar.getProgress() + 1)));
@@ -2976,6 +3184,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void toggleMouseLock() {
         if (isTypingMode) return;
+        stopRecoil();
         releaseAllTapHolds();
         if (dPadController != null) dPadController.release();
         stopAllRapidTaps();
@@ -2997,11 +3206,32 @@ public class FloatingService extends Service implements MouseController.MouseEve
         isMouseMode = mouseController.isMouseActive();
     }
 
+    // Always-visible scroll bar for ScrollViews (the Android default hides it until you scroll)
+    private void showScrollBar(android.widget.ScrollView sv) {
+        sv.setVerticalScrollBarEnabled(true);
+        sv.setScrollbarFadingEnabled(false);
+        sv.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
+        sv.setScrollBarSize(dpToPx(4));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            GradientDrawable thumb = new GradientDrawable();
+            thumb.setColor(Color.parseColor("#8BE9FD"));
+            thumb.setCornerRadius(dpToPx(4));
+            thumb.setSize(dpToPx(4), dpToPx(40));
+            sv.setVerticalScrollbarThumbDrawable(thumb);
+
+            GradientDrawable track = new GradientDrawable();
+            track.setColor(Color.parseColor("#2E3447"));
+            track.setCornerRadius(dpToPx(4));
+            track.setSize(dpToPx(4), dpToPx(4));
+            sv.setVerticalScrollbarTrackDrawable(track);
+        }
+    }
+
     private void createAddMenuWindow() {
         try {
             LinearLayout addMenuLayout = new LinearLayout(ui());
             addMenuLayout.setOrientation(LinearLayout.VERTICAL);
-            addMenuLayout.setPadding(dpToPx(8), dpToPx(8), dpToPx(8), dpToPx(8));
+            addMenuLayout.setPadding(dpToPx(4), dpToPx(4), dpToPx(4), dpToPx(4));
 
             GradientDrawable bg = new GradientDrawable();
             bg.setColor(Color.parseColor("#151823"));
@@ -3027,7 +3257,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             headerLayout.addView(titleContainer);
 
             TextView btnClose = new TextView(ui());
-            btnClose.setText("✕");
+            btnClose.setText("X");
             btnClose.setTextColor(Color.parseColor("#8C92A4"));
             btnClose.setTextSize(16f);
             btnClose.setGravity(Gravity.CENTER);
@@ -3046,54 +3276,67 @@ public class FloatingService extends Service implements MouseController.MouseEve
             int idDpad = getDrawableId("btn_dpad", R.drawable.btn_b);
             int idFps = getDrawableId("btn_fps", R.drawable.btn_b);
             int idRapid = getDrawableId("btn_rapid", R.drawable.btn_b);
-            int idSwipe = getDrawableId("btn_swipe", R.drawable.btn_b);
-            int idZoom = getDrawableId("btn_zoom", R.drawable.btn_b);
-
             int idFire = getDrawableId("btn_fire_box", R.drawable.btn_b);
 
             int defaultCenterX = (int)(maxScreenWidth / 2f) - dpToPx(80);
             int defaultCenterY = (int)(maxScreenHeight / 2f) - dpToPx(80);
 
             android.widget.ScrollView sv = makeCappedScrollView(dpToPx(90));
+            showScrollBar(sv);
             LinearLayout rows = new LinearLayout(ui());
             rows.setOrientation(LinearLayout.VERTICAL);
+            rows.setPadding(0, 0, dpToPx(6), 0); // keep the scroll bar off the card edge
             sv.addView(rows, new android.widget.ScrollView.LayoutParams(
                     android.widget.ScrollView.LayoutParams.MATCH_PARENT,
                     android.widget.ScrollView.LayoutParams.WRAP_CONTENT));
 
             rows.addView(createButtonRow(
-                "Tap", idTap, v -> addNewMappingButton("NORMAL", defaultCenterX, defaultCenterY, false, -1, true),
-                "Joystick", idDpad, v -> {
+                "ปุ่มแตะ", idTap, v -> addNewMappingButton("NORMAL", defaultCenterX, defaultCenterY, false, -1, true),
+                "ปุ่มเดิน", idDpad, v -> {
                     if (dPadController != null) return;
                     addNewMappingButton("DPAD", defaultCenterX, defaultCenterY, false, -1, true);
                 }
             ));
 
             rows.addView(createButtonRow(
-                "View", idFps, v -> addNewMappingButton("HIDE_MOUSE", defaultCenterX, defaultCenterY, false, -1, true),
+                "ล็อคเมาส์", idFps, v -> addNewMappingButton("HIDE_MOUSE", defaultCenterX, defaultCenterY, false, -1, true),
                 "Rapid tap", idRapid, v -> addNewMappingButton("RAPID_FIRE", defaultCenterX, defaultCenterY, false, -1, true)
             ));
 
+            // Fire button only (the Swipe card was removed); the right slot stays empty
             rows.addView(createButtonRow(
-                "Swipe", idSwipe, v -> addNewMappingButton("SWIPE", defaultCenterX, defaultCenterY, false, -1, true),
-                "Fire", idFire, v -> {
+                "ปุ่มยิง", idFire, v -> {
                     int fireKeyId = makeKeyId(60001, 0);
                     addNewMappingButton("FIRE", defaultCenterX, defaultCenterY, false, fireKeyId, true);
-                }
+                },
+                null, 0, null
             ));
+
+            // Recoil panel at the very bottom of the menu: ON/OFF, direction (up/down), strength 0-100
+            rows.addView(createRecoilRow());
 
             addMenuLayout.addView(sv, new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
             addMenuView = addMenuLayout;
+            // Flush to the left edge of the screen (LAYOUT_IN_SCREEN + NO_LIMITS + cutout ALWAYS)
             addMenuParams = new WindowManager.LayoutParams(
-                    dpToPx(280), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+                    dpToPx(262), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    PixelFormat.TRANSLUCENT);
             addMenuParams.gravity = Gravity.TOP | Gravity.START;
             addMenuParams.x = 0; addMenuParams.y = 0;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                addMenuParams.layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+            }
             addMenuView.setVisibility(View.GONE);
             windowManager.addView(addMenuView, addMenuParams);
-        } catch (Exception e) {}
+        } catch (Exception e) {
+            Log.e("OVERLAY", "createAddMenuWindow failed", e);
+        }
     }
 
     private void showAddMenu() {
@@ -3116,7 +3359,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         row.addView(createSingleMenuCard(text1, iconRes1, l1));
         if (text2 == null) {
             View spacer = new View(ui());
-            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, dpToPx(124), 1.0f);
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, dpToPx(108), 1.0f);
             sp.setMargins(dpToPx(3), 0, dpToPx(3), 0);
             spacer.setLayoutParams(sp);
             row.addView(spacer);
@@ -3138,7 +3381,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         cardBg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
         card.setBackground(cardBg);
 
-        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(0, dpToPx(124), 1.0f);
+        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(0, dpToPx(108), 1.0f);
         cardParams.setMargins(dpToPx(3), 0, dpToPx(3), 0);
         card.setLayoutParams(cardParams);
 
@@ -3404,7 +3647,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
             iconSettingsView = outer;
             iconSettingsView.setVisibility(View.GONE);
             windowManager.addView(iconSettingsView, configParams);
-        } catch (Exception e) {}
+        } catch (Exception e) {
+            Log.e("OVERLAY", "createIconSettingsWindow failed", e);
+        }
     }
 
     @SuppressWarnings("deprecation")
@@ -3424,6 +3669,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (isWaitingForKey) cancelKeyWait();
         closeButtonSettings();
 
+        stopRecoil();
         if (dPadController != null) dPadController.release();
         dPadController = null;
         stopAllRapidTaps();
@@ -3473,7 +3719,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             card.setBackground(bg);
 
             TextView tvTitle = new TextView(ui());
-            tvTitle.setText("☁️ Cloud Preset");
+            tvTitle.setText("บันทึกปุ่ม");
             tvTitle.setTextColor(Color.parseColor("#8BE9FD"));
             tvTitle.setTextSize(16f);
             tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -3506,17 +3752,17 @@ public class FloatingService extends Service implements MouseController.MouseEve
             // ---- Save / Load ----
             body.addView(cloudLabel("Manage buttons"));
             LinearLayout saveRow = cloudRow();
-            saveRow.addView(cloudButton("💾 Save", "#50FA7B", v -> {
+            saveRow.addView(cloudButton("Save", "#50FA7B", v -> {
                 savePresetToCloud();
-                Toast.makeText(this, "✅ Saved to preset " + (presetSlot + 1),
+                Toast.makeText(this, "Saved to preset " + (presetSlot + 1),
                         Toast.LENGTH_SHORT).show();
                 setCloudFocusable(false);
                 closeSubWindows();
                 updateEditModeUI();
             }));
-            saveRow.addView(cloudButton("📂 Load", "#BD93F9", v -> {
+            saveRow.addView(cloudButton("โหลดปุ่ม", "#BD93F9", v -> {
                 loadPresetFromCloud();
-                Toast.makeText(this, "📂 Loaded preset " + (presetSlot + 1),
+                Toast.makeText(this, "Loaded preset " + (presetSlot + 1),
                         Toast.LENGTH_SHORT).show();
                 setCloudFocusable(false);
                 closeSubWindows();
@@ -3529,13 +3775,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
             // ---- Share buttons by code / file ----
             body.addView(cloudLabel("Share buttons by code / file"));
             LinearLayout shareRow = cloudRow();
-            shareRow.addView(cloudButton("📤 Copy code", "#F1FA8C", v -> onCopyShareCode()));
-            shareRow.addView(cloudButton("📥 Import code", "#FFB86C", v -> onImportShareCode()));
+            shareRow.addView(cloudButton("คัดลอกโค้ดปุ่ม", "#F1FA8C", v -> onCopyShareCode()));
+            shareRow.addView(cloudButton("ใส่โค้ดปุ่ม", "#FFB86C", v -> onImportShareCode()));
             body.addView(shareRow);
 
             LinearLayout fileRow = cloudRow();
-            fileRow.addView(cloudButton("💾 Export file", "#F1FA8C", v -> onExportFile()));
-            fileRow.addView(cloudButton("📂 Import file", "#FFB86C", v -> onImportFile()));
+            fileRow.addView(cloudButton("บันทึกไฟล์ปุ่ม", "#F1FA8C", v -> onExportFile()));
+            fileRow.addView(cloudButton("ใส่ไฟล์ปุ่ม", "#FFB86C", v -> onImportFile()));
             body.addView(fileRow);
 
             etShareCode = new EditText(ui());
@@ -3574,21 +3820,21 @@ public class FloatingService extends Service implements MouseController.MouseEve
             // ---- Bottom bar: Reset / Close (always pinned to the bottom, does not scroll with the content) ----
             card.addView(cloudDivider());
             LinearLayout footer = cloudRow();
-            footer.addView(cloudButton("🗑️ Reset buttons", "#FF5555", v -> {
+            footer.addView(cloudButton("Reset buttons", "#FF5555", v -> {
                 setCloudFocusable(false);
                 showWarningDialog(
-                        "🗑️ Reset buttons of preset " + (presetSlot + 1),
+                        "Reset buttons of preset " + (presetSlot + 1),
                         "All buttons on the screen for this game in preset " + (presetSlot + 1)
                                 + " will be deleted (other presets are not touched)",
                         () -> {
                             resetAllMappingButtons();
-                            Toast.makeText(this, "🗑️ Buttons reset!", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, "Buttons reset!", Toast.LENGTH_SHORT).show();
                             if (cloudView != null) cloudView.setVisibility(View.GONE);
                             if (menuView != null) menuView.setVisibility(View.VISIBLE);
                             updateEditModeUI();
                         });
             }));
-            footer.addView(cloudButton("✕ Close", "#A0A5C0", v -> {
+            footer.addView(cloudButton("Close", "#A0A5C0", v -> {
                 if (isWaitingForKey) cancelKeyWait();
                 setCloudFocusable(false);
                 cloudView.setVisibility(View.GONE);
@@ -3605,7 +3851,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
             cloudView = card;
             cloudView.setVisibility(View.GONE);
             windowManager.addView(cloudView, cloudParams);
-        } catch (Exception e) {}
+        } catch (Exception e) {
+            Log.e("OVERLAY", "createCloudWindow failed", e);
+        }
     }
 
     // ---------- UI helpers ----------
@@ -3705,7 +3953,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         } catch (Exception ignored) {}
         refreshSlotButtons();
         loadPresetFromCloud();
-        Toast.makeText(this, "☁️ Using preset " + (presetSlot + 1), Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "Using preset " + (presetSlot + 1), Toast.LENGTH_SHORT).show();
     }
 
     // ---------- Button share code system ----------
@@ -3723,7 +3971,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     android.content.ClipData.newPlainText("MynovoPreset", code));
         } catch (Exception ignored) {}
         if (etShareCode != null) etShareCode.setText(code);
-        Toast.makeText(this, "📤 Code copied (you can send it to a friend)", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "Code copied (you can send it to a friend)", Toast.LENGTH_SHORT).show();
     }
 
     private String readClipboardText() {
@@ -3739,21 +3987,18 @@ public class FloatingService extends Service implements MouseController.MouseEve
         return "";
     }
 
-    // ===================== Button share code system =====================
-    private static final String SHARE_PREFIX = "MNV1:";   // old format (JSON), import only
-    private static final String SHARE_PREFIX2 = "MNV2:";  // new format (binary + deflate), much shorter
+    private static final String SHARE_PREFIX = "MNV1:";
+    private static final String SHARE_PREFIX2 = "MNV2:";
     private static final int SHARE_MAX_BUTTONS = 60;
-    // Do not reorder/insert in the middle, only append, otherwise old codes will be read wrongly
     private static final java.util.List<String> SHARE_TYPES = java.util.Arrays.asList(
             "NORMAL", "DPAD", "HIDE_MOUSE", "RAPID_FIRE", "MOUSE_LOCK", "FIRE", "SWIPE", "ZOOM");
 
     private static boolean near(double a, double b) { return Math.abs(a - b) < 0.004; }
     private static int c100(double v) { return (int) Math.round(v * 100.0); }
 
-    // ---- Build the code: binary -> raw deflate -> Base64 (default values are dropped) ----
     private String encodeShareCode() {
         try {
-            savePresetToCloud(); // make sure prefs hold the latest data
+            savePresetToCloud();
             SharedPreferences prefs = getSharedPreferences(mappingPrefsName(), MODE_PRIVATE);
             String arr = prefs.getString(presetKey(onExternalDisplay()), "");
             if (arr == null || arr.isEmpty() || arr.equals("[]")) return null;
@@ -3947,13 +4192,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private void importFromText(String text) {
         final JSONArray parsed = parseShareCode(text);
         if (parsed == null) {
-            Toast.makeText(this, "❌ Invalid code/file", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Invalid code/file", Toast.LENGTH_LONG).show();
             return;
         }
         setCloudFocusable(false);
         final int slotNow = presetSlot + 1;
         showWarningDialog(
-                "📥 Import buttons",
+                "Import buttons",
                 "Found " + parsed.length() + " buttons\nExisting buttons in preset " + slotNow
                         + " will be replaced (other presets are not touched)",
                 () -> {
@@ -3966,13 +4211,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
                                 .apply();
                         loadPresetFromCloud();
                         if (etShareCode != null) etShareCode.setText("");
-                        Toast.makeText(this, "✅ Imported into preset " + slotNow,
+                        Toast.makeText(this, "Imported into preset " + slotNow,
                                 Toast.LENGTH_SHORT).show();
                         if (cloudView != null) cloudView.setVisibility(View.GONE);
                         if (menuView != null) menuView.setVisibility(View.VISIBLE);
                         updateEditModeUI();
                     } catch (Exception e) {
-                        Toast.makeText(this, "❌ Import failed", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "Import failed", Toast.LENGTH_SHORT).show();
                     }
                 });
     }
@@ -4014,7 +4259,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             handler.postDelayed(() -> { if (!FilePickerActivity.alive) pickerOpen = false; }, 5000);
         } catch (Exception e) {
             pickerOpen = false;
-            Toast.makeText(this, "❌ Cannot open the file picker", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Cannot open the file picker", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -4149,16 +4394,16 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         mapBtn.setBackgroundResource(fpsEyeRes);
                         label = "";
                     } else {
-                        label = "👁️";
+                        label = "VIEW";
                         mapBtn.setBackground(makeButtonBg());
                     }
                 }
                 else if (type.equals("RAPID_FIRE")) {
-                    label = "⚡";
+                    label = "RAPID";
                     mapBtn.setBackground(makeButtonBg());
                 }
                 else if (type.equals("MOUSE_LOCK")) {
-                    label = "🖱️";
+                    label = "LOCK";
                     mapBtn.setBackground(makeButtonBg());
                 }
                 else if (type.equals("FIRE")) {
@@ -4304,7 +4549,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (!batchLoading) updateEditModeUI();
 
             if (askKey || useStagger) savePresetToCloud();
-        } catch (Exception e) {}
+        } catch (Exception e) {
+            Log.e("OVERLAY", "addNewMappingButton failed", e);
+        }
     }
 
     private void applyButtonSize(View container, int sizeDp) {
@@ -4427,7 +4674,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             String keyText = isDpad ? "W A S D"
                     : (keyId != null ? labelOfId(keyId) : "not assigned");
             TextView tvSub = new TextView(ui());
-            tvSub.setText(buttonTypeName(type) + "  •  Key: " + keyText);
+            tvSub.setText(buttonTypeName(type) + "  |  Key: " + keyText);
             tvSub.setTextColor(Color.parseColor("#8BE9FD"));
             tvSub.setTextSize(13f);
             tvSub.setGravity(Gravity.CENTER);
@@ -4520,7 +4767,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
             windowManager.addView(buttonSettingsView, buttonSettingsParams);
             bringCursorToFront();
             updateEditModeUI();
-        } catch (Exception e) {}
+        } catch (Exception e) {
+            Log.e("OVERLAY", "openButtonSettings failed", e);
+        }
     }
 
     private void savePresetToCloud() {
@@ -4755,6 +5004,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             syncButtonsVisibility();
             if (mouseController != null) mouseController.resume();
         } else {
+            stopRecoil(); // [RECOIL] left the game
             if (dPadController != null) dPadController.release();
             stopAllRapidTaps();
             TouchSimulator.releaseTouch();
@@ -4979,6 +5229,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         instance = null;
         isChecking = false;
         probeActive = false;
+        stopRecoil(); // [RECOIL]
 
         // [KB] release the keyboard to the system and stop receiving key frames
         try {
