@@ -15,161 +15,143 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 
 public class MouseController {
+    // ความทึบของหน้าต่างล็อคเมาส์ (รับ input การขยับ/คลิก) - ถ้าเพิ่มแล้ว D-pad/ปุ่มแตะกลับมากดไม่ลง ให้ลดลง
     private static final float MOUSE_LOCK_ALPHA = 0.05f;
+    // ความทึบของหน้าต่างเคอร์เซอร์ (ชั้นที่วาดไอคอนเมาส์)
     private static final float CURSOR_LAYER_ALPHA = 0.40f;
 
-    private static final boolean MOUSE_ACCEL = false;
-
-    private static final int PTR_A = 2;
-    private static final int PTR_B = 6;
-
-    private static final boolean OVERLAP_RECENTER = true;
-
-    // true = ห้ามยกนิ้ววางใหม่ระหว่างใช้งาน (ปิดการ recenter ทุกแบบ: Up แล้ว Down ใหม่)
-    // ยังเหลือแค่กรณีบังคับ: ระบบ/เกมตัด pointer เอง (token หาย), เปลี่ยนขนาดจอ, สลับโหมด
-    private static final boolean NEVER_LIFT = true;
-
-    private static final float VIEW_EDGE_MARGIN_X = 1000000f;
-    private static final float VIEW_EDGE_MARGIN_Y = 1000000f;
-
-    private static final float STEP_MAX_FRAC = 0.08f;
-    private static final int STEP_MAX_COUNT = 12;
-
+    // true = นิ้วเสมือนลากเลยขอบจอได้ (ใช้กับระบบบิตเท่านั้น) / false = จำกัดในจอแล้วยก-วางใหม่
     private static final boolean VIEW_ALLOW_OFFSCREEN = true;
 
+    // [ไม่ได้ใช้แล้ว] เก็บไว้เฉยๆ
+    private static final float VIEW_LIMIT_SCREENS = 50f;
+
+    // true = บังคับโหมดโซนความเร็วคงที่ให้ "ระบบบิต" ด้วย (ปกติ false) ระบบคงที่ใช้โซนอยู่แล้วเสมอ
     private static final boolean VIEW_CONSTANT_ZONE = false;
+    // ขอบเขตโซนแบบเดิม (ใช้เฉพาะตอน VIEW_X_FREE_IN_ZONE = false)
+    private static final float ZONE_X_MIN = 0.12f;
+    private static final float ZONE_X_MAX = 0.88f;
+    // ZONE_Y_*, ZONE_RESTART ใช้เฉพาะตอน VIEW_Y_FREE_IN_ZONE = false
+    private static final float ZONE_Y_MIN = 0.18f;
+    private static final float ZONE_Y_MAX = 0.88f;
+    private static final float ZONE_RESTART = 0.04f;
 
-    private static final float VIEW_Y_LIMIT_SCREENS = 1000000f;
-    private static final float VIEW_X_LIMIT_SCREENS = 1000000f;
+    // true = แกน Y ลากทะลุขอบจอได้ ไม่ยก-วางนิ้วใหม่
+    private static final boolean VIEW_Y_FREE_IN_ZONE = true;
+    // ลอยไกลสุดของแกน Y กี่เท่าของความสูงจอ
+    private static final float VIEW_Y_LIMIT_SCREENS = 50f;
 
-    // [คืนค่าเก่า] แกน X ครึ่งซ้ายช้าลงเหลือ 30% (เดิมในไฟล์ใหม่เป็น 1.0f)
-    private static final float CONST_LEFT_HALF_GAIN = 0.3f;
-    private static final float CONST_LEFT_HALF_X = 0.7f;
-    private static final float CONST_LEFT_HALF_BAND = 0.5f;
+    // true = แกน X ลากทะลุขอบจอได้ ไม่ยก-วางนิ้วใหม่
+    private static final boolean VIEW_X_FREE_IN_ZONE = true;
+    // ลอยไกลสุดของแกน X กี่เท่าของความกว้างจอ
+    private static final float VIEW_X_LIMIT_SCREENS = 5f;
 
-    private static final float CONST_OFFSCREEN_GAIN_X = 0.15f;
+    // ซีกซ้ายของจอช้ากว่าซีกขวา (ระบบคงที่ แกน X)
+    private static final float CONST_LEFT_HALF_GAIN = 0.70f;
+    private static final float CONST_LEFT_HALF_X = 0.5f;
+    private static final float CONST_LEFT_HALF_BAND = 0.2f;
+
+    // ความเร็วตอนนิ้วเสมือนอยู่นอกจอ (ระบบคงที่) 1.0 = ไม่ลด
+    private static final float CONST_OFFSCREEN_GAIN_X = 0.20f;
     private static final float CONST_OFFSCREEN_GAIN_Y = 1.0f;
-    private static final float CONST_OFFSCREEN_BAND = 0.25f;
+    private static final float CONST_OFFSCREEN_BAND = 1.0f;
 
-    private static final float CONST_X_SPEED_SCALE = 0.45f;
+    // ตัวคูณความเร็วแกน X ทั้งหมดของระบบคงที่
+    private static final float CONST_X_SPEED_SCALE = 0.52f;
 
-    private static final float CONST_TAU_MS = 9f;
+    // ช่วงปลอดภัยตอนวางนิ้วใหม่ (ใช้เฉพาะเส้นทางโซนแบบเดิม)
+    private static final float DOWN_SAFE_X_MIN = 0.22f;
+    private static final float DOWN_SAFE_X_MAX = 0.94f;
+    private static final int MAX_ZONE_WRAPS = 6;
 
-    private static final float DOWN_SAFE_X_MIN = 0.18f;
-    private static final float DOWN_SAFE_X_MAX = 0.88f;
+    // เมาส์หยุดขยับกี่ ms ถึงรีเซ็ตนิ้ว (ตอนนี้ไม่ได้ใช้แล้ว)
+    private static final long VIEW_IDLE_RECENTER_MS = 300L;
+    private static final boolean IDLE_RECENTER_CONSTANT_X = false;
+
     private static final float DOWN_SAFE_Y_MIN = 0.16f;
     private static final float DOWN_SAFE_Y_MAX = 0.88f;
 
     private static final float VIEW_RANGE_X = 0.10f;
     private static final float VIEW_RANGE_Y = 0.12f;
 
-    private static final boolean OFFSCREEN_COMPENSATE = false;
-    private static final float OFFSCREEN_GAIN_X = 0.25f;
-    private static final float OFFSCREEN_MIN_X = 0.35f;
-    private static final float OFFSCREEN_GAIN_Y = 1.0f;
-    private static final float OFFSCREEN_BAND = 0.75f;
-    private static final float OFFSCREEN_BAND_Y = 0.04f;
+    // [ไม่ได้ใช้แล้ว] ตัวชดเชยซ้าย/ขวาแบบเก่า
+    private static final float LEFT_HALF_X = 0.525f;
+    private static final float LEFT_HALF_GAIN = 0.75f;
+    private static final float LEFT_HALF_BAND = 1.0f;
+    private static final float LEFT_EXTRA_GAIN = 1.0f;
+    private static final float LEFT_EXTRA_X = 0.5f;
+    private static final float LEFT_EXTRA_BAND = 0.05f;
+    private static final float LEFT_FAST_SPEED_MIN = 0.8f;
+    private static final float LEFT_FAST_SPEED_MAX = 0.9f;
+    private static final float LEFT_EXTRA_GAIN_FAST = 1.0f;
+    private static final float TURN_LEFT_GAIN = 1.0f;
 
-    private static final float POST_GAP_MS = 100000f;
+    // false = ปิดตัวชดเชยตอนนิ้วลากหลุดขอบจอ (ระบบบิต)
+    private static final boolean OFFSCREEN_COMPENSATE = false;
+
+    private static final float OFFSCREEN_GAIN_X = 0.25f;
+    // [แก้] เดิมพิมพ์ผิดเป็น 025f (= 25.0) ตอนนี้เป็น 0.25f
+    private static final float OFFSCREEN_MIN_X = 0.25f;
+    private static final float OFFSCREEN_GAIN_Y = 1.0f;
+    private static final float OFFSCREEN_BAND = 0.9f;
+    private static final float OFFSCREEN_BAND_Y = 0.04f;
+    private static final boolean OFFSCREEN_STACK_LEFT = false;
+
+    // กันกล้องพุ่งตอน "ยกเมาส์แล้ววางใหม่" (เฉพาะระบบคงที่)
+    private static final float POST_GAP_MS = 150f;
     private static final float POST_GAP_MAX_V = 0.8f;
     private static final float POST_GAP_CAP_DT_MS = 16f;
 
-    // (ไม่มีการจำกัดความเร็วในโหมดคงที่แล้ว)
-    // ใช้ clamp dt เฉพาะคำนวณความเร็วสำหรับ slow boost
+    // เพดานความเร็วดิบของระบบคงที่ (0 = ปิด)
+    private static final float CONST_MAX_RAW_SPEED_X = 0f;
+    private static final float CONST_MAX_RAW_SPEED_Y = 0f;
     private static final float CONST_CAP_DT_MIN_MS = 2f;
     private static final float CONST_CAP_DT_MAX_MS = 16f;
 
-    // ===================== ช่วยให้ขยับนิดเดียวก็ขยับ (โหมดคงที่) =====================
-    // ตอนเมาส์ขยับช้ามาก ๆ เพิ่ม gain ให้อีกสูงสุด CONST_SLOW_BOOST เท่า แล้วค่อย ๆ ลดเป็น 1 เมื่อเร็วขึ้น
-    // CONST_SLOW_REF = ความเร็ว (count/ms) ที่ boost หายหมด
-    // ปิดได้โดยตั้ง CONST_SLOW_BOOST = 0
-    private static final float CONST_SLOW_BOOST = 0.5f;
-    private static final float CONST_SLOW_REF = 1.5f;
-
-    // ===================== ยกเมาส์ (เว้นช่วงแล้วขยับใหม่) =====================
-    // ถ้าเว้นเกิน LIFT_GAP_MS ถือว่ายกเมาส์ -> event แรกหลังยกจะไม่ใช้ช่วงที่เว้นมาคำนวณความเร็ว
-    // (เดิมเอา gap ทั้งก้อนไปคิด -> ดูเหมือน "ช้ามาก" -> ได้ slow boost เต็ม + filter แทบไม่กรอง = พุ่งตอนเริ่มหัน)
-    // ใช้ LIFT_NOMINAL_DT_MS แทน และปิด boost ไป LIFT_NO_BOOST_EVENTS event แรก
-    // นอกจอขวา (viewX > กว้างจอ) ปิด boost เสมอ เพื่อให้ยังช้าตามที่ตั้งไว้
-    private static final float LIFT_GAP_MS = 40f;
-    private static final float LIFT_NOMINAL_DT_MS = 4f;
-    private static final int LIFT_NO_BOOST_EVENTS = 6;
-    private int resumeEvents = 0;
-
-    // polling rate ของการ inject (Hz) ใช้ได้ทั้งโหมดคงที่และโหมด flick
-    //  0 = ตาม vsync (Choreographer)
+    // ความถี่ส่งตำแหน่งเริ่มต้น (Hz) ก่อนที่หน้าตั้งค่าจะเรียก setViewHz()
+    // 0 = ซิงค์เฟรมจอ (Choreographer)
     private static final int DEFAULT_VIEW_HZ = 250;
 
-    // ===================== One Euro Filter (ใช้เฉพาะโหมดคงที่) =====================
-    // ปิดได้ด้วย setMouseFilter(false, 0, 0)
-    // filterSmooth 0..1  : ยิ่งสูง = นิ่งขึ้นตอนขยับช้า (minCutoff ต่ำลง) แต่หน่วงขึ้น
-    // filterBeta         : ยิ่งสูง = ตอบสนองไวขึ้นตอนขยับเร็ว (ปรับด้วย setMouseFilterBeta)
-    // [ละเอียดขึ้น] กรองทีละ sample (รวม historical ในแต่ละ event) แทนการรวมเป็นก้อนเดียวแล้วกรองครั้งเดียว
+    // ===== ตัวกรองสัญญาณเมาส์ (โหมดมุมมองเท่านั้น) =====
     private volatile boolean filterEnabled = true;
-    private volatile float filterSmooth = 0.4f;
-    private volatile float filterDeadzonePx = 0f;
-    private volatile float filterBeta = 600f;
+    private volatile float filterSmooth = 0.35f;
+    private volatile float filterDeadzonePx = 0.5f;
 
-    // smooth=0 -> cutoff 60Hz (แทบไม่กรอง), smooth=1 -> cutoff 8Hz (นิ่งสุด)
-    private static final float OE_MIN_CUTOFF_HI = 60f;
-    private static final float OE_MIN_CUTOFF_LO = 8f;
-    // cutoff ของตัวกรองความเร็ว (ใช้ตัดสินว่ากำลังขยับเร็วหรือช้า)
-    private static final float OE_D_CUTOFF = 25f;
-    // เพดาน cutoff กันไม่ให้สูงเกินจำเป็น
-    private static final float OE_MAX_CUTOFF = 400f;
-
+    private static final float FILTER_FAST_SPEED = 0.6f;
     private static final float FILTER_SPIKE_RATIO = 6f;
     private static final float FILTER_SPIKE_MIN_PX = 120f;
     private static final float FILTER_RESET_GAP_MS = 120f;
-    private static final float FILTER_AVG_ATTACK = 0.9f;
-    private static final float FILTER_AVG_RELEASE = 0.2f;
-    // dt ต่อ sample ต่ำสุด (ms) รองรับเมาส์ 4k-8k Hz
-    private static final float FILTER_MIN_DT_MS = 0.1f;
 
-    private float fPrevX, fPrevY, fAccX, fAccY, fAvgMag, fSpeed;
+    private float fPrevX, fPrevY, fAccX, fAccY, fAvgMag;
     private final float[] fOut = new float[2];
 
     private void resetMouseFilter() {
-        fPrevX = fPrevY = fAccX = fAccY = fAvgMag = fSpeed = 0f;
+        fPrevX = fPrevY = fAccX = fAccY = fAvgMag = 0f;
     }
 
-    // alpha ของ low-pass จาก cutoff (Hz) และ dt (ms) -> ไม่ขึ้นกับ polling rate ของเมาส์
-    private static float oneEuroAlpha(float cutoffHz, float dtMs) {
-        final float tauMs = 159.15494f / Math.max(0.01f, cutoffHz); // 1/(2*pi*fc) เป็น ms
-        return dtMs / (dtMs + tauMs);
-    }
-
-    // กรอง 1 sample. ผลลัพธ์อยู่ใน fOut[0], fOut[1]
-    // (การ reset เมื่อเว้นช่วงนาน ทำที่ผู้เรียก ก่อนวนลูป sample)
+    // ผลลัพธ์อยู่ใน fOut[0], fOut[1]
     private void applyMouseFilter(float dx, float dy, float dtMs) {
-        final float dt = Math.max(FILTER_MIN_DT_MS, Math.min(32f, dtMs));
+        final float dt = Math.max(1f, Math.min(32f, dtMs));
+        if (dtMs > FILTER_RESET_GAP_MS) resetMouseFilter();
 
-        // กัน spike
-        float rawMag = (float) Math.hypot(dx, dy);
-        float mag = rawMag;
+        // 1) กันสไปค์ (บีบ ไม่ทิ้ง)
+        float mag = (float) Math.hypot(dx, dy);
         float cap = Math.max(FILTER_SPIKE_MIN_PX, fAvgMag * FILTER_SPIKE_RATIO);
         if (mag > cap && mag > 0f) {
             float s = cap / mag;
             dx *= s; dy *= s; mag = cap;
         }
-        float avgAlpha = (rawMag > fAvgMag) ? FILTER_AVG_ATTACK : FILTER_AVG_RELEASE;
-        fAvgMag += avgAlpha * (rawMag - fAvgMag);
+        fAvgMag += 0.2f * (mag - fAvgMag);
 
-        // 1) ความเร็ว (px/ms) แล้วกรองให้เรียบ
-        final float speed = mag / dt;
-        fSpeed += oneEuroAlpha(OE_D_CUTOFF, dt) * (speed - fSpeed);
-
-        // 2) cutoff ปรับตามความเร็ว: ช้า -> ต่ำ (นิ่ง) / เร็ว -> สูง (ไม่หน่วง)
-        final float sm = Math.max(0f, Math.min(1f, filterSmooth));
-        final float minCutoff = OE_MIN_CUTOFF_HI - (OE_MIN_CUTOFF_HI - OE_MIN_CUTOFF_LO) * sm;
-        final float cutoff = Math.min(OE_MAX_CUTOFF, minCutoff + Math.max(0f, filterBeta) * fSpeed);
-        final float alpha = oneEuroAlpha(cutoff, dt);
-
-        // 3) low-pass
+        // 2) ปรับเรียบตามความเร็ว: ช้า = เรียบ, เร็ว = alpha 1 (ไม่หน่วง)
+        float t = Math.max(0f, Math.min(1f, (mag / dt) / FILTER_FAST_SPEED));
+        float minAlpha = 1f - 0.85f * Math.max(0f, Math.min(1f, filterSmooth));
+        float alpha = minAlpha + (1f - minAlpha) * t;
         fPrevX += alpha * (dx - fPrevX);
         fPrevY += alpha * (dy - fPrevY);
         float ox = fPrevX, oy = fPrevY;
 
+        // 3) เดดโซนแบบสะสม
         float dz = filterDeadzonePx;
         if (dz > 0f) {
             fAccX += ox; fAccY += oy;
@@ -191,13 +173,50 @@ public class MouseController {
         resetMouseFilter();
     }
 
-    // beta: ~200 = นิ่งมาก/หน่วงกว่า, ~600 = ค่าเริ่มต้น, ~1500 = ไวมาก/นิ่งน้อยลง
-    public void setMouseFilterBeta(float beta) {
-        filterBeta = Math.max(0f, beta);
+    // ===== [เพิ่ม] Straight Line Correction (โหมดมุมมองเท่านั้น ทั้งแกน X และ Y) =====
+    // ถ้าเมาส์ลากเกือบตรงแกนใดแกนหนึ่ง (เบี่ยงไม่เกิน slcAngleDeg) จะลดแกนที่เบี่ยงลง
+    // ยิ่งตรงมากยิ่งตัดมาก (ไล่ระดับนุ่มๆ ด้วย smoothstep ไม่มีรอยหักที่ขอบมุม)
+    // slcStrength: 0 = ไม่ตัด, 1 = ตัดส่วนเบี่ยงทิ้งหมดเมื่อลากตรงเป๊ะ
+    private volatile boolean slcEnabled = false;
+    private volatile float slcAngleDeg = 10f;
+    private volatile float slcStrength = 0.8f;
+    // ขยับช้ากว่านี้ (px/ms) ไม่แก้ เพื่อให้เล็งละเอียดได้
+    private static final float SLC_MIN_SPEED = 0.12f;
+    private final float[] slcOut = new float[2];
+
+    public void setStraightCorrection(boolean enabled, float angleDeg, float strength) {
+        slcEnabled = enabled;
+        slcAngleDeg = Math.max(1f, Math.min(45f, angleDeg));
+        slcStrength = Math.max(0f, Math.min(1f, strength));
     }
 
-    // ==============================================================================
+    // ผลลัพธ์อยู่ใน slcOut[0], slcOut[1]
+    private void applyStraightLine(float dx, float dy, float dtMs) {
+        slcOut[0] = dx;
+        slcOut[1] = dy;
+        if (!slcEnabled) return;
 
+        final float ax = Math.abs(dx), ay = Math.abs(dy);
+        final float major = Math.max(ax, ay);
+        final float minor = Math.min(ax, ay);
+        if (major <= 0f || minor <= 0f) return;
+
+        final float dt = Math.max(1f, Math.min(32f, dtMs));
+        if ((float) Math.hypot(dx, dy) / dt < SLC_MIN_SPEED) return;
+
+        final float angle = (float) Math.toDegrees(Math.atan2(minor, major));
+        final float limit = slcAngleDeg;
+        if (angle >= limit) return;
+
+        float t = angle / limit;          // 0 = ตรงเป๊ะ, 1 = ขอบมุม
+        t = t * t * (3f - 2f * t);        // smoothstep
+        final float keep = t + (1f - t) * (1f - slcStrength);
+
+        if (ax < ay) slcOut[0] = dx * keep;
+        else slcOut[1] = dy * keep;
+    }
+
+    // ตัวคูณความเร็วตามระยะที่นิ้วเสมือนเลยขอบจอ แกน X (ระบบบิต)
     private float offscreenFactor(float v, float max, float gainOut) {
         float d = v < 0f ? -v : (v > max ? v - max : 0f);
         if (d <= 0f) return 1f;
@@ -207,6 +226,7 @@ public class MouseController {
         return Math.max(OFFSCREEN_MIN_X, f);
     }
 
+    // ตัวคูณแกน Y: สูตรเดิม
     private float offscreenFactorY(float v, float max, float gainOut) {
         float d = v < 0f ? -v : (v > max ? v - max : 0f);
         if (d <= 0f) return 1f;
@@ -214,11 +234,37 @@ public class MouseController {
         return 1f - (1f - gainOut) * t;
     }
 
+    // [ไม่ได้เรียกใช้] เก็บไว้เผื่อใช้ภายหลัง
+    private float leftHalfFactor(float x) {
+        float band = Math.max(1f, LEFT_HALF_BAND * maxScreenWidth);
+        float t = (x - (LEFT_HALF_X * maxScreenWidth - band)) / (2f * band);
+        t = Math.max(0f, Math.min(1f, t));
+        return LEFT_HALF_GAIN + (1f - LEFT_HALF_GAIN) * t;
+    }
+
+    // [ไม่ได้เรียกใช้] เก็บไว้เผื่อใช้ภายหลัง
+    private float leftExtraFactor(float x, float rawSpeedPxMs) {
+        float mid = LEFT_EXTRA_X * maxScreenWidth;
+        float band = Math.max(1f, LEFT_EXTRA_BAND * maxScreenWidth);
+        float t = (x - (mid - band)) / (2f * band);
+        t = Math.max(0f, Math.min(1f, t));
+        t = t * t * (3f - 2f * t);
+
+        float speedT = (rawSpeedPxMs - LEFT_FAST_SPEED_MIN)
+                / Math.max(0.001f, LEFT_FAST_SPEED_MAX - LEFT_FAST_SPEED_MIN);
+        speedT = Math.max(0f, Math.min(1f, speedT));
+        float gain = LEFT_EXTRA_GAIN - (LEFT_EXTRA_GAIN - LEFT_EXTRA_GAIN_FAST) * speedT;
+
+        return gain + (1f - gain) * t;
+    }
+
+    // ตัวคูณแกน X ของระบบบิต: ถ้า OFFSCREEN_COMPENSATE = false จะคืน 1 เสมอ
     private float factorX(float x) {
         if (!OFFSCREEN_COMPENSATE) return 1f;
         return offscreenFactor(x, maxScreenWidth, OFFSCREEN_GAIN_X);
     }
 
+    // ตัวคูณซีกซ้าย (ระบบคงที่ แกน X): ซ้ายสุด = CONST_LEFT_HALF_GAIN, ขวา = 1.0 (smoothstep)
     private float constLeftHalfFactorX(float x) {
         float mid = CONST_LEFT_HALF_X * maxScreenWidth;
         float band = Math.max(1f, CONST_LEFT_HALF_BAND * maxScreenWidth);
@@ -228,26 +274,13 @@ public class MouseController {
         return CONST_LEFT_HALF_GAIN + (1f - CONST_LEFT_HALF_GAIN) * t;
     }
 
+    // ตัวคูณตอนอยู่นอกจอ (ระบบคงที่): ในจอ = 1.0 เป๊ะ
     private float constOffscreenFactor(float v, float max, float gain) {
         float d = v < 0f ? -v : (v > max ? v - max : 0f);
         if (d <= 0f || gain >= 1f) return 1f;
         float t = Math.min(1f, d / Math.max(1f, CONST_OFFSCREEN_BAND * max));
         t = t * t * (3f - 2f * t);
         return 1f - (1f - gain) * t;
-    }
-
-    // X ช้าลงเมื่อออกนอกจอ "ฝั่งขวาเท่านั้น" (ฝั่งซ้ายไม่แตะ)
-    // ที่มาของค่า: ในจอขวารู้สึก ~30 / นอกจอขวารู้สึก ~70  ->  30/70 = 0.43
-    // K = ความชันของการลด (ยิ่งสูงยิ่งลดถึง MIN เร็วหลังพ้นขอบ)
-    //     ถึง MIN เมื่อ d/จอ = (1/MIN - 1)/K = 1.33/20 ~ 0.066 ของความกว้างจอ
-    private static final float CONST_X_DIST_SLOWDOWN_K = 20f;
-    private static final float CONST_X_DIST_MIN = 0.43f;
-
-    private float constOffscreenFactorX(float x, float max) {
-        if (x <= max) return 1f;
-        float d = x - max;
-        float f = 1f / (1f + CONST_X_DIST_SLOWDOWN_K * (d / Math.max(1f, max)));
-        return Math.max(CONST_X_DIST_MIN, f);
     }
 
     private final Context context;
@@ -257,6 +290,7 @@ public class MouseController {
     private WindowManager.LayoutParams mouseLockParams;
     private ImageView customCursorView;
 
+    // หน้าต่างแยกสำหรับเคอร์เซอร์ จะได้ยกขึ้นมาอยู่บนสุดได้
     private FrameLayout cursorLayer;
     private WindowManager.LayoutParams cursorLayerParams;
 
@@ -264,6 +298,7 @@ public class MouseController {
     private boolean isPaused = false;
     private boolean destroyed = false;
 
+    // โหมดพิมพ์
     private boolean typingMode = false;
 
     private float cursorX = 0f;
@@ -272,11 +307,9 @@ public class MouseController {
     private float maxScreenHeight;
 
     private float mouseSensitivity;
-    private float viewGain;
     private int cursorSize;
 
     private long mouseMoveToken = 0;
-    private int viewPtr = PTR_A;
     private boolean pressing = false;
     private boolean rightDown = false;
     private boolean prevSecondary = false;
@@ -284,21 +317,21 @@ public class MouseController {
 
     private int lostPointerStreak = 0;
 
+    // เก็บเป็น double กันค่าสะสมถูกปัดทิ้ง
     private double viewX = 0.0;
     private double viewY = 0.0;
 
-    // ตำแหน่งที่ส่งจริง (ไล่ตาม viewX/viewY) เฉพาะโหมดคงที่
-    private float sx = 0f, sy = 0f;
-    private long smoothTok = 0;
-    private long lastSmoothNs = 0;
-
+    // มี inject ที่นัดส่งไว้ (trailing) รออยู่หรือไม่
     private boolean injectScheduled = false;
 
+    // ความถี่ส่งตำแหน่งนิ้วเสมือนของโหมดมุมมอง (Hz)
+    // 0 = ซิงค์กับเฟรมจอ (Choreographer) / มากกว่า 0 = จำกัดความถี่ตามที่ตั้ง (30 - 1000)
     private int viewInjectHz = DEFAULT_VIEW_HZ;
     private long lastInjectNs = 0;
     private final android.os.Handler injectHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable injectRunnable = this::doViewInject;
 
+    // ส่งต่อเฟรมจอ (ใช้เมื่อ viewInjectHz = 0)
     private boolean frameQueued = false;
     private final Choreographer.FrameCallback frameCb = new Choreographer.FrameCallback() {
         @Override
@@ -308,20 +341,7 @@ public class MouseController {
         }
     };
 
-    // callback ยิง ถูกโพสต์ออกจาก hot path ของ event เมาส์
-    // ใช้ handler เดียวกันทั้ง Down/Up เพื่อให้ลำดับถูกต้องเสมอ
-    private void fireLeftDown() {
-        injectHandler.post(() -> {
-            if (eventListener != null) eventListener.onMouseLockedLeftDown();
-        });
-    }
-
-    private void fireLeftUp() {
-        injectHandler.post(() -> {
-            if (eventListener != null) eventListener.onMouseLockedLeftUp();
-        });
-    }
-
+    // ยกเลิกงานส่งตำแหน่งที่นัดไว้ทั้งหมด (ทั้งแบบ Hz และแบบซิงค์เฟรม)
     private void cancelViewInject() {
         injectHandler.removeCallbacks(injectRunnable);
         injectScheduled = false;
@@ -333,52 +353,118 @@ public class MouseController {
         }
     }
 
-    private void recenterIfOutside() {
-        if (NEVER_LIFT || mouseMoveToken == 0) return;
-
-        final float mx = maxScreenWidth * VIEW_EDGE_MARGIN_X;
-        final float my = maxScreenHeight * VIEW_EDGE_MARGIN_Y;
-        final boolean outX = viewX < -mx || viewX > maxScreenWidth + mx;
-        final boolean outY = viewY < -my || viewY > maxScreenHeight + my;
-        if (!outX && !outY) return;
-
-        float nx = (float) Math.max(0.0, Math.min(maxScreenWidth - 1, viewX));
-        float ny = (float) Math.max(0.0, Math.min(maxScreenHeight - 1, viewY));
-        if (outX) {
-            nx = maxScreenWidth * (viewX > maxScreenWidth ? DOWN_SAFE_X_MIN : DOWN_SAFE_X_MAX);
-        }
-        if (outY) {
-            ny = maxScreenHeight * (viewY > maxScreenHeight ? DOWN_SAFE_Y_MIN : DOWN_SAFE_Y_MAX);
-        }
-
-        final int oldPtr = viewPtr;
-        final long oldTok = mouseMoveToken;
-        final int oldX = Math.round((float) viewX);
-        final int oldY = Math.round((float) viewY);
-        final int newPtr = (oldPtr == PTR_A) ? PTR_B : PTR_A;
-
-        if (OVERLAP_RECENTER) {
-            long newTok = TouchSimulator.simulateDown(newPtr, Math.round(nx), Math.round(ny));
-            if (newTok == 0) return;
-            TouchSimulator.simulateUp(oldTok, oldPtr, oldX, oldY);
-            mouseMoveToken = newTok;
-        } else {
-            TouchSimulator.simulateUp(oldTok, oldPtr, oldX, oldY);
-            mouseMoveToken = TouchSimulator.simulateDown(newPtr, Math.round(nx), Math.round(ny));
-            if (mouseMoveToken == 0) {
-                viewPtr = newPtr;
-                viewX = nx;
-                viewY = ny;
-                smoothTok = 0;
-                return;
-            }
-        }
-        viewPtr = newPtr;
-        viewX = nx;
-        viewY = ny;
-        smoothTok = 0; // recenter -> ให้ตำแหน่งที่ส่ง snap ตาม ไม่ไถข้ามจอ
+    private void recenterTo(float nx, float ny) {
+        recenterTo(nx, ny, false);
     }
 
+    // rawUp = true: UP ที่พิกัดจริงของนิ้ว (ไม่บีบเข้าจอ)
+    private void recenterTo(float nx, float ny, boolean rawUp) {
+        if (mouseMoveToken != 0) {
+            float ux, uy;
+            if (rawUp) {
+                ux = (float) viewX;
+                uy = (float) viewY;
+            } else {
+                ux = (float) Math.max(0.0, Math.min(maxScreenWidth - 1, viewX));
+                uy = (float) Math.max(0.0, Math.min(maxScreenHeight - 1, viewY));
+            }
+            TouchSimulator.simulateUp(mouseMoveToken, 2, Math.round(ux), Math.round(uy));
+        }
+        final float safeTop = maxScreenHeight * DOWN_SAFE_Y_MIN;
+        final float safeBottom = maxScreenHeight * DOWN_SAFE_Y_MAX;
+        ny = Math.max(safeTop, Math.min(safeBottom, ny));
+        viewX = nx;
+        viewY = ny;
+        mouseMoveToken = TouchSimulator.simulateDown(2, Math.round((float) viewX), Math.round((float) viewY));
+    }
+
+    private void sendViewMoveClamped() {
+        if (mouseMoveToken != 0) {
+            TouchSimulator.simulateMoveF(mouseMoveToken, 2,
+                    (float) Math.max(0.0, Math.min(maxScreenWidth - 1, viewX)),
+                    (float) Math.max(0.0, Math.min(maxScreenHeight - 1, viewY)));
+        }
+    }
+
+    private void sendViewMoveRawY() {
+        if (mouseMoveToken != 0) {
+            TouchSimulator.simulateMoveF(mouseMoveToken, 2,
+                    (float) Math.max(0.0, Math.min(maxScreenWidth - 1, viewX)),
+                    (float) viewY);
+        }
+    }
+
+    private long lastViewMoveUptime = 0;
+    private boolean idlePending = false;
+
+    // [ปิดอยู่] ระบบ "รีเซ็ตตอนเมาส์หยุด" ถูกปิดทั้งหมด นิ้วเสมือนค้างอยู่ตำแหน่งสุดท้ายจนกว่าจะมี MOVE ใหม่
+    private void armIdleRecenter() {
+        // ตั้งใจเว้นว่างไว้
+    }
+
+    // [ไม่ได้ใช้แล้ว] เก็บไว้เฉยๆ
+    private final Runnable idleRecenterRunnable = new Runnable() {
+        @Override
+        public void run() {
+            idlePending = false;
+            if (destroyed || isPaused || !isMouseMode || mouseMoveToken == 0) return;
+            long since = android.os.SystemClock.uptimeMillis() - lastViewMoveUptime;
+            if (since < VIEW_IDLE_RECENTER_MS) {
+                idlePending = true;
+                injectHandler.postDelayed(this, VIEW_IDLE_RECENTER_MS - since);
+                return;
+            }
+
+            if (!viewFlickAccel && VIEW_X_FREE_IN_ZONE && VIEW_Y_FREE_IN_ZONE) {
+                TouchSimulator.simulateMoveF(mouseMoveToken, 2, (float) viewX, (float) viewY);
+                idlePending = true;
+                injectHandler.postDelayed(this, VIEW_IDLE_RECENTER_MS);
+                return;
+            }
+
+            if (pressing) return;
+            float sx = hasCustomTarget ? targetBtnX : maxScreenWidth * 0.75f;
+
+            if (!viewFlickAccel) {
+                final boolean idleRecenterX = IDLE_RECENTER_CONSTANT_X && !VIEW_X_FREE_IN_ZONE;
+
+                float zsx = Math.max(maxScreenWidth * ZONE_X_MIN,
+                        Math.min(maxScreenWidth * ZONE_X_MAX, sx));
+
+                if (VIEW_Y_FREE_IN_ZONE) {
+                    if (idleRecenterX
+                            && Math.abs(viewX - zsx) > maxScreenWidth * 0.02f) {
+                        recenterTo(zsx, (float) viewY, true);
+                    }
+                    return;
+                }
+
+                float zsy = hasCustomTarget ? targetBtnY : maxScreenHeight * 0.5f;
+                zsy = Math.max(maxScreenHeight * ZONE_Y_MIN,
+                        Math.min(maxScreenHeight * ZONE_Y_MAX, zsy));
+                if (idleRecenterX) {
+                    if (Math.abs(viewX - zsx) > maxScreenWidth * 0.02f
+                            || Math.abs(viewY - zsy) > maxScreenHeight * 0.02f) {
+                        recenterTo(zsx, zsy);
+                    }
+                } else {
+                    if (Math.abs(viewY - zsy) > maxScreenHeight * 0.02f) {
+                        final float dx0 = VIEW_X_FREE_IN_ZONE
+                                ? (float) Math.max(0.0, Math.min(maxScreenWidth - 1, viewX))
+                                : (float) viewX;
+                        recenterTo(dx0, zsy);
+                    }
+                }
+                return;
+            }
+
+            if (Math.abs(viewX - sx) > maxScreenWidth * 0.02f) {
+                recenterTo(sx, (float) viewY);
+            }
+        }
+    };
+
+    // ขอ pointer capture ให้ติดเร็วตอนสลับโหมด: ขอทันที ถ้ายังไม่ติดลองซ้ำทุก 16ms (สูงสุด 20 ครั้ง)
     private int captureTries = 0;
     private final Runnable captureRunnable = new Runnable() {
         @Override
@@ -414,18 +500,29 @@ public class MouseController {
     private float targetBtnY = 0f;
     private boolean hasCustomTarget = false;
 
+    // ความเร็วแยกแกนของโหมดมุมมอง
     private float viewSensX = 1f;
     private float viewSensY = 1f;
 
+    // ===== ระบบสบัดเมาส์: คงที่ / บิต =====
+    // true = ระบบบิต / false = ระบบคงที่ (โซนความเร็วคงที่ ทั้ง X และ Y)
     private volatile boolean viewFlickAccel = true;
 
+    // [เลิกใช้] เก็บ setter ไว้กันพรีเซ็ตเก่าพัง (ไม่มีผล)
     private volatile float lockMaxV = 0.8f;
 
+    // ระบบบิต: เริ่มเร่งเมื่อเร็วเกินค่านี้ (px/ms)
     private volatile float bitRef = 0.8f;
+    // ระบบบิต: แรงเร่ง 0 = ไม่เร่งเพิ่ม
     private volatile float bitGain = 0f;
+    // ระบบบิต: ตัวคูณสูงสุด
     private volatile float bitMax = 4.0f;
 
     private long lastMoveNs = 0;
+
+    // [ไม่ได้ใช้แล้ว]
+    private float smoothedLeftSpeedPxMs = 0f;
+    private static final float LEFT_SPEED_SMOOTHING_ALPHA = 0.25f;
 
     public void setViewFlickAccel(boolean on) { viewFlickAccel = on; }
     public void toggleViewFlickAccel() { viewFlickAccel = !viewFlickAccel; }
@@ -443,12 +540,12 @@ public class MouseController {
         boolean onMouseClickUI(float x, float y, int action);
         void onRightClick();
         boolean onKeyEvent(KeyEvent event);
+        // แจ้งเมื่อ window เสียโฟกัส เพื่อปล่อย D-Pad ไม่ให้ค้าง
         void onWindowFocusLost();
+        // กดคลิกซ้ายลง ตอนล็อคเมาส์ (โหมดมุมมอง)
         void onMouseLockedLeftDown();
+        // ปล่อยคลิกซ้าย ตอนล็อคเมาส์
         void onMouseLockedLeftUp();
-
-        // [ลูกกลิ้งเมาส์] vscroll บวก = เลื่อนขึ้น, ลบ = เลื่อนลง (หน่วยเป็นจำนวนคลิก)
-        default void onMouseWheel(float x, float y, float vscroll) {}
     }
 
     public MouseController(Context context, WindowManager windowManager, float maxWidth, float maxHeight, int cursorSize, float sensitivity, MouseEventListener listener) {
@@ -458,11 +555,10 @@ public class MouseController {
         this.maxScreenHeight = maxHeight;
         this.cursorSize = cursorSize;
         this.mouseSensitivity = sensitivity;
-        this.viewGain = sensitivity;
         this.eventListener = listener;
 
         this.targetBtnX = maxWidth * 0.79f;
-        this.targetBtnY = maxHeight * 0.66f;
+        this.targetBtnY = maxHeight * 0.55f;
         this.hasCustomTarget = true;
 
         initView();
@@ -474,49 +570,32 @@ public class MouseController {
         this.hasCustomTarget = true;
     }
 
+    // ความชันของค่าความไว (1.0 = เส้นตรง)
     private static final float VIEW_SENS_CURVE = 1.0f;
     private static final float VIEW_SENS_PIVOT_X = 0.02f;
     private static final float VIEW_SENS_PIVOT_Y = 0.04f;
 
-    private static final float VIEW_SPEED_SCALE_X = 0.30f;
-    private static final float VIEW_SPEED_SCALE_Y = 0.30f;
+    // ตัวคูณความเร็วโหมดมุมมอง แยกแกน X / Y
+    private static final float VIEW_SPEED_SCALE_X = 0.35f;
+    private static final float VIEW_SPEED_SCALE_Y = 0.35f;
 
     private float softenViewSens(float s, float pivot, float scale) {
         if (s <= 0f) return 0f;
         return (float) (pivot * Math.pow(s / pivot, VIEW_SENS_CURVE)) * scale;
     }
 
-    private volatile float viewTweak = 1f;
-    private float rawSensX = 1f;
-    private float rawSensY = 1f;
-    private boolean sensInitialized = false;
-
-    private void applyViewSens() {
-        this.viewSensX = softenViewSens(rawSensX, VIEW_SENS_PIVOT_X, VIEW_SPEED_SCALE_X) * viewTweak;
-        this.viewSensY = softenViewSens(rawSensY, VIEW_SENS_PIVOT_Y, VIEW_SPEED_SCALE_Y) * viewTweak;
-    }
-
     public void setViewSensitivity(float sx, float sy) {
-        rawSensX = sx;
-        rawSensY = sy;
-        sensInitialized = true;
-        applyViewSens();
+        this.viewSensX = softenViewSens(sx, VIEW_SENS_PIVOT_X, VIEW_SPEED_SCALE_X);
+        this.viewSensY = softenViewSens(sy, VIEW_SENS_PIVOT_Y, VIEW_SPEED_SCALE_Y);
     }
 
-    public void setViewTweak(float t) {
-        viewTweak = Math.max(0.1f, Math.min(3f, t));
-        if (sensInitialized) applyViewSens();
-    }
-
-    public float getViewTweak() { return viewTweak; }
-
-    // hz <= 0 -> ตาม vsync. ใช้ได้ทั้งโหมดคงที่และโหมด flick
+    // ตั้งความถี่ส่งตำแหน่งของโหมดมุมมอง (Hz) 0 = ซิงค์กับเฟรมจอ
     public void setViewHz(int hz) {
-        if (hz <= 0) {
-            this.viewInjectHz = 0;
-        } else {
-            this.viewInjectHz = Math.max(30, Math.min(1000, hz));
-        }
+        int newHz = (hz <= 0) ? 0 : Math.max(30, Math.min(1000, hz));
+        if (newHz == this.viewInjectHz) return;
+        // สลับโหมดส่ง (Hz <-> ซิงค์เฟรม) ต้องเคลียร์งานที่นัดไว้ของโหมดเก่าก่อน
+        cancelViewInject();
+        this.viewInjectHz = newHz;
     }
 
     private void initView() {
@@ -529,6 +608,7 @@ public class MouseController {
                 return super.dispatchKeyEvent(event);
             }
 
+            // ทวงคืน focus + pointer capture ทันทีที่ window ได้โฟกัสกลับมา
             @Override
             public void onWindowFocusChanged(boolean hasWindowFocus) {
                 super.onWindowFocusChanged(hasWindowFocus);
@@ -566,6 +646,7 @@ public class MouseController {
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE |
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN |
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS |
+                // ไม่ให้ IME มาดัก/แปลงคีย์ก่อนถึง dispatchKeyEvent
                 WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM,
                 PixelFormat.TRANSLUCENT
         );
@@ -583,6 +664,7 @@ public class MouseController {
         windowManager.addView(mouseLockView, mouseLockParams);
 
         cursorLayer = new FrameLayout(context);
+        // ขนาดหน้าต่างเคอร์เซอร์ = ขนาดจอจริงเป๊ะๆ
         cursorLayerParams = new WindowManager.LayoutParams(
                 Math.round(maxScreenWidth), Math.round(maxScreenHeight),
                 getOverlayType(),
@@ -614,6 +696,7 @@ public class MouseController {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : WindowManager.LayoutParams.TYPE_PHONE;
     }
 
+    // ไม่ให้ระบบหักพื้นที่แถบสถานะ/แถบปุ่มออกจากหน้าต่าง (Android 11+)
     private void applyNoInsets(WindowManager.LayoutParams p) {
         if (Build.VERSION.SDK_INT >= 30) {
             try {
@@ -623,6 +706,7 @@ public class MouseController {
         }
     }
 
+    // ปรับขนาดหน้าต่างเคอร์เซอร์ให้ตรงกับจอจริง
     private void updateOverlaySizes() {
         try {
             if (windowManager == null) return;
@@ -634,6 +718,7 @@ public class MouseController {
         } catch (Exception ignored) {}
     }
 
+    // ขนาดจอจริงเปลี่ยนได้ (หมุนจอ ฯลฯ)
     @SuppressWarnings("deprecation")
     public void refreshScreenSize() {
         try {
@@ -644,25 +729,25 @@ public class MouseController {
             float h = dm.heightPixels;
             if (w <= 0 || h <= 0) return;
 
+            // ยอมรับความต่างเล็กน้อย (<2px ต่อแกน) ว่าเป็น noise
             if (Math.abs(w - maxScreenWidth) < 2f && Math.abs(h - maxScreenHeight) < 2f) return;
 
-            float sxf = (maxScreenWidth > 0) ? w / maxScreenWidth : 1f;
-            float syf = (maxScreenHeight > 0) ? h / maxScreenHeight : 1f;
+            float sx = (maxScreenWidth > 0) ? w / maxScreenWidth : 1f;
+            float sy = (maxScreenHeight > 0) ? h / maxScreenHeight : 1f;
             maxScreenWidth = w;
             maxScreenHeight = h;
             updateOverlaySizes();
 
-            targetBtnX *= sxf; targetBtnY *= syf;
-            cursorX = Math.max(0f, Math.min(w - 1, cursorX * sxf));
-            cursorY = Math.max(0f, Math.min(h - 1, cursorY * syf));
+            targetBtnX *= sx; targetBtnY *= sy;
+            cursorX = Math.max(0f, Math.min(w - 1, cursorX * sx));
+            cursorY = Math.max(0f, Math.min(h - 1, cursorY * sy));
+            viewX *= sx; viewY *= sy;
 
+            // ปล่อยนิ้วเมาส์ที่ค้างอยู่ตำแหน่งเก่า ครั้งหน้าจะ DOWN ใหม่ในพิกัดที่ถูกต้อง
             if (mouseMoveToken != 0) {
-                TouchSimulator.simulateUp(mouseMoveToken, viewPtr, Math.round((float) viewX), Math.round((float) viewY));
+                TouchSimulator.simulateUp(mouseMoveToken, 2, Math.round((float) (viewX / sx)), Math.round((float) (viewY / sy)));
                 mouseMoveToken = 0;
-                viewPtr = PTR_A;
             }
-            smoothTok = 0;
-            viewX *= sxf; viewY *= syf;
         } catch (Exception ignored) {}
     }
 
@@ -670,6 +755,8 @@ public class MouseController {
         if (isPaused) return;
         isPaused = true;
         cancelViewInject();
+        injectHandler.removeCallbacks(idleRecenterRunnable);
+        idlePending = false;
         injectHandler.removeCallbacks(captureRunnable);
         releaseMouseState();
         if (mouseLockView != null) {
@@ -725,6 +812,7 @@ public class MouseController {
             return;
         }
 
+        // window ได้โฟกัสอยู่แล้วแต่ capture ยังไม่ติด: ขอ capture เฉยๆ
         if (mouseLockView.hasWindowFocus()) {
             focusMissCount = 0;
             mouseLockView.post(() -> {
@@ -740,6 +828,7 @@ public class MouseController {
 
         focusMissCount++;
         long nowMs = android.os.SystemClock.uptimeMillis();
+        // บังคับโฟกัสใหม่: หลุดต่อเนื่อง 2 รอบ ห่างกันอย่างน้อย 5 วิ และไม่เกิน 3 ครั้ง
         if (focusMissCount >= 2 && forceAttempts < 3 && nowMs - lastForceTime > 5000) {
             focusMissCount = 0;
             forceAttempts++;
@@ -777,7 +866,9 @@ public class MouseController {
         } catch (Exception ignored) {}
     }
 
-    // [แก้] ใช้ viewInjectHz ได้ทั้งสองโหมด (เดิมโหมดคงที่ถูกบังคับให้ตาม vsync เสมอ)
+    // ส่งตำแหน่งนิ้วเสมือนของโหมดมุมมอง
+    // Hz = 0: ซิงค์เฟรมจอ (ส่ง 1 ครั้งต่อเฟรม ผ่าน Choreographer)
+    // Hz > 0: ส่งทันทีถ้าพ้น interval แล้ว (leading) ถ้ายังไม่พ้นให้นัดส่งตำแหน่งล่าสุดตอนครบ interval (trailing)
     private void scheduleViewInject() {
         if (viewInjectHz <= 0) {
             if (!frameQueued) {
@@ -785,6 +876,7 @@ public class MouseController {
                     frameQueued = true;
                     Choreographer.getInstance().postFrameCallback(frameCb);
                 } catch (Exception e) {
+                    // ไม่มี Looper/Choreographer ให้ใช้ -> ส่งทันที
                     frameQueued = false;
                     doViewInject();
                 }
@@ -802,6 +894,7 @@ public class MouseController {
             }
             doViewInject();
         } else if (!injectScheduled) {
+            // ปัดเวลารอ "ขึ้น" เป็น ms กันจังหวะส่งเหวี่ยงและคลาดสะสม
             injectScheduled = true;
             injectHandler.postDelayed(injectRunnable, Math.max(1L, (waitNs + 999_999L) / 1_000_000L));
         }
@@ -811,52 +904,19 @@ public class MouseController {
         injectScheduled = false;
         if (destroyed || isPaused || !isMouseMode || mouseMoveToken == 0) return;
 
-        final boolean constMode = !viewFlickAccel;
+        // เดินตามตารางเวลาคงที่ (lastInjectNs + interval) ถ้าช้าเกิน 2 interval ค่อยซิงค์เวลาใหม่
         long now = System.nanoTime();
-        // [แก้] จังหวะ inject ตาม viewInjectHz ทั้งโหมดคงที่และ flick (0 = ตาม vsync)
-        long intervalNs = (viewInjectHz > 0) ? 1_000_000_000L / viewInjectHz : 0L;
+        long intervalNs = viewInjectHz > 0 ? 1_000_000_000L / viewInjectHz : 0L;
         lastInjectNs = (intervalNs == 0L || now - lastInjectNs > intervalNs * 2)
                 ? now
                 : lastInjectNs + intervalNs;
 
-        float ox = (float) viewX, oy = (float) viewY;
-        boolean more = false;
-
-        if (constMode) {
-            float dx = ox - sx, dy = oy - sy;
-            boolean snap = smoothTok != mouseMoveToken
-                    || Math.hypot(dx, dy) > maxScreenWidth * 0.3f; // down ใหม่ / recenter
-            if (snap) {
-                sx = ox;
-                sy = oy;
-                smoothTok = mouseMoveToken;
-                lastSmoothNs = 0;
-            } else {
-                // dt จริงระหว่างการ inject -> ความนุ่มไม่ขึ้นกับค่า Hz ที่ตั้ง
-                float dtMs = lastSmoothNs == 0 ? 8f : Math.min(50f, (now - lastSmoothNs) / 1e6f);
-                lastSmoothNs = now;
-                float a = 1f - (float) Math.exp(-dtMs / CONST_TAU_MS);
-                sx += dx * a;
-                sy += dy * a;
-                // threshold เล็กลง: การขยับระดับ sub-pixel ก็ยังถูกส่งออกไป
-                more = Math.abs(ox - sx) > 0.05f || Math.abs(oy - sy) > 0.05f;
-                if (!more) {
-                    sx = ox;
-                    sy = oy;
-                    lastSmoothNs = 0;
-                }
-            }
-            ox = sx;
-            oy = sy;
-        }
-
-        TouchSimulator.simulateMoveF(mouseMoveToken, viewPtr, ox, oy);
-
-        // เมาส์หยุดแล้วแต่ตำแหน่งที่ส่งยังไม่ถึงเป้า -> ส่งต่ออีกเฟรมจนถึง
-        if (more) scheduleViewInject();
+        // ส่งพิกัดทศนิยม ไม่ปัดเป็นพิกเซลเต็ม
+        TouchSimulator.simulateMoveF(mouseMoveToken, 2, (float) viewX, (float) viewY);
     }
 
     private void handlePointerEvent(MotionEvent e) {
+        // ตรวจปุ่มขวาจากการเปลี่ยนของ buttonState ในทุก event
         boolean secNow = (e.getButtonState() & MotionEvent.BUTTON_SECONDARY) != 0;
         if (secNow && !prevSecondary && !rightDown) {
             rightDown = true;
@@ -865,20 +925,22 @@ public class MouseController {
         if (!secNow) rightDown = false;
         prevSecondary = secNow;
 
+        // จับปุ่มซ้ายจากการเปลี่ยนของ buttonState (กดซ้ายตอนขวายังค้างอยู่)
         boolean priNow = (e.getButtonState() & MotionEvent.BUTTON_PRIMARY) != 0;
         int act0 = e.getActionMasked();
         if (isMouseMode && act0 != MotionEvent.ACTION_DOWN && act0 != MotionEvent.ACTION_BUTTON_PRESS
                 && act0 != MotionEvent.ACTION_UP && act0 != MotionEvent.ACTION_BUTTON_RELEASE) {
             if (priNow && !prevPrimary && !pressing) {
                 pressing = true;
-                fireLeftDown();
+                eventListener.onMouseLockedLeftDown();
             } else if (!priNow && prevPrimary && pressing) {
                 pressing = false;
-                fireLeftUp();
+                eventListener.onMouseLockedLeftUp();
             }
         }
         prevPrimary = priNow;
 
+        // ปล่อยสถานะคลิกขวาเมื่อปุ่มขวาไม่ได้ถูกกดแล้ว
         int act = e.getActionMasked();
         if (rightDown && act != MotionEvent.ACTION_DOWN && act != MotionEvent.ACTION_BUTTON_PRESS
                 && (e.getButtonState() & MotionEvent.BUTTON_SECONDARY) == 0) {
@@ -886,39 +948,27 @@ public class MouseController {
         }
 
         switch (e.getActionMasked()) {
-            case MotionEvent.ACTION_SCROLL:
-                // [ลูกกลิ้งเมาส์] ทำงานเฉพาะโหมดปกติ (โหมด View ไม่ส่ง เพื่อไม่รบกวนการหมุนกล้อง)
-                if (!isMouseMode && !typingMode) {
-                    float vs = e.getAxisValue(MotionEvent.AXIS_VSCROLL);
-                    if (vs != 0f) eventListener.onMouseWheel(cursorX, cursorY, vs);
-                }
-                break;
-
             case MotionEvent.ACTION_MOVE:
-                // ขอ event แบบไม่ถูก batch ตั้งแต่ต้น
-                try {
-                    mouseLockView.requestUnbufferedDispatch(e);
-                } catch (Exception ignored) {}
-
-                final int histSize = e.getHistorySize();
                 float sumDx = e.getX();
                 float sumDy = e.getY();
-                for (int h = 0; h < histSize; h++) {
+                for (int h = 0; h < e.getHistorySize(); h++) {
                     sumDx += e.getHistoricalX(h);
                     sumDy += e.getHistoricalY(h);
                 }
 
                 float speed = (float) Math.hypot(sumDx, sumDy);
+                // โหมดมุมมอง: ความเร็วคงที่ไม่มีความเร่ง / โหมดเคอร์เซอร์ปกติ: มีความเร่งเหมือนเดิม
                 float gain = isMouseMode
-                        ? viewGain
-                        : mouseSensitivity * (MOUSE_ACCEL
-                                ? (0.5f + Math.min(speed, 1f) * 0.0625f)
-                                : 0.5625f);
+                        ? mouseSensitivity
+                        : mouseSensitivity * (0.5f + Math.min(speed, 1f) * 0.0625f);
 
                 if (isMouseMode) {
+                    // ถ้านิ้วเมาส์ (ID 2) ถูกล้างไปแล้ว ให้ DOWN ใหม่อัตโนมัติ (debounce 2 ครั้งกัน flicker)
                     boolean tokenGone = mouseMoveToken == 0;
-                    boolean freeX = !viewFlickAccel;
-                    boolean reportedUp = !tokenGone && !freeX && !pressing && !TouchSimulator.isPointerDown(viewPtr);
+                    // ระบบคงที่ + X ลอยนอกจอได้: ข้ามการเช็ค isPointerDown ทั้งหมด
+                    boolean freeX = !viewFlickAccel && VIEW_X_FREE_IN_ZONE;
+                    // ตอนกดยิง/คลิกค้างอยู่ (pressing) ข้ามการเช็ค isPointerDown
+                    boolean reportedUp = !tokenGone && !freeX && !pressing && !TouchSimulator.isPointerDown(2);
                     if (reportedUp) {
                         lostPointerStreak++;
                     } else {
@@ -926,120 +976,177 @@ public class MouseController {
                     }
                     if (tokenGone || lostPointerStreak >= 2) {
                         lostPointerStreak = 0;
-                        if (!viewFlickAccel) {
+                        if (!viewFlickAccel && VIEW_X_FREE_IN_ZONE) {
+                            // ระบบคงที่: วางนิ้วกลับที่ตำแหน่ง X ปัจจุบัน (บีบเข้าจอเฉพาะตอน DOWN)
                             viewX = Math.max(0.0, Math.min(maxScreenWidth - 1, viewX));
-                            viewY = Math.max(0.0, Math.min(maxScreenHeight - 1, viewY));
+                            viewY = VIEW_Y_FREE_IN_ZONE
+                                    ? Math.max(0.0, Math.min(maxScreenHeight - 1, viewY))
+                                    : (hasCustomTarget ? targetBtnY : maxScreenHeight * 0.5f);
                         } else {
                             viewX = hasCustomTarget ? targetBtnX : maxScreenWidth * 0.75f;
                             viewY = hasCustomTarget ? targetBtnY : maxScreenHeight * 0.5f;
                         }
-                        mouseMoveToken = TouchSimulator.simulateDown(viewPtr, Math.round((float) viewX), Math.round((float) viewY));
-                        smoothTok = 0;
+                        mouseMoveToken = TouchSimulator.simulateDown(2, Math.round((float) viewX), Math.round((float) viewY));
                     }
 
+                    // คำนวณ dt เสมอ เพื่อใช้ตรวจจับ "ช่วงเงียบ" ของระบบคงที่ด้วย
                     long nowNs = System.nanoTime();
                     float rawDt = lastMoveNs == 0 ? 8f : (nowNs - lastMoveNs) / 1_000_000f;
                     lastMoveNs = nowNs;
                     float dtMsFull = Math.max(1f, Math.min(1000f, rawDt));
 
+                    // กันเหวี่ยงแรงเกินจนพิกัดกระโดดไกลในเฟรมเดียว
                     final float MAX_FRAME_DELTA = 1500f;
                     final float MAX_FRAME_DELTA_X = viewFlickAccel ? MAX_FRAME_DELTA : 1_000_000f;
 
-                    // ยกเมาส์แล้ววางใหม่: ไม่เอาช่วงที่เว้นมาคิดเป็น dt
-                    final boolean afterGap = dtMsFull > LIFT_GAP_MS;
-                    final float dtEff = afterGap ? LIFT_NOMINAL_DT_MS : dtMsFull;
-                    if (afterGap) {
-                        resumeEvents = LIFT_NO_BOOST_EVENTS;
-                        resetMouseFilter();
-                    }
-
+                    // ตัวกรองสัญญาณเมาส์ (กรองก่อนเข้าสูตรความเร็วเดิม)
                     float inDx = sumDx, inDy = sumDy;
-                    if (filterEnabled && !viewFlickAccel) {
-                        // [ละเอียดขึ้น] กรองทีละ sample: แต่ละ event อาจมี historical หลายจุด
-                        // แบ่ง dt ของทั้ง event ให้แต่ละ sample เท่า ๆ กัน (ไม่ต้องพึ่ง timestamp ที่ละเอียดแค่ ms)
-                        final int n = histSize + 1;
-                        final float sampleDt = Math.max(FILTER_MIN_DT_MS, Math.min(32f, dtEff / n));
-                        float accX = 0f, accY = 0f;
-                        for (int h = 0; h < n; h++) {
-                            final float sdx = (h < histSize) ? e.getHistoricalX(h) : e.getX();
-                            final float sdy = (h < histSize) ? e.getHistoricalY(h) : e.getY();
-                            applyMouseFilter(sdx, sdy, sampleDt);
-                            accX += fOut[0];
-                            accY += fOut[1];
-                        }
-                        inDx = accX;
-                        inDy = accY;
+                    if (filterEnabled) {
+                        applyMouseFilter(sumDx, sumDy, dtMsFull);
+                        inDx = fOut[0];
+                        inDy = fOut[1];
                     }
                     float dx = Math.max(-MAX_FRAME_DELTA_X, Math.min(MAX_FRAME_DELTA_X, inDx));
                     float dy = Math.max(-MAX_FRAME_DELTA, Math.min(MAX_FRAME_DELTA, inDy));
 
+                    // [เพิ่ม] Straight Line Correction (ทั้งแกน X และ Y) ใช้ได้ทั้งระบบคงที่และระบบบิต
+                    applyStraightLine(dx, dy, dtMsFull);
+                    dx = slcOut[0];
+                    dy = slcOut[1];
+
+                    // ระบบคงที่เท่านั้น: event แรกหลัง "ช่วงเงียบ" บีบให้เท่าเพดาน (ไม่ทิ้งทั้งก้อน)
                     if (!viewFlickAccel && dtMsFull > POST_GAP_MS) {
                         float capPx = POST_GAP_MAX_V * Math.min(dtMsFull, POST_GAP_CAP_DT_MS);
                         dx = Math.max(-capPx, Math.min(capPx, dx));
                         dy = Math.max(-capPx, Math.min(capPx, dy));
                     }
 
-                    float slowBoost = 1f;
+                    // ระบบคงที่เท่านั้น: เพดานความเร็วดิบ (ตอนนี้ปิดอยู่ = 0)
                     if (!viewFlickAccel) {
-                        final float capDt = Math.max(CONST_CAP_DT_MIN_MS, Math.min(dtEff, CONST_CAP_DT_MAX_MS));
-
-                        // ขยับช้ามาก ๆ -> เพิ่ม gain เล็กน้อย ให้ขยับนิดเดียวก็เห็นผล
-                        // ไม่ boost: ช่วงแรกหลังยกเมาส์ / ตอนอยู่นอกจอขวา
-                        final boolean noBoost = resumeEvents > 0 || viewX > maxScreenWidth;
-                        if (resumeEvents > 0) resumeEvents--;
-                        if (CONST_SLOW_BOOST > 0f && !noBoost) {
-                            final float spd = (float) Math.hypot(dx, dy) / capDt; // count/ms
-                            float t = Math.min(1f, spd / Math.max(0.01f, CONST_SLOW_REF));
-                            t = t * t * (3f - 2f * t);
-                            slowBoost = 1f + CONST_SLOW_BOOST * (1f - t);
+                        final float capDt = Math.max(CONST_CAP_DT_MIN_MS, Math.min(dtMsFull, CONST_CAP_DT_MAX_MS));
+                        if (CONST_MAX_RAW_SPEED_X > 0f) {
+                            final float capRawX = CONST_MAX_RAW_SPEED_X * capDt;
+                            dx = Math.max(-capRawX, Math.min(capRawX, dx));
+                        }
+                        if (CONST_MAX_RAW_SPEED_Y > 0f) {
+                            final float capRawY = CONST_MAX_RAW_SPEED_Y * capDt;
+                            dy = Math.max(-capRawY, Math.min(capRawY, dy));
                         }
                     }
 
+                    // ระบบสบัดเมาส์: เฉพาะ "ระบบบิต" เท่านั้น
                     if (viewFlickAccel) {
                         float dtMs = Math.max(1f, Math.min(32f, dtMsFull));
 
+                        // ความเร็วนิ้วเสมือนแกน X (px/ms) หลังคูณความไวแล้ว
                         float fvx = Math.abs(dx * gain * viewSensX) / dtMs;
                         if (fvx > bitRef && bitGain > 0f) {
+                            // สบัดแรงเร่งเพิ่มเฉพาะแกน X (ไม่เกิน bitMax)
                             float k = Math.min(bitMax, 1f + bitGain * (fvx / bitRef - 1f));
                             dx *= k;
                         }
                     }
 
-                    final boolean useConst = VIEW_CONSTANT_ZONE || !viewFlickAccel;
+                    // ระบบคงที่ใช้โซนความเร็วคงที่เสมอ / ระบบบิตใช้โซนก็ต่อเมื่อเปิด VIEW_CONSTANT_ZONE
+                    final boolean useZone = VIEW_CONSTANT_ZONE || !viewFlickAccel;
 
-                    if (useConst) {
-                        final float mvX = dx * gain * viewSensX * CONST_X_SPEED_SCALE * slowBoost;
-                        final float mvY = dy * gain * viewSensY * slowBoost;
+                    // ขอให้ระบบส่ง event เมาส์มาทันที ไม่รอรวมตามเฟรม
+                    try {
+                        mouseLockView.requestUnbufferedDispatch(e);
+                    } catch (Exception ignored) {}
 
-                        final float needX = Math.abs(mvX) / Math.max(1f, maxScreenWidth * STEP_MAX_FRAC);
-                        final float needY = Math.abs(mvY) / Math.max(1f, maxScreenHeight * STEP_MAX_FRAC);
-                        final int steps = Math.max(1, Math.min(STEP_MAX_COUNT,
-                                (int) Math.ceil(Math.max(needX, needY))));
-                        final float stX = mvX / steps;
-                        final float stY = mvY / steps;
+                    if (useZone) {
+                        // ===== โซนความเร็วคงที่ =====
+                        final float mvX = dx * gain * viewSensX * CONST_X_SPEED_SCALE;
 
-                        final double xLim = maxScreenWidth * VIEW_X_LIMIT_SCREENS;
-                        final double yLim = maxScreenHeight * VIEW_Y_LIMIT_SCREENS;
-
-                        for (int i = 0; i < steps; i++) {
-                            viewY += stY * constOffscreenFactor((float) viewY, maxScreenHeight, CONST_OFFSCREEN_GAIN_Y);
-                            viewX += stX * constLeftHalfFactorX((float) viewX)
-                                    * constOffscreenFactorX((float) viewX, maxScreenWidth);
-
+                        // แกน Y: ชะลอเฉพาะตอนนิ้วเสมือนอยู่นอกจอ
+                        viewY += dy * gain * viewSensY
+                                * constOffscreenFactor((float) viewY, maxScreenHeight, CONST_OFFSCREEN_GAIN_Y);
+                        if (VIEW_Y_FREE_IN_ZONE) {
+                            final double yLim = maxScreenHeight * VIEW_Y_LIMIT_SCREENS;
                             if (viewY < -yLim) viewY = -yLim;
                             else if (viewY > maxScreenHeight + yLim) viewY = maxScreenHeight + yLim;
+                        }
+
+                        // แกน X ลากทะลุขอบจอได้
+                        if (VIEW_X_FREE_IN_ZONE) {
+                            viewX += mvX * constLeftHalfFactorX((float) viewX)
+                                    * constOffscreenFactor((float) viewX, maxScreenWidth, CONST_OFFSCREEN_GAIN_X);
+                            final double xLim = maxScreenWidth * VIEW_X_LIMIT_SCREENS;
                             if (viewX < -xLim) viewX = -xLim;
                             else if (viewX > maxScreenWidth + xLim) viewX = maxScreenWidth + xLim;
 
-                            recenterIfOutside();
+                            // ถ้า Y ตั้งเป็นแบบเดิม (VIEW_Y_FREE_IN_ZONE = false) ให้ Y หลุดโซนแล้วยก-วางใหม่
+                            if (!VIEW_Y_FREE_IN_ZONE) {
+                                final float yTop = maxScreenHeight * ZONE_Y_MIN;
+                                final float yBot = maxScreenHeight * ZONE_Y_MAX;
+                                if (viewY < yTop || viewY > yBot) {
+                                    final float yNew = viewY > yBot ? yTop + (yBot - yTop) * ZONE_RESTART
+                                                                    : yBot - (yBot - yTop) * ZONE_RESTART;
+                                    sendViewMoveClamped();
+                                    recenterTo((float) Math.max(0.0, Math.min(maxScreenWidth - 1, viewX)), yNew);
+                                }
+                            }
+
+                            scheduleViewInject();
+                            armIdleRecenter();
+                            break;
+                        }
+
+                        // ===== ใช้เฉพาะตอน VIEW_X_FREE_IN_ZONE = false (พฤติกรรมเดิมของแกน X) =====
+                        final float zx0 = maxScreenWidth * ZONE_X_MIN, zx1 = maxScreenWidth * ZONE_X_MAX;
+                        final float zy0 = maxScreenHeight * ZONE_Y_MIN, zy1 = maxScreenHeight * ZONE_Y_MAX;
+
+                        final float restartRightX = Math.max(zx0, maxScreenWidth * DOWN_SAFE_X_MIN);
+                        final float restartLeftX = Math.min(zx1, maxScreenWidth * DOWN_SAFE_X_MAX);
+
+                        boolean yOut = !VIEW_Y_FREE_IN_ZONE && (viewY < zy0 || viewY > zy1);
+                        final float newY = viewY > zy1 ? zy0 + (zy1 - zy0) * ZONE_RESTART
+                                                       : zy1 - (zy1 - zy0) * ZONE_RESTART;
+
+                        double remain = mvX;
+                        for (int i = 0; i < MAX_ZONE_WRAPS && remain != 0.0; i++) {
+                            double target = viewX + remain;
+                            if (target >= zx0 && target <= zx1) {
+                                viewX = target;
+                                remain = 0.0;
+                                break;
+                            }
+                            boolean toRight = target > zx1;
+                            double edge = toRight ? zx1 : zx0;
+                            remain -= (edge - viewX);
+                            viewX = edge;
+
+                            if (VIEW_Y_FREE_IN_ZONE) {
+                                sendViewMoveRawY();
+                                recenterTo(toRight ? restartRightX : restartLeftX, (float) viewY, true);
+                            } else {
+                                sendViewMoveClamped();
+                                float ry = yOut ? newY : (float) viewY;
+                                yOut = false;
+                                recenterTo(toRight ? restartRightX : restartLeftX, ry);
+                            }
+                        }
+                        if (remain != 0.0) {
+                            double target = viewX + remain;
+                            viewX = Math.max(zx0, Math.min(zx1, target));
+                        }
+
+                        if (yOut) {
+                            sendViewMoveClamped();
+                            recenterTo((float) viewX, newY);
                         }
 
                         scheduleViewInject();
+                        armIdleRecenter();
                         break;
                     }
 
+                    // ===== ระบบบิต / พฤติกรรมเดิม =====
                     viewX += dx * gain * viewSensX * factorX((float) viewX);
                     viewY += dy * gain * viewSensY * offscreenFactorY((float) viewY, maxScreenHeight, OFFSCREEN_GAIN_Y);
+
+                    armIdleRecenter();
 
                     final float startX = hasCustomTarget ? targetBtnX : maxScreenWidth * 0.75f;
                     final float startY = hasCustomTarget ? targetBtnY : maxScreenHeight * 0.5f;
@@ -1057,22 +1164,26 @@ public class MouseController {
                                 || viewY <= 40f || viewY >= maxScreenHeight - 40f;
                     }
 
-                    if (needRecenter && !pressing && !NEVER_LIFT) {
+                    if (needRecenter && !pressing) {
                         if (mouseMoveToken != 0) {
-                            TouchSimulator.simulateUp(mouseMoveToken, viewPtr, Math.round((float) viewX), Math.round((float) viewY));
+                            TouchSimulator.simulateUp(mouseMoveToken, 2, Math.round((float) viewX), Math.round((float) viewY));
                         }
                         viewX = startX;
                         viewY = startY;
-                        mouseMoveToken = TouchSimulator.simulateDown(viewPtr, Math.round((float) viewX), Math.round((float) viewY));
-                        smoothTok = 0;
+                        mouseMoveToken = TouchSimulator.simulateDown(2, Math.round((float) viewX), Math.round((float) viewY));
                     } else {
                         scheduleViewInject();
                     }
                 } else {
+                    // ===== โหมดเคอร์เซอร์ปกติ =====
                     cursorX += sumDx * gain;
                     cursorY += sumDy * gain;
                     cursorX = Math.max(0f, Math.min(maxScreenWidth - 1, cursorX));
                     cursorY = Math.max(0f, Math.min(maxScreenHeight - 1, cursorY));
+
+                    try {
+                        mouseLockView.requestUnbufferedDispatch(e);
+                    } catch (Exception ignored) {}
 
                     if (customCursorView != null) {
                         customCursorView.setTranslationX(cursorX);
@@ -1081,13 +1192,14 @@ public class MouseController {
 
                     boolean uiHandled = eventListener.onMouseClickUI(cursorX, cursorY, MotionEvent.ACTION_MOVE);
                     if (!uiHandled && mouseMoveToken != 0) {
-                        TouchSimulator.simulateMoveF(mouseMoveToken, viewPtr, cursorX, cursorY);
+                        TouchSimulator.simulateMoveF(mouseMoveToken, 2, cursorX, cursorY);
                     }
                 }
                 break;
 
             case MotionEvent.ACTION_BUTTON_PRESS:
             case MotionEvent.ACTION_DOWN:
+                // คลิกขวา: ถ้า actionButton ระบุปุ่มมาชัดเจน (เช่น ซ้าย) ให้ตัดสินจาก actionButton เท่านั้น
                 final int ab = e.getActionButton();
                 if (ab == MotionEvent.BUTTON_SECONDARY
                         || (ab == 0 && (e.getButtonState() & MotionEvent.BUTTON_SECONDARY) != 0)) {
@@ -1097,17 +1209,18 @@ public class MouseController {
                     }
                     break;
                 }
+                // ล็อคเมาส์อยู่: กดซ้ายลง -> FloatingService กดค้างที่ปุ่มซึ่งตั้งเป็น MS_L
                 if (isMouseMode) {
                     if (!pressing) {
                         pressing = true;
-                        fireLeftDown();
+                        eventListener.onMouseLockedLeftDown();
                     }
                     break;
                 }
                 if (!isMouseMode && !pressing) {
                     pressing = true;
                     if (!eventListener.onMouseClickUI(cursorX, cursorY, MotionEvent.ACTION_DOWN)) {
-                        mouseMoveToken = TouchSimulator.simulateDown(viewPtr, (int) cursorX, (int) cursorY);
+                        mouseMoveToken = TouchSimulator.simulateDown(2, (int) cursorX, (int) cursorY);
                     }
                 }
                 break;
@@ -1116,14 +1229,14 @@ public class MouseController {
             case MotionEvent.ACTION_UP:
                 if (isMouseMode && pressing && e.getActionButton() != MotionEvent.BUTTON_SECONDARY) {
                     pressing = false;
-                    fireLeftUp();
+                    eventListener.onMouseLockedLeftUp();
                     break;
                 }
                 if (!isMouseMode && pressing && e.getActionButton() != MotionEvent.BUTTON_SECONDARY) {
                     pressing = false;
                     eventListener.onMouseClickUI(cursorX, cursorY, MotionEvent.ACTION_UP);
                     if (mouseMoveToken != 0) {
-                        TouchSimulator.simulateUp(mouseMoveToken, viewPtr, (int) cursorX, (int) cursorY);
+                        TouchSimulator.simulateUp(mouseMoveToken, 2, (int) cursorX, (int) cursorY);
                         mouseMoveToken = 0;
                     }
                 }
@@ -1140,13 +1253,15 @@ public class MouseController {
         refreshScreenSize();
         boolean wasMouseMode = isMouseMode;
         isMouseMode = active;
-        if (pressing && wasMouseMode) fireLeftUp();
+        // กันนิ้วคลิกซ้ายค้างตอนสลับโหมด
+        if (pressing && wasMouseMode) eventListener.onMouseLockedLeftUp();
         pressing = false;
         if (!isPaused) {
             mouseLockView.setVisibility(View.VISIBLE);
             if (cursorLayer != null) cursorLayer.setVisibility(View.VISIBLE);
         }
 
+        // เรียก updateViewLayout เฉพาะเมื่อ flag ยังไม่ถูกตั้งจริงๆ
         if (mouseLockParams != null && windowManager != null
                 && (mouseLockParams.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) == 0) {
             mouseLockParams.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
@@ -1158,39 +1273,40 @@ public class MouseController {
         if (isMouseMode) {
             if (!wasMouseMode) {
                 lastMoveNs = 0;
+                smoothedLeftSpeedPxMs = 0f;
                 lostPointerStreak = 0;
-                smoothTok = 0;
-                lastSmoothNs = 0;
                 resetMouseFilter();
 
                 if (mouseMoveToken != 0) {
-                    TouchSimulator.simulateUp(mouseMoveToken, viewPtr, (int) cursorX, (int) cursorY);
+                    TouchSimulator.simulateUp(mouseMoveToken, 2, (int) cursorX, (int) cursorY);
                     mouseMoveToken = 0;
                 }
-                viewPtr = PTR_A;
                 viewX = hasCustomTarget ? targetBtnX : maxScreenWidth * 0.75f;
                 viewY = hasCustomTarget ? targetBtnY : maxScreenHeight * 0.5f;
 
-                mouseMoveToken = TouchSimulator.simulateDown(viewPtr, Math.round((float) viewX), Math.round((float) viewY));
+                mouseMoveToken = TouchSimulator.simulateDown(2, Math.round((float) viewX), Math.round((float) viewY));
             }
 
+            // แค่ซ่อนเคอร์เซอร์ ไม่ลบ view ทิ้ง
             if (customCursorView != null) customCursorView.setVisibility(View.GONE);
 
             if (!typingMode) requestCaptureFast();
         } else {
+            // ออกจากโหมดมุมมอง ยกเลิกงานส่งตำแหน่งที่ค้างอยู่
             if (wasMouseMode) cancelViewInject();
 
             if (wasMouseMode && mouseMoveToken != 0) {
-                TouchSimulator.simulateUp(mouseMoveToken, viewPtr, Math.round((float) viewX), Math.round((float) viewY));
+                TouchSimulator.simulateUp(mouseMoveToken, 2, Math.round((float) viewX), Math.round((float) viewY));
                 mouseMoveToken = 0;
             }
-            viewPtr = PTR_A;
 
+            // ปลดล็อคเมาส์ -> เคอร์เซอร์กลับมาอยู่กลางจอ
             if (wasMouseMode) {
                 cursorX = maxScreenWidth / 2f;
                 cursorY = maxScreenHeight / 2f;
             }
 
+            // สร้างเคอร์เซอร์เฉพาะครั้งแรก หลังจากนั้นใช้ตัวเดิมซ้ำ
             if (customCursorView == null) {
                 customCursorView = new ImageView(context);
                 int cursorId = context.getResources().getIdentifier("ic_cursor", "drawable", context.getPackageName());
@@ -1219,6 +1335,7 @@ public class MouseController {
         }
     }
 
+    // โหมดพิมพ์: ปล่อย pointer capture + ให้ overlay ไม่รับโฟกัส เกมจะได้รับแป้นตรงๆ
     public void setTypingMode(boolean typing) {
         if (destroyed || typingMode == typing || mouseLockView == null) return;
         typingMode = typing;
@@ -1226,6 +1343,8 @@ public class MouseController {
         try {
             if (typing) {
                 cancelViewInject();
+                injectHandler.removeCallbacks(idleRecenterRunnable);
+                idlePending = false;
                 releaseMouseState();
                 if (isMouseMode) setMouseMode(false);
                 if (cursorLayer != null) cursorLayer.setVisibility(View.GONE);
@@ -1247,6 +1366,7 @@ public class MouseController {
         } catch (Exception ignored) {}
     }
 
+    // ยกหน้าต่างเคอร์เซอร์ขึ้นบนสุด (เรียกหลังมีหน้าต่างใหม่เด้งขึ้นมา)
     public void bringCursorToFront() {
         if (destroyed || cursorLayer == null || windowManager == null) return;
         try {
@@ -1263,18 +1383,16 @@ public class MouseController {
         rightDown = false;
         prevSecondary = false;
         lostPointerStreak = 0;
-        smoothTok = 0;
-        lastSmoothNs = 0;
         resetMouseFilter();
+        // ปล่อยนิ้วคลิกซ้ายที่กดค้างอยู่ (ถ้ามี)
         if (pressing && isMouseMode) {
             pressing = false;
-            fireLeftUp();
+            eventListener.onMouseLockedLeftUp();
         }
         if (mouseMoveToken != 0) {
-            TouchSimulator.simulateUp(mouseMoveToken, viewPtr, Math.round((float) viewX), Math.round((float) viewY));
+            TouchSimulator.simulateUp(mouseMoveToken, 2, Math.round((float) viewX), Math.round((float) viewY));
             mouseMoveToken = 0;
         }
-        viewPtr = PTR_A;
     }
 
     public void updateSensitivity(float sensitivity) {
@@ -1294,7 +1412,10 @@ public class MouseController {
     public void destroy() {
         destroyed = true;
         cancelViewInject();
+        injectHandler.removeCallbacks(idleRecenterRunnable);
+        idlePending = false;
         injectHandler.removeCallbacks(captureRunnable);
+        // ไม่ inject UP ตรงนี้ (กัน main thread ค้างตอนปิด) FloatingService จะ CANCEL ทุกนิ้วให้เอง
         mouseMoveToken = 0;
         try {
             if (mouseLockView != null) {

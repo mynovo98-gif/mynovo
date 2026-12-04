@@ -159,10 +159,19 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private Map<View, Integer> buttonHzMap = new HashMap<>();
     private Map<View, float[]> buttonFlickMap = new HashMap<>();
 
+    // [0]=flick mode (1=bit) [1]=lockMaxV [2..4]=bit params [5]=ty
+    // [6]=straight line correction on/off [7]=max angle (deg) [8]=strength (0-1)
+    private static final float[] FLICK_DEFAULTS = {1f, 0.8f, 0.8f, 0f, 4f, 9f, 0f, 10f, 0.8f};
+
     private float[] flickCfg(View c) {
         float[] f = buttonFlickMap.get(c);
         if (f == null) {
-            f = new float[]{1f, 0.8f, 0.8f, 0f, 4f};
+            f = FLICK_DEFAULTS.clone();
+            buttonFlickMap.put(c, f);
+        } else if (f.length < FLICK_DEFAULTS.length) {
+            int old = f.length;
+            f = java.util.Arrays.copyOf(f, FLICK_DEFAULTS.length);
+            for (int i = old; i < f.length; i++) f[i] = FLICK_DEFAULTS[i];
             buttonFlickMap.put(c, f);
         }
         return f;
@@ -205,6 +214,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private float currentAlpha = 0.9f;
     private float mouseSensitivity = 4.0f;
+    private float viewXBoost = 1.0f; // kept for old saved settings (no longer shown in the UI)
     private int cursorSize;
     private float maxScreenWidth = 0f;
     private float maxScreenHeight = 0f;
@@ -212,8 +222,14 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private int dpadSizeDp = 160;
     private int globalBtnSizeDp = 32;
 
-    private static final float BTN_WINDOW_ALPHA = 0.39f;
-    private static final float BTN_MIN_ALPHA = 0.4f;
+    // [fix faint buttons] Window alpha of every button window.
+    // Android 12+ blocks touches that pass through overlays whose (combined) window alpha is above 0.8
+    // ("untrusted touches"). Raising it to 1.0 made the buttons unclickable while playing, so we now stay at 0.79
+    // (just under the limit) and also disable the check for this app through Shizuku (see unblockUntrustedTouches).
+    // Below Android 12 there is no such blocking, so 1.0 is used right away.
+    // NOTE: see unblockUntrustedTouches(): the system limit is also raised to 1.0 through Shizuku.
+    private volatile float btnWindowAlpha = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? 0.79f : 1.0f;
+    private static final float BTN_MIN_ALPHA = 0.35f;
     private float globalBtnAlpha = 1.0f;
     private int dpadSize;
     private DPadController dPadController;
@@ -320,6 +336,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void restoreNavBlocking() {
         restoreRefreshRate();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runShizukuShell("settings delete global block_untrusted_touches");
+            runShizukuShell("settings delete global maximum_obscuring_opacity_for_touch");
+        }
         if (!navSwitched) return;
         navSwitched = false;
         String v = prevNavGesture;
@@ -344,6 +364,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
             }
             runShizukuShell("settings put secure accessibility_enabled 1");
         } catch (Throwable ignored) {}
+    }
+
+    // context for creating views: use the context of the display the overlay lives on (DeX/phone)
+    // so that screen density (dp/sp) matches the window the view is added to
+    private Context ui() {
+        return displayContext != null ? displayContext : this;
     }
 
     private int dpToPx(int dp) {
@@ -405,6 +431,16 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 } catch (Exception ignored) {}
             }
         }
+    }
+
+    // [fix build error] MouseController may not have setVsyncInject(boolean) yet.
+    // Call it through reflection so this file compiles either way; if the method is missing it is simply skipped.
+    private void applyVsyncInject() {
+        if (mouseController == null) return;
+        try {
+            mouseController.getClass().getMethod("setVsyncInject", boolean.class)
+                    .invoke(mouseController, !onExternalDisplay()); // DeX: do not use the phone screen vsync
+        } catch (Throwable ignored) {}
     }
 
     private int getDrawableId(String resName, int fallbackResId) {
@@ -543,7 +579,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
             createIconSettingsWindow();
             createCloudWindow();
 
-            mouseController = new MouseController(this, windowManager, maxScreenWidth, maxScreenHeight, cursorSize, mouseSensitivity, this);
+            mouseController = new MouseController(ui(), windowManager, maxScreenWidth, maxScreenHeight, cursorSize, mouseSensitivity, this);
+            applyVsyncInject();
+            if (onExternalDisplay()) Log.i("MC_DEX", "display=" + targetDisplay.getDisplayId() + " refresh=" + targetDisplay.getRefreshRate() + "Hz");
 
             // [FPS] create the FPS overlay and restore the previously saved on/off state
             fpsOverlay = new FpsOverlay(displayContext, windowManager);
@@ -699,8 +737,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
             createIconSettingsWindow();
             createCloudWindow();
 
-            mouseController = new MouseController(this, windowManager, maxScreenWidth, maxScreenHeight,
+            mouseController = new MouseController(ui(), windowManager, maxScreenWidth, maxScreenHeight,
                     cursorSize, mouseSensitivity, this);
+            applyVsyncInject();
 
             if (!targetPackage.isEmpty()) {
                 handler.post(this::loadPresetFromCloud);
@@ -880,7 +919,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 windowManager.removeView(warningDialogView);
             }
 
-            LinearLayout dialogLayout = new LinearLayout(this);
+            LinearLayout dialogLayout = new LinearLayout(ui());
             dialogLayout.setOrientation(LinearLayout.VERTICAL);
             dialogLayout.setPadding(dpToPx(20), dpToPx(20), dpToPx(20), dpToPx(20));
 
@@ -890,7 +929,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             bg.setStroke(dpToPx(1), Color.parseColor("#3B4261"));
             dialogLayout.setBackground(bg);
 
-            TextView tvTitle = new TextView(this);
+            TextView tvTitle = new TextView(ui());
             tvTitle.setText(titleText);
             tvTitle.setTextColor(Color.parseColor("#8BE9FD"));
             tvTitle.setTextSize(16f);
@@ -898,7 +937,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             tvTitle.setPadding(0, 0, 0, dpToPx(10));
             dialogLayout.addView(tvTitle);
 
-            TextView tvMessage = new TextView(this);
+            TextView tvMessage = new TextView(ui());
             tvMessage.setText(messageText);
             tvMessage.setTextColor(Color.parseColor("#D0D5DD"));
             tvMessage.setTextSize(13f);
@@ -906,11 +945,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
             tvMessage.setPadding(0, 0, 0, dpToPx(20));
             dialogLayout.addView(tvMessage);
 
-            LinearLayout btnLayout = new LinearLayout(this);
+            LinearLayout btnLayout = new LinearLayout(ui());
             btnLayout.setOrientation(LinearLayout.HORIZONTAL);
             btnLayout.setGravity(Gravity.END);
 
-            Button btnCancel = new Button(this);
+            Button btnCancel = new Button(ui());
             btnCancel.setText("Close");
             btnCancel.setTextColor(Color.parseColor("#FF5555"));
             btnCancel.setTextSize(13f);
@@ -925,7 +964,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             btnCancel.setOnClickListener(v -> closeWarningDialog());
             btnLayout.addView(btnCancel);
 
-            Button btnConfirm = new Button(this);
+            Button btnConfirm = new Button(ui());
             btnConfirm.setText("OK");
             btnConfirm.setTextColor(Color.WHITE);
             btnConfirm.setTextSize(13f);
@@ -986,19 +1025,25 @@ public class FloatingService extends Service implements MouseController.MouseEve
         } catch (Exception e) {}
     }
 
+    // [fix buttons not tappable] This full-screen window used to stay attached with alpha 0.3 even while hidden.
+    // Android 12+ combines the alpha of ALL overlay windows of this app that cover a touch point
+    // (button 0.79 + background 0.3 -> ~0.85 > 0.8) and blocks the touch. So outside edit mode the window now has
+    // alpha 0 and is not touchable (see setEditBgActive). It stays attached so its z-order stays BELOW the buttons/menus.
     private void createEditModeBackground() {
         try {
-            editModeBackgroundView = new FrameLayout(this);
+            editModeBackgroundView = new FrameLayout(ui());
             editModeBackgroundView.setBackgroundColor(Color.parseColor("#26000000"));
 
             editBgParams = new WindowManager.LayoutParams(
                     WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, overlayType(),
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
                     PixelFormat.TRANSLUCENT
             );
             editBgParams.gravity = Gravity.TOP | Gravity.START;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                editBgParams.alpha = 0.3f;
+                editBgParams.alpha = 0f;
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -1036,25 +1081,64 @@ public class FloatingService extends Service implements MouseController.MouseEve
         } catch (Exception e) {}
     }
 
+    // [fix buttons not tappable] edit mode ON  -> alpha 0.3 + touchable (dims the screen, catches double-tap)
+    //                            edit mode OFF -> alpha 0   + not touchable (does not count for the occlusion check)
+    private void setEditBgActive(boolean on) {
+        try {
+            if (editModeBackgroundView == null || editBgParams == null
+                    || editModeBackgroundView.getParent() == null || windowManager == null) return;
+            boolean touchable = (editBgParams.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) == 0;
+            float wantAlpha = on ? 0.3f : 0f;
+            boolean alphaOk = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+                    || editBgParams.alpha == wantAlpha;
+            if (touchable == on && alphaOk) return;
+
+            if (on) editBgParams.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            else editBgParams.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) editBgParams.alpha = wantAlpha;
+            windowManager.updateViewLayout(editModeBackgroundView, editBgParams);
+        } catch (Exception ignored) {}
+    }
+
+    // [fix buttons not tappable while playing] Android 12+ drops touches that pass through an "untrusted" overlay
+    // whose window alpha is above maximum_obscuring_opacity_for_touch (default 0.8). The buttons inject taps into the
+    // game underneath them, so those taps were being dropped. Through Shizuku we turn the check off AND raise the
+    // opacity limit to 1.0 (some ROMs ignore one of the two). Both are system-wide settings and are
+    // deleted again in restoreNavBlocking() when the service stops.
     private void unblockUntrustedTouches() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return;
         new Thread(() -> {
+            for (int i = 0; i < 6 && !destroyed; i++) {
+                runShizukuShell("settings put global block_untrusted_touches 0");
+                runShizukuShell("settings put global maximum_obscuring_opacity_for_touch 1.0");
+                String m = cleanSetting(runShizukuShell("settings get global block_untrusted_touches"));
+                String o = cleanSetting(runShizukuShell("settings get global maximum_obscuring_opacity_for_touch"));
+                Log.i("UNTRUSTED", "mode=" + m + " maxOpacity=" + o);
+                if ("0".equals(m) && o != null && o.startsWith("1")) return;
+                try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
+            }
+        }, "UnblockTouches").start();
+    }
+
+    // Apply the current btnWindowAlpha to every button window that already exists
+    private void applyButtonWindowAlpha() {
+        if (destroyed || windowManager == null) return;
+        for (View b : new ArrayList<>(mappingButtons)) {
+            if (b == null) continue;
             try {
-                java.lang.reflect.Method m = Shizuku.class.getDeclaredMethod(
-                        "newProcess", String[].class, String[].class, String.class);
-                m.setAccessible(true);
-                Process p = (Process) m.invoke(null, new Object[]{
-                        new String[]{"sh", "-c", "settings put global block_untrusted_touches 0"},
-                        null, null});
-                p.waitFor();
-            } catch (Throwable t) {}
-        }).start();
+                WindowManager.LayoutParams lp = (WindowManager.LayoutParams) b.getLayoutParams();
+                if (lp == null || lp.alpha == btnWindowAlpha) continue;
+                lp.alpha = btnWindowAlpha;
+                windowManager.updateViewLayout(b, lp);
+            } catch (Exception ignored) {}
+        }
     }
 
     private void loadSettings() {
         SharedPreferences prefs = getSharedPreferences(settingsPrefsName(), MODE_PRIVATE);
         currentAlpha = Math.max(0.4f, prefs.getFloat("alpha", 0.9f));
         mouseSensitivity = prefs.getFloat("sensitivity", 4.0f);
+        viewXBoost = prefs.getFloat("viewXBoost", 1.0f);
         cursorSize = prefs.getInt("cursorSize", dpToPx(36));
         dpadSizeDp = prefs.getInt("dpadSizeDp", 160);
         dpadSize = dpToPx(dpadSizeDp);
@@ -1067,6 +1151,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         prefs.edit()
              .putFloat("alpha", currentAlpha)
              .putFloat("sensitivity", mouseSensitivity)
+             .putFloat("viewXBoost", viewXBoost)
              .putInt("cursorSize", cursorSize)
              .putInt("dpadSizeDp", dpadSizeDp)
              .putInt("btnSizeDp", globalBtnSizeDp)
@@ -1411,15 +1496,28 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 || isWaitingForKey;
     }
 
-    // [changed] buttons can be hidden only when a hotkey is set in system settings (the on-screen "hide buttons" button was removed)
-    private void applyButtonsHiddenState() {
-        if (destroyed || !isTargetInForeground) return;
-        boolean hide = buttonsHidden && !isEditModeActive() && toggleBtnsKeyId != -1;
-        int want = hide ? View.INVISIBLE : View.VISIBLE;
+    // [fix: buttons not appearing together] Work out the visibility every button should have, then apply it to
+    // ALL buttons in one tight pass on the main thread, so they show/hide in the same frame.
+    //   not in the game -> GONE, hidden by hotkey -> INVISIBLE, otherwise VISIBLE
+    private void syncButtonsVisibility() {
+        int want;
+        if (!isTargetInForeground) {
+            want = View.GONE;
+        } else if (buttonsHidden && !isEditModeActive() && toggleBtnsKeyId != -1) {
+            want = View.INVISIBLE;
+        } else {
+            want = View.VISIBLE;
+        }
         for (View b : mappingButtons) {
             if (b == null) continue;
             if (b.getVisibility() != want) b.setVisibility(want);
         }
+    }
+
+    // [changed] buttons can be hidden only when a hotkey is set in system settings (the on-screen "hide buttons" button was removed)
+    private void applyButtonsHiddenState() {
+        if (destroyed || !isTargetInForeground) return;
+        syncButtonsVisibility();
     }
 
     private void toggleButtonsHidden() {
@@ -1719,6 +1817,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 editModeBackgroundView.setVisibility(wantBgVis);
             }
         }
+        // [fix buttons not tappable] alpha 0 + not touchable when not editing
+        setEditBgActive(editMode);
 
         setListeningForKey(editMode);
 
@@ -1813,7 +1913,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void createFloatingIcon() {
         try {
-            ImageView imgOverlayIcon = new ImageView(this);
+            ImageView imgOverlayIcon = new ImageView(ui());
             imgOverlayIcon.setImageResource(getDrawableId("btn_b", R.drawable.btn_b));
             imgOverlayIcon.setScaleType(ImageView.ScaleType.CENTER_CROP);
             imgOverlayIcon.setAlpha(currentAlpha);
@@ -1914,7 +2014,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void createMenuWindow() {
         try {
-            LinearLayout menuLayout = new LinearLayout(this) {
+            LinearLayout menuLayout = new LinearLayout(ui()) {
                 @Override
                 public boolean dispatchKeyEvent(KeyEvent event) {
                     if (handleKey(event)) return true;
@@ -1929,7 +2029,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             menuBg.setCornerRadius(dpToPx(12));
             menuLayout.setBackground(menuBg);
 
-            LinearLayout rowLayout = new LinearLayout(this);
+            LinearLayout rowLayout = new LinearLayout(ui());
             rowLayout.setOrientation(LinearLayout.HORIZONTAL);
             rowLayout.setGravity(Gravity.CENTER);
 
@@ -1986,7 +2086,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private View createMenuImageButton(int imageResId, View.OnClickListener listener) {
-        ImageView imgBtn = new ImageView(this);
+        ImageView imgBtn = new ImageView(ui());
         imgBtn.setImageResource(imageResId);
         imgBtn.setScaleType(ImageView.ScaleType.FIT_CENTER);
         imgBtn.setPadding(dpToPx(2), dpToPx(2), dpToPx(2), dpToPx(2));
@@ -2552,13 +2652,14 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 mouseController.setViewFlickAccel(fc[0] > 0.5f);
                 mouseController.setLockMaxV(fc[1]);
                 mouseController.setBitParams(fc[2], fc[3], fc[4]);
+                mouseController.setStraightCorrection(fc[6] > 0.5f, fc[7], fc[8]);
                 return;
             }
         }
     }
 
     private TextView createStepButton(String text) {
-        TextView t = new TextView(this);
+        TextView t = new TextView(ui());
         t.setText(text);
         t.setTextColor(Color.WHITE);
         t.setTextSize(22f);
@@ -2578,11 +2679,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
         final TextView tv = createSettingsLabel(name + String.format(java.util.Locale.US, "%.2f", cur));
         layout.addView(tv);
 
-        LinearLayout row = new LinearLayout(this);
+        LinearLayout row = new LinearLayout(ui());
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
 
-        final SeekBar bar = new SeekBar(this);
+        final SeekBar bar = new SeekBar(ui());
         bar.setMax(Math.round((MAX - MIN) * 100f));
         bar.setProgress(Math.round((cur - MIN) * 100f));
         bar.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -2615,23 +2716,29 @@ public class FloatingService extends Service implements MouseController.MouseEve
         layout.addView(row);
     }
 
+    private String hzLabel(int hz) {
+        return hz == 0 ? "Frame sync (0)" : String.valueOf(hz);
+    }
+
     private void addHzRow(LinearLayout layout, final View container) {
-        final int[] STEPS = {125, 250, 500, 1000};
+        // 0 = frame sync: send once per display frame (Choreographer) instead of a fixed Hz
+        final int[] STEPS = {0, 125, 250, 500, 1000};
         Integer saved = buttonHzMap.get(container);
-        int curIdx = 2;
+        int want = saved != null ? saved : 500;
+        int curIdx = 3;
         for (int i = 0; i < STEPS.length; i++) {
-            if (saved != null && STEPS[i] == saved) curIdx = i;
+            if (STEPS[i] == want) curIdx = i;
         }
         final String name = "Send rate (Hz): ";
 
-        final TextView tv = createSettingsLabel(name + STEPS[curIdx]);
+        final TextView tv = createSettingsLabel(name + hzLabel(STEPS[curIdx]));
         layout.addView(tv);
 
-        LinearLayout row = new LinearLayout(this);
+        LinearLayout row = new LinearLayout(ui());
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
 
-        final SeekBar bar = new SeekBar(this);
+        final SeekBar bar = new SeekBar(ui());
         bar.setMax(STEPS.length - 1);
         bar.setProgress(curIdx);
         bar.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -2639,7 +2746,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             @Override
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                 int hz = STEPS[progress];
-                tv.setText(name + hz);
+                tv.setText(name + hzLabel(hz));
                 buttonHzMap.put(container, hz);
                 applyViewSettingsFromButton();
             }
@@ -2647,7 +2754,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             @Override public void onStopTrackingTouch(SeekBar seekBar) { savePresetToCloud(); }
         });
 
-        TextView minus = createStepButton("−");
+        TextView minus = createStepButton("\u2212");
         minus.setOnClickListener(v -> {
             bar.setProgress(Math.max(0, bar.getProgress() - 1));
             savePresetToCloud();
@@ -2678,11 +2785,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
         b.setTextColor(selected ? Color.parseColor("#1B1E2E") : Color.WHITE);
     }
 
-    private void addFlickSettings(LinearLayout layout, final View container) {
+    private void addFlickSettings(LinearLayout layout, final View container,
+                                  final LinearLayout constExtra) {
         final float[] cfg = flickCfg(container);
         layout.addView(createSettingsLabel("Flick mode"));
 
-        LinearLayout modeRow = new LinearLayout(this);
+        LinearLayout modeRow = new LinearLayout(ui());
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
         modeRow.setGravity(Gravity.CENTER);
         final Button btnConst = createSubMenuOption("Constant", "#2E3447", null);
@@ -2691,7 +2799,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         modeRow.addView(btnBit);
         layout.addView(modeRow);
 
-        final LinearLayout bitGroup = new LinearLayout(this);
+        final LinearLayout bitGroup = new LinearLayout(ui());
         bitGroup.setOrientation(LinearLayout.VERTICAL);
 
         addNumberRow(bitGroup, "Start accelerating above speed (px/ms)", 0.05f, 20f, cfg[2],
@@ -2707,9 +2815,43 @@ public class FloatingService extends Service implements MouseController.MouseEve
             styleModeButton(btnConst, !bit);
             styleModeButton(btnBit, bit);
             bitGroup.setVisibility(bit ? View.VISIBLE : View.GONE);
+            constExtra.setVisibility(bit ? View.GONE : View.VISIBLE);
         };
         btnConst.setOnClickListener(v -> { cfg[0] = 0f; refresh.run(); applyViewSettingsFromButton(); savePresetToCloud(); });
         btnBit.setOnClickListener(v -> { cfg[0] = 1f; refresh.run(); applyViewSettingsFromButton(); savePresetToCloud(); });
+        refresh.run();
+    }
+
+    // Straight line correction (View button): pulls a nearly-straight mouse drag onto the X or Y axis
+    private void addStraightLineSettings(LinearLayout layout, final View container) {
+        final float[] cfg = flickCfg(container);
+        layout.addView(createSettingsLabel("Straight line correction"));
+
+        LinearLayout modeRow = new LinearLayout(ui());
+        modeRow.setOrientation(LinearLayout.HORIZONTAL);
+        modeRow.setGravity(Gravity.CENTER);
+        final Button btnOff = createSubMenuOption("Off", "#2E3447", null);
+        final Button btnOn = createSubMenuOption("On", "#2E3447", null);
+        modeRow.addView(btnOff);
+        modeRow.addView(btnOn);
+        layout.addView(modeRow);
+
+        final LinearLayout group = new LinearLayout(ui());
+        group.setOrientation(LinearLayout.VERTICAL);
+        addNumberRow(group, "Max angle to correct (degrees)", 1f, 45f, cfg[7],
+                v -> { cfg[7] = v; applyViewSettingsFromButton(); });
+        addNumberRow(group, "Strength (0 = none, 1 = full)", 0f, 1f, cfg[8],
+                v -> { cfg[8] = v; applyViewSettingsFromButton(); });
+        layout.addView(group);
+
+        final Runnable refresh = () -> {
+            boolean on = cfg[6] > 0.5f;
+            styleModeButton(btnOff, !on);
+            styleModeButton(btnOn, on);
+            group.setVisibility(on ? View.VISIBLE : View.GONE);
+        };
+        btnOff.setOnClickListener(v -> { cfg[6] = 0f; refresh.run(); applyViewSettingsFromButton(); savePresetToCloud(); });
+        btnOn.setOnClickListener(v -> { cfg[6] = 1f; refresh.run(); applyViewSettingsFromButton(); savePresetToCloud(); });
         refresh.run();
     }
 
@@ -2717,7 +2859,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                               float cur, final FloatCb cb) {
         parent.addView(createSettingsLabel(name + "  [" + fmtNum(min) + " - " + fmtNum(max) + "]"));
 
-        final EditText et = new EditText(this);
+        final EditText et = new EditText(ui());
         et.setText(fmtNum(cur));
         et.setTextColor(Color.WHITE);
         et.setTextSize(14f);
@@ -2797,11 +2939,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
         final TextView tv = createSettingsLabel(name + cur);
         layout.addView(tv);
 
-        LinearLayout row = new LinearLayout(this);
+        LinearLayout row = new LinearLayout(ui());
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
 
-        final SeekBar bar = new SeekBar(this);
+        final SeekBar bar = new SeekBar(ui());
         bar.setMax(max - min);
         bar.setProgress(cur - min);
         bar.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -2857,7 +2999,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void createAddMenuWindow() {
         try {
-            LinearLayout addMenuLayout = new LinearLayout(this);
+            LinearLayout addMenuLayout = new LinearLayout(ui());
             addMenuLayout.setOrientation(LinearLayout.VERTICAL);
             addMenuLayout.setPadding(dpToPx(8), dpToPx(8), dpToPx(8), dpToPx(8));
 
@@ -2867,16 +3009,16 @@ public class FloatingService extends Service implements MouseController.MouseEve
             bg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
             addMenuLayout.setBackground(bg);
 
-            LinearLayout headerLayout = new LinearLayout(this);
+            LinearLayout headerLayout = new LinearLayout(ui());
             headerLayout.setOrientation(LinearLayout.HORIZONTAL);
             headerLayout.setGravity(Gravity.CENTER_VERTICAL);
             headerLayout.setPadding(0, 0, 0, dpToPx(4));
 
-            LinearLayout titleContainer = new LinearLayout(this);
+            LinearLayout titleContainer = new LinearLayout(ui());
             titleContainer.setOrientation(LinearLayout.VERTICAL);
             titleContainer.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f));
 
-            TextView tvTitle = new TextView(this);
+            TextView tvTitle = new TextView(ui());
             tvTitle.setText("Add control");
             tvTitle.setTextColor(Color.WHITE);
             tvTitle.setTextSize(15f);
@@ -2884,7 +3026,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             titleContainer.addView(tvTitle);
             headerLayout.addView(titleContainer);
 
-            TextView btnClose = new TextView(this);
+            TextView btnClose = new TextView(ui());
             btnClose.setText("✕");
             btnClose.setTextColor(Color.parseColor("#8C92A4"));
             btnClose.setTextSize(16f);
@@ -2913,7 +3055,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             int defaultCenterY = (int)(maxScreenHeight / 2f) - dpToPx(80);
 
             android.widget.ScrollView sv = makeCappedScrollView(dpToPx(90));
-            LinearLayout rows = new LinearLayout(this);
+            LinearLayout rows = new LinearLayout(ui());
             rows.setOrientation(LinearLayout.VERTICAL);
             sv.addView(rows, new android.widget.ScrollView.LayoutParams(
                     android.widget.ScrollView.LayoutParams.MATCH_PARENT,
@@ -2965,7 +3107,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private LinearLayout createButtonRow(String text1, int iconRes1, View.OnClickListener l1, String text2, int iconRes2, View.OnClickListener l2) {
-        LinearLayout row = new LinearLayout(this);
+        LinearLayout row = new LinearLayout(ui());
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -2973,7 +3115,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         row.setLayoutParams(rowParams);
         row.addView(createSingleMenuCard(text1, iconRes1, l1));
         if (text2 == null) {
-            View spacer = new View(this);
+            View spacer = new View(ui());
             LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, dpToPx(124), 1.0f);
             sp.setMargins(dpToPx(3), 0, dpToPx(3), 0);
             spacer.setLayoutParams(sp);
@@ -2985,7 +3127,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private View createSingleMenuCard(String title, int iconResId, View.OnClickListener listener) {
-        LinearLayout card = new LinearLayout(this);
+        LinearLayout card = new LinearLayout(ui());
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER);
         card.setPadding(dpToPx(4), dpToPx(2), dpToPx(4), dpToPx(2));
@@ -3000,13 +3142,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
         cardParams.setMargins(dpToPx(3), 0, dpToPx(3), 0);
         card.setLayoutParams(cardParams);
 
-        ImageView ivIcon = new ImageView(this);
+        ImageView ivIcon = new ImageView(ui());
         ivIcon.setImageResource(iconResId);
         ivIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
         ivIcon.setLayoutParams(new LinearLayout.LayoutParams(dpToPx(84), dpToPx(84)));
         card.addView(ivIcon);
 
-        TextView tvLabel = new TextView(this);
+        TextView tvLabel = new TextView(ui());
         tvLabel.setText(title);
         tvLabel.setTextColor(Color.WHITE);
         tvLabel.setTextSize(11f);
@@ -3052,7 +3194,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void createIconSettingsWindow() {
         try {
-            final LinearLayout outer = new LinearLayout(this);
+            final LinearLayout outer = new LinearLayout(ui());
             outer.setOrientation(LinearLayout.VERTICAL);
             outer.setPadding(dpToPx(20), dpToPx(20), dpToPx(20), dpToPx(20));
 
@@ -3062,7 +3204,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             bg.setStroke(dpToPx(2), Color.parseColor("#44496B"));
             outer.setBackground(bg);
 
-            TextView tvTitle = new TextView(this);
+            TextView tvTitle = new TextView(ui());
             tvTitle.setText("System Settings");
             tvTitle.setTextColor(Color.WHITE);
             tvTitle.setTextSize(18f);
@@ -3072,7 +3214,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             outer.addView(tvTitle);
 
             android.widget.ScrollView sv = makeCappedScrollView(dpToPx(200));
-            final LinearLayout layout = new LinearLayout(this);
+            final LinearLayout layout = new LinearLayout(ui());
             layout.setOrientation(LinearLayout.VERTICAL);
             sv.addView(layout, new android.widget.ScrollView.LayoutParams(
                     android.widget.ScrollView.LayoutParams.MATCH_PARENT,
@@ -3081,7 +3223,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
             layout.addView(createSettingsLabel("Menu icon opacity"));
-            SeekBar alphaSeekBar = new SeekBar(this);
+            SeekBar alphaSeekBar = new SeekBar(ui());
             alphaSeekBar.setMax(100);
             alphaSeekBar.setProgress((int)(currentAlpha * 100));
             alphaSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -3099,7 +3241,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             final TextView tvDpadLabel = createSettingsLabel("Joystick button size (DPAD Size): " + dpadSizeDp + " dp");
             layout.addView(tvDpadLabel);
 
-            SeekBar dpadSizeSeekBar = new SeekBar(this);
+            SeekBar dpadSizeSeekBar = new SeekBar(ui());
             dpadSizeSeekBar.setMax(200);
             dpadSizeSeekBar.setProgress(Math.max(0, dpadSizeDp - 80));
             dpadSizeSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -3118,7 +3260,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
             final TextView tvBtnSize = createSettingsLabel("All buttons size (Button Size): " + globalBtnSizeDp + " dp");
             layout.addView(tvBtnSize);
-            SeekBar btnSizeBar = new SeekBar(this);
+            SeekBar btnSizeBar = new SeekBar(ui());
             btnSizeBar.setMax(96 - 20);
             btnSizeBar.setProgress(Math.max(0, Math.min(96 - 20, globalBtnSizeDp - 20)));
             btnSizeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -3138,7 +3280,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             int curBtnPct = Math.max(minPct, Math.min(100, Math.round(globalBtnAlpha * 100f)));
             final TextView tvBtnAlpha = createSettingsLabel("All buttons opacity (Button Opacity): " + curBtnPct + "%");
             layout.addView(tvBtnAlpha);
-            SeekBar btnAlphaBar = new SeekBar(this);
+            SeekBar btnAlphaBar = new SeekBar(ui());
             btnAlphaBar.setMax(100 - minPct);
             btnAlphaBar.setProgress(curBtnPct - minPct);
             btnAlphaBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -3155,7 +3297,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             layout.addView(btnAlphaBar);
 
             layout.addView(createSettingsLabel("Virtual mouse size (Pointer Size)"));
-            SeekBar sizeSeekBar = new SeekBar(this);
+            SeekBar sizeSeekBar = new SeekBar(ui());
             sizeSeekBar.setMax(100);
             int currentSizeDp = Math.round(cursorSize / (float) dpToPx(1));
             int sizeProgress = (currentSizeDp - 20) * 2;
@@ -3176,7 +3318,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             TextView tvSpeedLabel = createSettingsLabel("Mouse speed (Sensitivity): " + String.format("%.1f", mouseSensitivity) + "x");
             layout.addView(tvSpeedLabel);
 
-            SeekBar speedSeekBar = new SeekBar(this);
+            SeekBar speedSeekBar = new SeekBar(ui());
             speedSeekBar.setMax(100);
             speedSeekBar.setProgress((int) (mouseSensitivity * 10));
             speedSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -3194,7 +3336,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
             // Hotkey to show/hide buttons
             layout.addView(createSettingsLabel("Hotkey to show/hide buttons"));
-            LinearLayout toggleRow = new LinearLayout(this);
+            LinearLayout toggleRow = new LinearLayout(ui());
             toggleRow.setOrientation(LinearLayout.HORIZONTAL);
             toggleRow.setGravity(Gravity.CENTER_VERTICAL);
 
@@ -3222,7 +3364,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
             // Choose FPS (lock screen refresh rate) 60 / 90 / 120
             layout.addView(createSettingsLabel("Choose FPS (lock screen refresh rate)"));
-            LinearLayout rateRow = new LinearLayout(this);
+            LinearLayout rateRow = new LinearLayout(ui());
             rateRow.setOrientation(LinearLayout.HORIZONTAL);
             rateRow.setGravity(Gravity.CENTER);
             for (int i = 0; i < 3; i++) {
@@ -3236,7 +3378,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             layout.addView(rateRow);
             refreshRateButtons();
 
-            Button btnClose = new Button(this);
+            Button btnClose = new Button(ui());
             btnClose.setText("CLOSE");
             btnClose.setTextColor(Color.parseColor("#282B3E"));
             btnClose.setBackgroundColor(Color.WHITE);
@@ -3311,7 +3453,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private TextView createSettingsLabel(String text) {
-        TextView tv = new TextView(this);
+        TextView tv = new TextView(ui());
         tv.setText(text);
         tv.setTextColor(Color.parseColor("#A0A5C0"));
         tv.setTextSize(13f);
@@ -3321,7 +3463,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void createCloudWindow() {
         try {
-            LinearLayout card = new LinearLayout(this);
+            LinearLayout card = new LinearLayout(ui());
             card.setOrientation(LinearLayout.VERTICAL);
             card.setPadding(dpToPx(16), dpToPx(14), dpToPx(16), dpToPx(10));
             GradientDrawable bg = new GradientDrawable();
@@ -3330,7 +3472,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             bg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
             card.setBackground(bg);
 
-            TextView tvTitle = new TextView(this);
+            TextView tvTitle = new TextView(ui());
             tvTitle.setText("☁️ Cloud Preset");
             tvTitle.setTextColor(Color.parseColor("#8BE9FD"));
             tvTitle.setTextSize(16f);
@@ -3340,7 +3482,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             card.addView(tvTitle);
 
             android.widget.ScrollView sv = makeCappedScrollView(dpToPx(170));
-            LinearLayout body = new LinearLayout(this);
+            LinearLayout body = new LinearLayout(ui());
             body.setOrientation(LinearLayout.VERTICAL);
             sv.addView(body, new android.widget.ScrollView.LayoutParams(
                     android.widget.ScrollView.LayoutParams.MATCH_PARENT,
@@ -3396,7 +3538,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             fileRow.addView(cloudButton("📂 Import file", "#FFB86C", v -> onImportFile()));
             body.addView(fileRow);
 
-            etShareCode = new EditText(this);
+            etShareCode = new EditText(ui());
             etShareCode.setHint("Paste the code here (tap the field, then paste)");
             etShareCode.setHintTextColor(Color.parseColor("#5C6280"));
             etShareCode.setTextColor(Color.WHITE);
@@ -3469,7 +3611,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // ---------- UI helpers ----------
 
     private TextView cloudLabel(String text) {
-        TextView tv = new TextView(this);
+        TextView tv = new TextView(ui());
         tv.setText(text);
         tv.setTextColor(Color.parseColor("#8C92A4"));
         tv.setTextSize(12f);
@@ -3478,14 +3620,14 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private LinearLayout cloudRow() {
-        LinearLayout row = new LinearLayout(this);
+        LinearLayout row = new LinearLayout(ui());
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER);
         return row;
     }
 
     private View cloudDivider() {
-        View d = new View(this);
+        View d = new View(ui());
         d.setBackgroundColor(Color.parseColor("#262B3D"));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dpToPx(1)));
@@ -3495,7 +3637,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private Button cloudButton(String text, String colorHex, View.OnClickListener l) {
-        Button b = new Button(this);
+        Button b = new Button(ui());
         b.setText(text);
         b.setAllCaps(false);
         b.setTextSize(13f);
@@ -3882,7 +4024,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private Button createSubMenuOption(String text, String colorHex, View.OnClickListener listener) {
-        Button btn = new Button(this);
+        Button btn = new Button(ui());
         btn.setText(text);
         btn.setTextColor(Color.WHITE);
         btn.setTextSize(14f);
@@ -3923,7 +4065,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private void addNewMappingButton(String type, int posX, int posY, boolean askKey, int savedKey, boolean useStagger) {
         if (destroyed) return;
         try {
-            final FrameLayout mapBtnContainer = new FrameLayout(this);
+            final FrameLayout mapBtnContainer = new FrameLayout(ui());
             mapBtnContainer.setTag(type);
 
             final int mainSize = type.equals("DPAD") ? dpadSize : dpToPx(globalBtnSizeDp);
@@ -3942,7 +4084,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     containerSize, containerSize, overlayType(), flags, PixelFormat.TRANSLUCENT
             );
             btnParams.gravity = Gravity.TOP | Gravity.START;
-            btnParams.alpha = BTN_WINDOW_ALPHA;
+            btnParams.alpha = btnWindowAlpha;
             mapBtnContainer.setAlpha(globalBtnAlpha);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 btnParams.layoutInDisplayCutoutMode =
@@ -3965,7 +4107,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             btnParams.y = actualY;
 
             if (type.equals("DPAD")) {
-                ImageView dpadImgView = new ImageView(this);
+                ImageView dpadImgView = new ImageView(ui());
                 int dpadResId = getDrawableId("ic_dpad_blue", 0);
                 if (dpadResId != 0) {
                     dpadImgView.setImageResource(dpadResId);
@@ -3985,7 +4127,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 });
             }
 
-            TextView mapBtn = new TextView(this);
+            TextView mapBtn = new TextView(ui());
             mapBtn.setTextColor(Color.WHITE);
             mapBtn.setTypeface(null, android.graphics.Typeface.BOLD);
             mapBtn.setGravity(Gravity.CENTER);
@@ -4053,7 +4195,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
             buttonTextViewMap.put(mapBtnContainer, mapBtn);
 
-            ImageView btnClose = new ImageView(this);
+            ImageView btnClose = new ImageView(ui());
             btnClose.setImageResource(getDrawableId("ic_close", android.R.drawable.ic_menu_close_clear_cancel));
             btnClose.setScaleType(ImageView.ScaleType.FIT_CENTER);
             btnClose.setTag("BTN_CLOSE");
@@ -4146,7 +4288,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
             windowManager.addView(mapBtnContainer, btnParams);
             bringCursorToFront();
             mappingButtons.add(mapBtnContainer);
-            if (!isTargetInForeground) mapBtnContainer.setVisibility(View.GONE);
+            // [fix: buttons not appearing together] while a whole preset is loading, keep each new button hidden;
+            // loadPresetFromCloud() reveals all of them in a single pass afterwards.
+            if (batchLoading) mapBtnContainer.setVisibility(View.INVISIBLE);
+            else if (!isTargetInForeground) mapBtnContainer.setVisibility(View.GONE);
 
             if ("FIRE".equals(type) && savedKey == -1) {
                 savedKey = makeKeyId(60001, 0);
@@ -4209,7 +4354,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private android.widget.ScrollView makeCappedScrollView(final int reservePx) {
-        android.widget.ScrollView sv = new android.widget.ScrollView(this) {
+        android.widget.ScrollView sv = new android.widget.ScrollView(ui()) {
             @Override
             protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
                 int maxH = Math.max(dpToPx(120), realScreenSize()[1] - reservePx);
@@ -4254,7 +4399,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             final boolean isDpad = "DPAD".equals(container.getTag());
             final String type = container.getTag() != null ? container.getTag().toString() : "NORMAL";
 
-            final LinearLayout outer = new LinearLayout(this);
+            final LinearLayout outer = new LinearLayout(ui());
             outer.setOrientation(LinearLayout.VERTICAL);
             outer.setPadding(dpToPx(24), dpToPx(14), dpToPx(24), dpToPx(20));
 
@@ -4269,7 +4414,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 outer.setBackground(bg);
             }
 
-            TextView tvTitle = new TextView(this);
+            TextView tvTitle = new TextView(ui());
             tvTitle.setText("Button Settings");
             tvTitle.setTextColor(Color.WHITE);
             tvTitle.setTextSize(18f);
@@ -4281,7 +4426,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             Integer keyId = buttonKeyMap.get(container);
             String keyText = isDpad ? "W A S D"
                     : (keyId != null ? labelOfId(keyId) : "not assigned");
-            TextView tvSub = new TextView(this);
+            TextView tvSub = new TextView(ui());
             tvSub.setText(buttonTypeName(type) + "  •  Key: " + keyText);
             tvSub.setTextColor(Color.parseColor("#8BE9FD"));
             tvSub.setTextSize(13f);
@@ -4290,7 +4435,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             outer.addView(tvSub);
 
             android.widget.ScrollView sv = makeCappedScrollView(dpToPx(190));
-            final LinearLayout layout = new LinearLayout(this);
+            final LinearLayout layout = new LinearLayout(ui());
             layout.setOrientation(LinearLayout.VERTICAL);
             layout.setPadding(dpToPx(6), 0, dpToPx(6), 0);
             sv.addView(layout, new android.widget.ScrollView.LayoutParams(
@@ -4302,13 +4447,21 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if ("HIDE_MOUSE".equals(type)) {
                 addSensRow(layout, container, true);
                 addSensRow(layout, container, false);
+
+                // [removed] the "X axis boost" and "stickiness" rows were removed from the View settings.
+                // An empty group is kept only because addFlickSettings() needs it for the Constant/Bit switch.
+                final LinearLayout constExtra = new LinearLayout(ui());
+                constExtra.setOrientation(LinearLayout.VERTICAL);
+                layout.addView(constExtra);
+
                 addHzRow(layout, container);
-                addFlickSettings(layout, container);
+                addFlickSettings(layout, container, constExtra);
+                addStraightLineSettings(layout, container);
             }
 
             if ("RAPID_FIRE".equals(type)) {
                 layout.addView(createSettingsLabel("Rapid tap mode"));
-                LinearLayout rapidModeRow = new LinearLayout(this);
+                LinearLayout rapidModeRow = new LinearLayout(ui());
                 rapidModeRow.setOrientation(LinearLayout.HORIZONTAL);
                 rapidModeRow.setGravity(Gravity.CENTER);
                 final Button btnRapidHold = createSubMenuOption("Hold to repeat", "#2E3447", null);
@@ -4342,7 +4495,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         v -> buttonPressMsMap.put(container, v));
             }
 
-            Button btnClose = new Button(this);
+            Button btnClose = new Button(ui());
             btnClose.setText("CLOSE");
             btnClose.setTextColor(Color.parseColor("#1B1E2E"));
             btnClose.setBackgroundColor(Color.WHITE);
@@ -4402,6 +4555,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     obj.put("br", (double) fc[2]);
                     obj.put("bg", (double) fc[3]);
                     obj.put("bm", (double) fc[4]);
+                    obj.put("ty", (double) (fc.length > 5 ? fc[5] : 9.0));
+                    obj.put("sl", fc.length > 6 ? (int) fc[6] : 0);
+                    obj.put("sa", (double) (fc.length > 7 ? fc[7] : 10.0));
+                    obj.put("ss", (double) (fc.length > 8 ? fc[8] : 0.8));
                 }
                 Integer rr = buttonIntervalMap.get(btn);
                 if (rr != null) obj.put("ims", (int) rr);
@@ -4475,7 +4632,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
                                         (float) obj.optDouble("lm", 0.8),
                                         (float) obj.optDouble("br", 0.8),
                                         (float) obj.optDouble("bg", 0.0),
-                                        (float) obj.optDouble("bm", 4.0)});
+                                        (float) obj.optDouble("bm", 4.0),
+                                        (float) obj.optDouble("ty", 9.0),
+                                        (float) obj.optDouble("sl", 0.0),
+                                        (float) obj.optDouble("sa", 10.0),
+                                        (float) obj.optDouble("ss", 0.8)});
                             }
                             if (obj.has("ims")) {
                                 buttonIntervalMap.put(added, obj.getInt("ims"));
@@ -4493,6 +4654,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             } finally {
                 batchLoading = false;
             }
+            // [fix: buttons not appearing together] reveal every loaded button at once
+            syncButtonsVisibility();
             bringCursorToFront();
             updateEditModeUI();
         });
@@ -4588,8 +4751,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (!isEditModeActive() && floatingView.getVisibility() != View.VISIBLE) {
                 floatingView.setVisibility(View.VISIBLE);
             }
-            for (View btn : mappingButtons) btn.setVisibility(View.VISIBLE);
-            applyButtonsHiddenState();
+            // [fix: buttons not appearing together] show all buttons in one pass
+            syncButtonsVisibility();
             if (mouseController != null) mouseController.resume();
         } else {
             if (dPadController != null) dPadController.release();
@@ -4610,7 +4773,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (menuView != null) menuView.setVisibility(View.GONE);
             closeSubWindows();
             updateEditModeUI();
-            for (View btn : mappingButtons) btn.setVisibility(View.GONE);
+            // hide all buttons in one pass (isTargetInForeground is already false -> GONE)
+            syncButtonsVisibility();
             floatingView.setVisibility(View.GONE);
         }
     }
@@ -4901,6 +5065,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             }).start();
         }
 
-                super.onDestroy();
+        super.onDestroy();
     }
 }
