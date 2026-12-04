@@ -47,7 +47,7 @@
             android:gravity="center" />
     </LinearLayout>
 
-    <!-- ตารางเมนูปุ่ม 6 ช่อง -->
+    <!-- ตารางเมนูปุ่ม -->
     <GridLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -111,7 +111,7 @@
                 android:layout_marginTop="6dp" />
         </LinearLayout>
 
-        <!-- ช่องที่ 3: มุมมองfps -->
+        <!-- ช่องที่ 3: มุมมอง -->
         <LinearLayout
             android:id="@+id/btn_add_fps"
             android:layout_width="0dp"
@@ -138,7 +138,7 @@
                 android:layout_marginTop="6dp" />
         </LinearLayout>
 
-        <!-- ช่องที่ 4: มาโคร -->
+        <!-- ช่องที่ 4: แตะซ้ำ -->
         <LinearLayout
             android:id="@+id/btn_add_rapid"
             android:layout_width="0dp"
@@ -165,34 +165,7 @@
                 android:layout_marginTop="6dp" />
         </LinearLayout>
 
-        <!-- ช่องที่ 5: ปัด -->
-        <LinearLayout
-            android:id="@+id/btn_add_swipe"
-            android:layout_width="0dp"
-            android:layout_height="95dp"
-            android:layout_columnWeight="1"
-            android:layout_rowWeight="1"
-            android:layout_margin="6dp"
-            android:background="@drawable/bg_grid_item"
-            android:gravity="center"
-            android:orientation="vertical">
-
-            <ImageView
-                android:layout_width="45dp"
-                android:layout_height="45dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/btn_swipe" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="ปัด"
-                android:textColor="#FFFFFF"
-                android:textSize="12sp"
-                android:layout_marginTop="6dp" />
-        </LinearLayout>
-
-        <!-- ช่องที่ 6: ซูม -->
+        <!-- ช่องที่ 5: ซูม (ลบช่อง "ปัด" ออกแล้ว) -->
         <LinearLayout
             android:id="@+id/btn_add_zoom"
             android:layout_width="0dp"
