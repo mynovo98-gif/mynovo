@@ -422,7 +422,7 @@ public class MainActivity extends AppCompatActivity {
         creditsList.addView(tvCredit2);
 
         TextView tvCredit3 = new TextView(this);
-        tvCredit3.setText("Kisper ครีเอเตอร์");
+        tvCredit3.setText("Kisper ครีเอเตอร์ Bluemousepro");
         tvCredit3.setTextColor(Color.parseColor("#8BE9FD"));
         tvCredit3.setTextSize(14f);
         tvCredit3.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -431,6 +431,17 @@ public class MainActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tvCredit3.setLayoutParams(tvCredit3Params);
         creditsList.addView(tvCredit3);
+
+        TextView tvCredit4 = new TextView(this);
+        tvCredit4.setText("Warinvl1 ผู้สนับสุน Bluemousepro");
+        tvCredit4.setTextColor(Color.parseColor("#8BE9FD"));
+        tvCredit4.setTextSize(14f);
+        tvCredit4.setTypeface(null, android.graphics.Typeface.BOLD);
+        tvCredit4.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout.LayoutParams tvCredit4Params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tvCredit4.setLayoutParams(tvCredit4Params);
+        creditsList.addView(tvCredit4);
 
         // รอให้ layout วัดขนาดจริงเสร็จก่อน ค่อยเริ่มคำนวณระยะเลื่อน (ต้องรู้ความสูงกล่อง + ความสูงชุดเครดิตทั้งหมด)
         sideBoxScrollArea.getViewTreeObserver().addOnGlobalLayoutListener(
