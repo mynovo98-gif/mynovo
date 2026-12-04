@@ -5,6 +5,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.Parcel;
+import android.os.Process;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.MotionEvent;
@@ -18,36 +19,20 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.util.function.Consumer;
 
-/**
- * ตัวเชื่อมต่อไปยัง InputServer (activate.sh) ผ่าน TCP 127.0.0.1
- *  - แอป -> server : [len:int][MotionEvent parcel]
- *      -1 = ปิด server / -2 = เริ่ม grab / -3 = ปล่อย grab
- *      -4 <displayId:int> = [DISPLAY] บังคับ displayId ให้ทุก MotionEvent ที่ server inject (-1 = ไม่บังคับ)
- *  - server -> แอป : เฟรมละ 9 ไบต์ [type:1][a:int][b:int]
- *      type 1 = ปุ่มคีย์บอร์ด (a = Linux scancode, b = 0 ปล่อย / 1 กด / 2 ค้าง)
- *      type 2 = ผู้ใช้กด Ctrl+Esc (ทางหนีไฟ ปล่อย grab)
- *      type 3 = จำนวนคีย์บอร์ดที่ grab อยู่ (a)
- *      type 4 = [MOUSE] เมาส์เลื่อน (a = dx, b = dy)
- *      type 5 = [MOUSE] ปุ่มเมาส์ (a = Linux code เช่น BTN_LEFT=272, b = 0 ปล่อย / 1 กด)
- *
- * InputServer รับ client ได้ทีละ 1 ตัว (ตัวใหม่แทนตัวเก่า) จึงต้องใช้การเชื่อมต่อเดียวนี้ร่วมกัน
- * ทั้งการส่งทัชและการรับคีย์บอร์ด/เมาส์
- */
+
 public final class ShellServerClient {
     private static final String TAG = "ShellServerClient";
     private static final String HOST = "127.0.0.1";
+    private static final int FRAME_SIZE = 9;
 
     public interface KeyListener {
-        /** เรียกจากเธรดอ่านของตัวเชื่อมต่อ (ไม่ใช่ main thread) */
         void onKey(int scanCode, int value);
         void onEscape();
         void onGrabState(int grabbedCount);
         void onDisconnected();
 
-        /** [MOUSE] เมาส์เลื่อนแบบสัมพัทธ์ (เรียกจากเธรดอ่าน ไม่ใช่ main thread) */
         default void onMouseMove(int dx, int dy) {}
 
-        /** [MOUSE] ปุ่มเมาส์ code = Linux code (BTN_LEFT=272, BTN_RIGHT=273, BTN_MIDDLE=274) value = 0 ปล่อย / 1 กด */
         default void onMouseButton(int code, int value) {}
     }
 
@@ -63,13 +48,10 @@ public final class ShellServerClient {
 
     private static volatile KeyListener keyListener;
     private static volatile boolean wantGrab = false;
-    // [DISPLAY] displayId ที่ต้องการให้ server บังคับใช้ (-1 = ไม่บังคับ)
     private static volatile int wantDisplay = -1;
 
-    // เธรดแยกสำหรับส่งคำสั่ง grab (ห้ามเขียน socket บน main thread)
     private static final HandlerThread cmdThread = new HandlerThread("ShellSrvCmd");
     private static final Handler cmdHandler;
-    // ใช้ส่งผลกลับ callback บน main thread
     private static final Handler mainHandler = new Handler(Looper.getMainLooper());
     static {
         cmdThread.start();
@@ -109,10 +91,6 @@ public final class ShellServerClient {
         t.start();
     }
 
-    /**
-     * เชื่อมต่อ InputServer แบบ async แล้วเรียก callback (บน main thread)
-     * ว่าเชื่อมต่อสำเร็จหรือไม่ ลองซ้ำสูงสุดประมาณ 3 วินาที
-     */
     public static void connectAsync(Consumer<Boolean> callback) {
         if (connected) {
             deliver(callback, true);
@@ -141,6 +119,7 @@ public final class ShellServerClient {
             s.connect(new InetSocketAddress(HOST, InputServer.PORT), 500);
             s.setTcpNoDelay(true);
             s.setKeepAlive(true);
+            try { s.setTrafficClass(0x10); } catch (Throwable ignored) { }
             s.setSoTimeout(2000);
 
             DataOutputStream o = new DataOutputStream(new BufferedOutputStream(s.getOutputStream(), 4096));
@@ -152,7 +131,7 @@ public final class ShellServerClient {
                 return;
             }
             s.setSoTimeout(0);
-            DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream(), 256));
+            DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream(), 1024));
 
             synchronized (writeLock) { out = o; }
             synchronized (lock) { socket = s; }
@@ -165,7 +144,6 @@ public final class ShellServerClient {
             rt.setDaemon(true);
             rt.start();
 
-            // server เริ่มจากสถานะเริ่มต้นเสมอ ถ้าแอปต้องการค่าใดอยู่ให้ส่งซ้ำ
             int d = wantDisplay;
             if (d >= 0) writeInts(-4, d);
             if (wantGrab) writeInt(-2);
@@ -176,19 +154,44 @@ public final class ShellServerClient {
         }
     }
 
+    private static int i32(byte[] b, int o) {
+        return ((b[o] & 0xFF) << 24) | ((b[o + 1] & 0xFF) << 16)
+                | ((b[o + 2] & 0xFF) << 8) | (b[o + 3] & 0xFF);
+    }
+
     private static void readLoop(Socket s, DataInputStream in) {
+        try { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY); }
+        catch (Throwable ignored) { }
+
+        final byte[] f = new byte[FRAME_SIZE];
         try {
             while (true) {
-                int type = in.readUnsignedByte();
-                int a = in.readInt();
-                int b = in.readInt();
+                in.readFully(f);
+                int type = f[0] & 0xFF;
+                int a = i32(f, 1);
+                int b = i32(f, 5);
+
+                if (type == 4) {
+                    while (in.available() >= FRAME_SIZE) {
+                        in.mark(FRAME_SIZE);
+                        in.readFully(f);
+                        if ((f[0] & 0xFF) == 4) {
+                            a += i32(f, 1);
+                            b += i32(f, 5);
+                        } else {
+                            in.reset(); 
+                            break;
+                        }
+                    }
+                }
+
                 KeyListener l = keyListener;
                 if (l == null) continue;
                 if (type == 1) l.onKey(a, b);
                 else if (type == 2) l.onEscape();
                 else if (type == 3) l.onGrabState(a);
-                else if (type == 4) l.onMouseMove(a, b);   // [MOUSE]
-                else if (type == 5) l.onMouseButton(a, b); // [MOUSE]
+                else if (type == 4) l.onMouseMove(a, b);   
+                else if (type == 5) l.onMouseButton(a, b);
             }
         } catch (Throwable ignored) {
         }
@@ -239,7 +242,6 @@ public final class ShellServerClient {
         }
     }
 
-    /** [DISPLAY] เขียน int สองตัวติดกันแบบ atomic (ใช้กับคำสั่งที่มีพารามิเตอร์ เช่น -4 <id>) */
     private static boolean writeInts(int v1, int v2) {
         try {
             synchronized (writeLock) {
@@ -256,7 +258,6 @@ public final class ShellServerClient {
         }
     }
 
-    /** ส่ง MotionEvent ไปให้ server inject (เรียกจากเธรดส่ง event ของ TouchSimulator) */
     public static boolean send(MotionEvent ev) {
         if (!connected) return false;
         Parcel p = Parcel.obtain();
@@ -279,10 +280,6 @@ public final class ShellServerClient {
         }
     }
 
-    /**
-     * ขอเริ่ม/ปล่อย grab คีย์บอร์ด จำค่าที่ต้องการไว้ ถ้ายังไม่เชื่อมต่อจะส่งให้เองตอนเชื่อมต่อสำเร็จ
-     * @return true ถ้าเชื่อมต่ออยู่และกำลังส่งคำสั่ง
-     */
     public static boolean requestKbGrab(boolean on) {
         wantGrab = on;
         if (on && !connected) {
@@ -295,12 +292,6 @@ public final class ShellServerClient {
         return connected;
     }
 
-    /**
-     * [DISPLAY] ให้ InputServer (สิทธิ์ shell) ตั้ง displayId ให้ทุก MotionEvent ก่อน inject
-     * ใช้แทนการตั้งจากฝั่งแอป ซึ่งอาจโดนบล็อกโดย hidden API บางเครื่อง/บางเวอร์ชัน
-     * จำค่าไว้และส่งซ้ำให้เองทุกครั้งที่เชื่อมต่อใหม่
-     * @param displayId id ของจอปลายทาง (เช่น DeX ของบางเครื่องคือ 10) หรือ -1 = ไม่บังคับ
-     */
     public static void setServerDisplayId(int displayId) {
         wantDisplay = displayId;
         if (!connected) {
@@ -312,17 +303,12 @@ public final class ShellServerClient {
         });
     }
 
-    /** สั่งปิด InputServer */
     public static void stopServer() {
         cmdHandler.post(() -> {
             if (connected) writeInt(-1);
         });
     }
 
-    /**
-     * สั่งปิด InputServer แล้วเรียก callback (บน main thread) ว่าส่งคำสั่งสำเร็จหรือไม่
-     * ถ้าสำเร็จจะตัดการเชื่อมต่อฝั่งแอปทันที เพื่อให้ isConnected() เป็น false
-     */
     public static void stopServerAsync(Consumer<Boolean> callback) {
         cmdHandler.post(() -> {
             boolean sent = connected && writeInt(-1);

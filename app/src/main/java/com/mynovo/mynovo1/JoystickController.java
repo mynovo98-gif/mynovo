@@ -6,33 +6,27 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.widget.ImageView;
 
-/**
- * ควบคุมจอยสติ๊กเสมือน (ลากนิ้วรอบทิศทาง 360 องศา) แล้วแปลงเป็นการแตะ+ลากนอกจอผ่าน TouchSimulator
- * ใช้ pointer logical id = 3 (ปุ่มแตะธรรมดาใช้ 0, D-pad ใช้ 1, เมาส์ใช้ 2)
- *
- * พฤติกรรม (ค่าพื้นฐานที่ตั้งไว้ ปรับได้ถ้าของเดิมไม่เหมือนนี้):
- * - ลากได้รอบทิศทาง 360 องศา ไม่จำกัดมุม
- * - ลากเกินรัศมีวงกลม -> หัวจอยค้างอยู่ที่ขอบ ไม่ไหลตามนิ้วออกไปอีก
- * - ปล่อยนิ้ว -> หัวจอยเด้งกลับจุดกึ่งกลางเอง และยกนิ้วเสมือนออกจากเกม
- */
 public class JoystickController {
 
     private static final String TAG = "JoystickController";
 
-    /** ตัวเชื่อมกลับไปหา FloatingService (กันต้องใช้ inner class) */
     public interface Host {
         int getJoystickSize();
         boolean isDestroyed();
     }
 
     private static final int POINTER_ID = 3;
+    private static final float DEAD_ZONE_PX = 6f;
 
-    private final View containerView;   // พื้นที่ฐานวงกลมจอย (รับ touch event)
-    private final ImageView knobView;   // หัวจอยที่ขยับตามนิ้ว (อาจเป็น null ถ้าไม่มีภาพแยก)
+    // 0 = ส่ง MOVE ทันทีหลัง DOWN (ไวที่สุด)
+    // ถ้าเกมไม่จับทิศตอนแตะแรก ลองปรับเป็น 8 หรือ 16
+    private static final long DOWN_TO_MOVE_DELAY_MS = 0L;
+
+    private final View containerView;
+    private final ImageView knobView;
     private final Handler handler;
     private final Host host;
 
-    // ตำแหน่งเป้าหมายจริงในเกม (จุดศูนย์กลางที่เกมอ่านว่าจอยอยู่ตรงนี้)
     private final int targetCx;
     private final int targetCy;
     private final int targetRadius;
@@ -41,11 +35,12 @@ public class JoystickController {
     private long joystickToken = 0;
     private int generation = 0;
 
-    // ระยะตายกลางจอย กันสั่นตอนนิ้วแทบไม่ขยับ (พิกเซลของ containerView เอง)
-    private static final float DEAD_ZONE_PX = 6f;
+    // ตำแหน่งล่าสุดที่ส่งไป ใช้กันส่ง MOVE ซ้ำที่เดิม
+    private int lastX = Integer.MIN_VALUE;
+    private int lastY = Integer.MIN_VALUE;
 
     public JoystickController(View containerView, ImageView knobView, Handler handler, Host host,
-                               int targetCx, int targetCy, int targetRadius) {
+                              int targetCx, int targetCy, int targetRadius) {
         this.containerView = containerView;
         this.knobView = knobView;
         this.handler = handler;
@@ -62,6 +57,10 @@ public class JoystickController {
 
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                // กัน parent แย่ง touch แล้วยิง CANCEL กลางคัน
+                if (v.getParent() != null) {
+                    v.getParent().requestDisallowInterceptTouchEvent(true);
+                }
                 handleMove(event.getX(), event.getY(), true);
                 return true;
 
@@ -80,20 +79,18 @@ public class JoystickController {
     private void handleMove(float touchX, float touchY, boolean isDown) {
         float baseCx = containerView.getWidth() / 2f;
         float baseCy = containerView.getHeight() / 2f;
-        float maxDrag = Math.min(baseCx, baseCy); // รัศมีลากสูงสุดบนฐานจอยสติ๊ก (พิกเซลของ containerView)
+        float maxDrag = Math.min(baseCx, baseCy);
 
         float dx = touchX - baseCx;
         float dy = touchY - baseCy;
         float dist = (float) Math.hypot(dx, dy);
 
-        // กันสั่นช่วงกึ่งกลาง
         if (dist < DEAD_ZONE_PX) {
             dx = 0f;
             dy = 0f;
             dist = 0f;
         }
 
-        // ลากเกินขอบ -> หยุดที่ขอบ ไม่ไหลตามนิ้วออกไปอีก
         float clampedDx = dx;
         float clampedDy = dy;
         if (dist > maxDrag && dist > 0f) {
@@ -102,51 +99,72 @@ public class JoystickController {
             clampedDy = dy * scale;
         }
 
-        // ขยับภาพหัวจอยให้ตรงกับนิ้ว (ถ้ามี view แยก)
         if (knobView != null) {
             knobView.setTranslationX(clampedDx);
             knobView.setTranslationY(clampedDy);
         }
 
-        // แปลงเป็นพิกัดเป้าหมายจริงในเกม ตามสัดส่วนรัศมีเป้าหมาย / รัศมีฐานจอยบนจอ
         float ratio = (maxDrag > 0f) ? (targetRadius / maxDrag) : 1f;
-        int finalX = targetCx + Math.round(clampedDx * ratio);
-        int finalY = targetCy + Math.round(clampedDy * ratio);
+        final int finalX = targetCx + Math.round(clampedDx * ratio);
+        final int finalY = targetCy + Math.round(clampedDy * ratio);
 
         final int gen = ++generation;
 
-        if (isDown || joystickToken == 0 || !isTouching) {
-            isTouching = true;
+        boolean needDown = isDown
+                || !isTouching
+                || joystickToken == 0
+                || !TouchSimulator.isPointerDown(POINTER_ID);
+
+        if (needDown) {
             joystickToken = TouchSimulator.simulateDown(POINTER_ID, targetCx, targetCy);
-            // DOWN ที่จุดศูนย์กลางก่อน แล้วค่อยลากไปตำแหน่งจริงเฟรมถัดไป กันเกมตีความ DOWN ผิดตำแหน่ง
-            handler.postDelayed(() -> {
-                if (host.isDestroyed() || gen != generation) return;
-                if (isTouching && TouchSimulator.isPointerDown(POINTER_ID)) {
-                    TouchSimulator.simulateMove(joystickToken, POINTER_ID, finalX, finalY);
-                }
-            }, 16L);
-        } else {
-            TouchSimulator.simulateMove(joystickToken, POINTER_ID, finalX, finalY);
+            isTouching = joystickToken != 0;
+            lastX = targetCx;
+            lastY = targetCy;
+            if (!isTouching) return;
+
+            if (finalX == targetCx && finalY == targetCy) return;
+
+            if (DOWN_TO_MOVE_DELAY_MS <= 0L) {
+                sendMove(finalX, finalY);
+            } else {
+                handler.postDelayed(() -> {
+                    if (host.isDestroyed() || gen != generation) return;
+                    if (isTouching && TouchSimulator.isPointerDown(POINTER_ID)) {
+                        sendMove(finalX, finalY);
+                    }
+                }, DOWN_TO_MOVE_DELAY_MS);
+            }
+        } else if (finalX != lastX || finalY != lastY) {
+            sendMove(finalX, finalY);
         }
     }
 
-    /** ปล่อยนิ้ว -> หัวจอยเด้งกลับกึ่งกลาง และยกนิ้วเสมือนออกจากเกม */
+    private void sendMove(int x, int y) {
+        lastX = x;
+        lastY = y;
+        TouchSimulator.simulateMove(joystickToken, POINTER_ID, x, y);
+    }
+
     private void release() {
-        generation++; // ยกเลิก postDelayed ที่ค้างอยู่
+        generation++; // ยกเลิก MOVE ที่ค้างรออยู่
+        lastX = Integer.MIN_VALUE;
+        lastY = Integer.MIN_VALUE;
+
         if (knobView != null) {
             knobView.setTranslationX(0f);
             knobView.setTranslationY(0f);
         }
-        if (isTouching) {
-            if (joystickToken != 0) {
-                TouchSimulator.simulateUp(joystickToken, POINTER_ID, targetCx, targetCy);
-                joystickToken = 0;
-            }
-            isTouching = false;
-        }
+
+        if (!isTouching) return;
+
+        final long token = joystickToken;
+        joystickToken = 0;
+        isTouching = false;
+
+        // ปล่อยทันที ไม่หน่วง
+        TouchSimulator.simulateUp(token, POINTER_ID, targetCx, targetCy);
     }
 
-    /** เรียกตอน service ถูกทำลาย/หยุดใช้งานจอย กันนิ้วเสมือนค้าง */
     public void releaseImmediately() {
         try {
             release();
