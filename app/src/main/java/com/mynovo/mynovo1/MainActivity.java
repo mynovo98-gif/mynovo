@@ -201,6 +201,8 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        // [VIP] หยุดตัวนับเวลา VIP ถอยหลัง
+        stopVipCountdown();
         // [lag fix] เลิก animation เครดิต ไม่ให้ค้างและทำ Activity รั่ว
         try {
             if (creditsAnim != null) creditsAnim.cancel();
@@ -650,11 +652,80 @@ public class MainActivity extends AppCompatActivity {
     // เช็กสถานะจาก Firestore: คอลเลกชัน "vip" เอกสารชื่อ = uid ของผู้ใช้ มีฟิลด์ expiresAt (Timestamp)
     // ต้องมี dependency com.google.firebase:firebase-firestore ใน build.gradle
     // และตั้ง Firestore Rules ให้ผู้ใช้อ่านเอกสารตัวเองได้อย่างเดียว ห้ามเขียนจากแอป
+
+    // ---------- ตัวช่วยหน้า VIP (เพิ่มใหม่) ----------
+    private final Handler vipHandler = new Handler(Looper.getMainLooper());
+    private Runnable vipTicker;
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    // กล่องเปล่า สีโทนเดียวกับแอป
+    private View makeVipBox(float weight, int heightDp) {
+        View box = new View(this);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(Color.parseColor("#1E2230"));
+        bg.setStroke(dp(1), Color.parseColor("#44475A"));
+        bg.setCornerRadius(dp(12));
+        box.setBackground(bg);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                0, heightDp > 0 ? dp(heightDp) : ViewGroup.LayoutParams.MATCH_PARENT, weight);
+        p.setMargins(dp(5), dp(5), dp(5), dp(5));
+        box.setLayoutParams(p);
+        return box;
+    }
+
+    private void stopVipCountdown() {
+        if (vipTicker != null) vipHandler.removeCallbacks(vipTicker);
+        vipTicker = null;
+    }
+
+    // นับเวลา VIP ถอยหลัง (หยุดเองเมื่อออกจากหน้านี้)
+    private void startVipCountdown(final TextView tv, final java.util.Date exp) {
+        stopVipCountdown();
+        vipTicker = new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || !tv.isAttachedToWindow()) return;
+                long left = exp.getTime() - System.currentTimeMillis();
+                if (left <= 0) {
+                    tv.setText("VIP หมดอายุแล้ว");
+                    tv.setTextColor(Color.parseColor("#FF5555"));
+                    return;
+                }
+                long s = left / 1000;
+                tv.setText(String.format(java.util.Locale.US, "⏳ เหลืออีก %d วัน %02d:%02d:%02d",
+                        s / 86400, (s % 86400) / 3600, (s % 3600) / 60, s % 60));
+                vipHandler.postDelayed(this, 1000);
+            }
+        };
+        vipHandler.post(vipTicker);
+    }
+
+    // ---------- หน้า VIP (โครงเดิม ย้ายขึ้นบน + เพิ่มกล่อง) ----------
     private void loadVipView() {
+        stopVipCountdown();
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+
+        // หน้าหลัก: เรียงจากบนลงล่าง
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(dp(10), dp(8), dp(10), dp(8));
+
+        // แถวบน: กล่องซ้าย | เนื้อหาเดิม | กล่องขวา
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.addView(makeVipBox(1f, 0));
+
+        // ===== เนื้อหาเดิม (เปลี่ยนจากจัดกลางจอ เป็นชิดบน) =====
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setGravity(Gravity.CENTER);
-        layout.setPadding(40, 32, 40, 32);
+        layout.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        layout.setPadding(dp(8), dp(4), dp(8), dp(4));
+        layout.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2.4f));
 
         TextView tvTitle = new TextView(this);
         tvTitle.setText("👑 VIP");
@@ -668,7 +739,18 @@ public class MainActivity extends AppCompatActivity {
         final TextView tvStatus = new TextView(this);
         tvStatus.setTextSize(14f);
         tvStatus.setGravity(Gravity.CENTER);
+        tvStatus.setPadding(0, 0, 0, 8);
         layout.addView(tvStatus);
+
+        // เวลานับถอยหลัง (เพิ่มใหม่)
+        final TextView tvCountdown = new TextView(this);
+        tvCountdown.setTextSize(15f);
+        tvCountdown.setTypeface(null, android.graphics.Typeface.BOLD);
+        tvCountdown.setTextColor(Color.parseColor("#8BE9FD"));
+        tvCountdown.setGravity(Gravity.CENTER);
+        tvCountdown.setPadding(0, 0, 0, 16);
+        tvCountdown.setVisibility(View.GONE);
+        layout.addView(tvCountdown);
 
         FirebaseUser user = null;
         try { user = FirebaseAuth.getInstance().getCurrentUser(); } catch (Exception ignored) {}
@@ -678,6 +760,7 @@ public class MainActivity extends AppCompatActivity {
             tvStatus.setTextColor(Color.parseColor("#FF5555"));
             layout.addView(makeAccountButton("ไปหน้าเข้าสู่ระบบ", "#BD93F9", v -> loadAccountView()));
         } else {
+            final FirebaseUser fUser = user;
             tvStatus.setText("กำลังตรวจสอบสถานะ...");
             tvStatus.setTextColor(Color.WHITE);
 
@@ -696,6 +779,8 @@ public class MainActivity extends AppCompatActivity {
                             if (vip) {
                                 tvStatus.setText("✅ VIP ใช้งานได้ถึง " + exp);
                                 tvStatus.setTextColor(Color.parseColor("#50FA7B"));
+                                tvCountdown.setVisibility(View.VISIBLE);
+                                startVipCountdown(tvCountdown, exp);
                             } else {
                                 tvStatus.setText("ยังไม่ได้เป็น VIP หรือหมดอายุแล้ว");
                                 tvStatus.setTextColor(Color.parseColor("#FF5555"));
@@ -705,10 +790,134 @@ public class MainActivity extends AppCompatActivity {
                 tvStatus.setText("ตรวจสอบสถานะไม่สำเร็จ");
                 tvStatus.setTextColor(Color.parseColor("#FF5555"));
             }
+
+            // ===== ช่องกรอกโค้ด VIP (เดิม) =====
+            TextView tvCodeLabel = new TextView(this);
+            tvCodeLabel.setText("กรอกโค้ด VIP");
+            tvCodeLabel.setTextColor(Color.parseColor("#8BE9FD"));
+            tvCodeLabel.setTextSize(14f);
+            tvCodeLabel.setTypeface(null, android.graphics.Typeface.BOLD);
+            tvCodeLabel.setGravity(Gravity.CENTER);
+            layout.addView(tvCodeLabel);
+
+            final EditText etCode = makeAccountInput("เช่น VIP-ABC123", false);
+            etCode.setInputType(InputType.TYPE_CLASS_TEXT
+                    | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+                    | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            layout.addView(etCode);
+
+            final View btnRedeem = makeAccountButton("ใช้โค้ด", "#50FA7B", null);
+            ((TextView) btnRedeem).setTextColor(Color.parseColor("#0F111A"));
+            btnRedeem.setOnClickListener(v -> {
+                String raw = etCode.getText().toString().trim();
+                if (raw.isEmpty()) {
+                    Toast.makeText(this, "กรอกโค้ดก่อน", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                btnRedeem.setEnabled(false);
+                btnRedeem.setAlpha(0.5f);
+                redeemVipCode(fUser, raw, () -> {
+                    btnRedeem.setEnabled(true);
+                    btnRedeem.setAlpha(1f);
+                });
+            });
+            layout.addView(btnRedeem);
         }
 
+        topRow.addView(layout);
+        topRow.addView(makeVipBox(1f, 0));
+        page.addView(topRow);
+
+        // แถวล่าง: 4 กล่องเปล่า
+        LinearLayout bottomRow = new LinearLayout(this);
+        bottomRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams brp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        brp.setMargins(0, dp(10), 0, 0);
+        bottomRow.setLayoutParams(brp);
+        for (int i = 0; i < 4; i++) bottomRow.addView(makeVipBox(1f, 90));
+        page.addView(bottomRow);
+
+        scroll.addView(page);
         fragmentContainer.removeAllViews();
-        fragmentContainer.addView(layout);
+        fragmentContainer.addView(scroll);
+    }
+
+    // แลกโค้ด VIP
+    // Firestore: codes/{CODE} = { days: number, used: false }  (สร้างจาก Firebase Console)
+    //            vip/{uid}    = { expiresAt: timestamp, code: string }
+    // อ่านโค้ด -> เขียน batch (ทำเครื่องหมายโค้ดว่าใช้แล้ว + ต่ออายุ vip) พร้อมกันแบบ atomic
+    // ความปลอดภัยอยู่ที่ Firestore Rules (ดูไฟล์ firestore.rules) ไม่ใช่ในแอป
+    private void redeemVipCode(final FirebaseUser user, String raw, final Runnable onDone) {
+        final String code = raw.trim().toUpperCase(java.util.Locale.ROOT);
+        if (!code.matches("[A-Z0-9_-]{3,40}")) {
+            Toast.makeText(this, "❌ รูปแบบโค้ดไม่ถูกต้อง", Toast.LENGTH_SHORT).show();
+            onDone.run();
+            return;
+        }
+
+        final com.google.firebase.firestore.FirebaseFirestore db =
+                com.google.firebase.firestore.FirebaseFirestore.getInstance();
+        final com.google.firebase.firestore.DocumentReference codeRef = db.collection("codes").document(code);
+        final com.google.firebase.firestore.DocumentReference vipRef = db.collection("vip").document(user.getUid());
+
+        codeRef.get().addOnCompleteListener(t1 -> {
+            if (isFinishing()) return;
+            if (!t1.isSuccessful() || t1.getResult() == null || !t1.getResult().exists()) {
+                Toast.makeText(this, "❌ ไม่พบโค้ดนี้", Toast.LENGTH_LONG).show();
+                onDone.run();
+                return;
+            }
+            com.google.firebase.firestore.DocumentSnapshot cs = t1.getResult();
+            Boolean used = cs.getBoolean("used");
+            Long days = cs.getLong("days");
+            if (used == null || used) {
+                Toast.makeText(this, "❌ โค้ดนี้ถูกใช้ไปแล้ว", Toast.LENGTH_LONG).show();
+                onDone.run();
+                return;
+            }
+            if (days == null || days <= 0) {
+                Toast.makeText(this, "❌ โค้ดไม่ถูกต้อง", Toast.LENGTH_LONG).show();
+                onDone.run();
+                return;
+            }
+            final long addDays = days;
+
+            vipRef.get().addOnCompleteListener(t2 -> {
+                if (isFinishing()) return;
+                // ถ้ายังเป็น VIP อยู่ ให้ต่อจากวันหมดอายุเดิม
+                long base = System.currentTimeMillis();
+                if (t2.isSuccessful() && t2.getResult() != null
+                        && t2.getResult().getTimestamp("expiresAt") != null) {
+                    long old = t2.getResult().getTimestamp("expiresAt").toDate().getTime();
+                    if (old > base) base = old;
+                }
+                java.util.Date newExp = new java.util.Date(base + addDays * 86400000L);
+
+                java.util.Map<String, Object> codeUpd = new java.util.HashMap<>();
+                codeUpd.put("used", true);
+                codeUpd.put("usedBy", user.getUid());
+                codeUpd.put("usedAt", com.google.firebase.firestore.FieldValue.serverTimestamp());
+
+                java.util.Map<String, Object> vipData = new java.util.HashMap<>();
+                vipData.put("expiresAt", newExp);
+                vipData.put("code", code);
+
+                com.google.firebase.firestore.WriteBatch batch = db.batch();
+                batch.update(codeRef, codeUpd);
+                batch.set(vipRef, vipData);
+                batch.commit().addOnCompleteListener(t3 -> {
+                    if (isFinishing()) return;
+                    onDone.run();
+                    if (t3.isSuccessful()) {
+                        Toast.makeText(this, "✅ ใช้โค้ดสำเร็จ +" + addDays + " วัน", Toast.LENGTH_LONG).show();
+                        loadVipView(); // โหลดหน้าใหม่เพื่อแสดงวันหมดอายุล่าสุด
+                    } else {
+                        Toast.makeText(this, "❌ ใช้โค้ดไม่สำเร็จ (อาจมีคนใช้ไปแล้ว)", Toast.LENGTH_LONG).show();
+                    }
+                });
+            });
+        });
     }
 
     private EditText makeAccountInput(String hint, boolean password) {
@@ -2049,131 +2258,4 @@ public class MainActivity extends AppCompatActivity {
                             DisplayManager dm = (DisplayManager) getSystemService(DISPLAY_SERVICE);
                             if (dm != null && dm.getDisplay(displayId) != null) {
                                 final ActivityOptions opts = ActivityOptions.makeBasic();
-                                opts.setLaunchDisplayId(displayId);
-                                final Bundle b = opts.toBundle();
-                                runOnUiThread(() -> {
-                                    try { startActivity(intent, b); } catch (Exception e) {
-                                        Log.w("DEX", "startActivity with display failed: " + e);
-                                    }
-                                });
-                                launched = true;
-                            }
-                        } catch (Throwable t) {
-                            Log.w("DEX", "ActivityOptions launch failed: " + t);
-                        }
-                    }
-                }
-
-                final boolean done = launched;
-                final int did = displayId;
-                final boolean shOk = runShizukuShell("echo ok") != null;
-                runOnUiThread(() -> {
-                    // แสดงผลวินิจฉัยบนจอ เพื่อดูว่าติดที่ขั้นไหน (ข้อความดีบัก ไม่แปล)
-                    Toast.makeText(MainActivity.this,
-                            "DeX=" + dex + " app display=" + minePre + " target display=" + did
-                                    + " Shizuku shell=" + shOk + " launched=" + done,
-                            Toast.LENGTH_LONG).show();
-                    if (!done) {
-                        // DeX ไม่เปิด หรือเปิดบนจอ DeX ไม่ได้ ใช้วิธีเดิม (จอที่ MainActivity อยู่)
-                        if (dex && did <= 0 && minePre == Display.DEFAULT_DISPLAY) {
-                            Log.w("DEX", "DeX active but no external display found -> launch on phone");
-                        }
-                        try { startActivity(intent); } catch (Exception e) {
-                            Toast.makeText(MainActivity.this, Lang.tr("Error launching app"), Toast.LENGTH_SHORT).show();
-                            return;
-                        }
-                    }
-
-                    new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                        Intent serviceIntent = new Intent(MainActivity.this, FloatingService.class);
-                        serviceIntent.putExtra("GAME_PACKAGE", packageName);
-                        // บอก service ว่าเกมถูกเปิดบนจอไหน ไม่ต้องเดาจาก dumpsys
-                        // done && did>0 = สั่งเปิดบนจอ DeX จริง, นอกนั้นเกมเปิดตามจอที่ MainActivity อยู่ (0 = มือถือ)
-                        serviceIntent.putExtra("GAME_DISPLAY", (done && did > 0) ? did : minePre);
-                        startService(serviceIntent);
-                    }, 1200);
-                });
-            }).start();
-        } catch (Exception e) {
-            Toast.makeText(this, Lang.tr("Error launching app"), Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private class AppGridAdapter extends BaseAdapter {
-        @Override
-        public int getCount() {
-            return filteredApps.size();
-        }
-
-        @Override
-        public Object getItem(int position) {
-            return filteredApps.get(position);
-        }
-
-        @Override
-        public long getItemId(int position) {
-            return position;
-        }
-
-        @Override
-        public View getView(int position, View convertView, ViewGroup parent) {
-            LinearLayout itemLayout;
-            if (convertView == null) {
-                itemLayout = new LinearLayout(MainActivity.this);
-                itemLayout.setOrientation(LinearLayout.VERTICAL);
-                itemLayout.setGravity(Gravity.CENTER);
-                itemLayout.setPadding(10, 10, 10, 10);
-
-                ImageView ivIcon = new ImageView(MainActivity.this);
-                ivIcon.setLayoutParams(new LinearLayout.LayoutParams(110, 110));
-                itemLayout.addView(ivIcon);
-
-                TextView tvName = new TextView(MainActivity.this);
-                tvName.setTextColor(Color.WHITE);
-                tvName.setTextSize(10f);
-                tvName.setGravity(Gravity.CENTER);
-                tvName.setMaxLines(2);
-                LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                textParams.setMargins(0, 6, 0, 0);
-                tvName.setLayoutParams(textParams);
-                itemLayout.addView(tvName);
-            } else {
-                itemLayout = (LinearLayout) convertView;
-            }
-
-            if (position < filteredApps.size()) {
-                AppInfo app = filteredApps.get(position);
-                ImageView ivIcon = (ImageView) itemLayout.getChildAt(0);
-                TextView tvName = (TextView) itemLayout.getChildAt(1);
-
-                ivIcon.setImageDrawable(app.icon);
-                tvName.setText(app.name);
-            }
-
-            return itemLayout;
-        }
-    }
-
-    private static class AppInfo {
-        String name;
-        String packageName;
-        Drawable icon;
-
-        AppInfo(String name, String packageName, Drawable icon) {
-            this.name = name;
-            this.packageName = packageName;
-            this.icon = icon;
-        }
-    }
-
-    private static class GameItem {
-        String name;
-        String packageName;
-
-        GameItem(String name, String packageName) {
-            this.name = name;
-            this.packageName = packageName;
-        }
-    }
-}
+                                opts.setLaunchDispl
