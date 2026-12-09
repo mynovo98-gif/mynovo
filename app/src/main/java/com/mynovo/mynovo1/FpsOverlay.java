@@ -12,7 +12,7 @@ import android.view.WindowManager;
 import android.widget.TextView;
 
 /**
- * กล่อง FPS เล็ก ๆ พื้นดำ ตัวอักษรขาว เช่น "FPS 90" ล็อกไว้มุมซ้ายล่างของจอ
+ * กล่อง FPS เล็ก ๆ พื้นดำเข้ม ตัวอักษรขาว เช่น "FPS 90" ชิดมุมซ้ายล่างของจอพอดี (ไม่มีช่องว่างจากขอบ)
  * - แตะทะลุได้ (ไม่รับทัช/โฟกัส) จึงไม่รบกวนเกมและ TouchSimulator
  * - แสดงตัวเลขเฉพาะเมื่อ source == "surface" (วัดจากเฟรมจริง) ไม่เช่นนั้นแสดง "FPS --"
  */
@@ -49,8 +49,11 @@ public class FpsOverlay {
             tv.setPadding(dp(8), dp(4), dp(8), dp(4));
 
             GradientDrawable bg = new GradientDrawable();
-            bg.setColor(0xCC000000);
-            bg.setCornerRadius(dp(4));
+            // พื้นดำเข้มเกือบทึบ (เดิม 0xCC000000) ปรับความเข้มได้ที่ตัวเลข FF ด้านหน้า
+            bg.setColor(0xF2050507);
+            // มุมโค้งเฉพาะมุมขวาบน เพราะมุมซ้ายล่างชิดขอบจอ
+            float r = dp(6);
+            bg.setCornerRadii(new float[]{0f, 0f, r, r, 0f, 0f, 0f, 0f});
             tv.setBackground(bg);
 
             lp = new WindowManager.LayoutParams(
@@ -64,13 +67,20 @@ public class FpsOverlay {
                             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                             | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                     PixelFormat.TRANSLUCENT);
-            // ล็อกมุมซ้ายล่าง
+            // ชิดมุมซ้ายล่างของจอเลย
             lp.gravity = Gravity.BOTTOM | Gravity.START;
-            lp.x = dp(12);
-            lp.y = dp(8);
+            lp.x = 0;
+            lp.y = 0;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 lp.layoutInDisplayCutoutMode =
                         WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+            }
+            // ไม่ให้ระบบหักพื้นที่แถบสถานะ/แถบปุ่มออก จะได้ชิดขอบจอจริง (Android 11+)
+            if (Build.VERSION.SDK_INT >= 30) {
+                try {
+                    lp.setFitInsetsTypes(0);
+                    lp.setFitInsetsSides(0);
+                } catch (Throwable ignored) {}
             }
 
             wm.addView(tv, lp);
