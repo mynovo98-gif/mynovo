@@ -112,6 +112,20 @@ public class MouseController {
     // 0 = ซิงค์เฟรมจอ (Choreographer)
     private static final int DEFAULT_VIEW_HZ = 250;
 
+    // [ใหม่] นิ้วเสมือนถูกล้างโดย TouchSimulator นานแค่ไหน (จำนวน MOVE ติดกัน) ถึงจะวางกลับ
+    // วางกลับที่ "ตำแหน่งปัจจุบัน" ไม่ใช่จุดเริ่มต้น / ค่าสูง = ไม่ตื่นตูมกับการสะดุดชั่วคราว
+    private static final int LOST_POINTER_STREAK_LIMIT = 30;
+
+    // [ใหม่] ตัวเฝ้า pointer capture: ตรวจทุกกี่ ms ตอน capture ปกติ / ตอนหลุดลองซ้ำเร็ว-ช้า
+    private static final long CAPTURE_WATCH_MS = 250L;
+    private static final long CAPTURE_RETRY_FAST_MS = 16L;
+    private static final long CAPTURE_RETRY_SLOW_MS = 100L;
+    private static final int CAPTURE_RETRY_FAST_COUNT = 20;
+    // บังคับ refocus ทุกกี่รอบที่ยังไม่ติด
+    private static final int CAPTURE_FORCE_EVERY = 30;
+    private static final long FORCE_REFOCUS_MIN_GAP_MS = 1500L;
+    private static final int FORCE_REFOCUS_MAX_ATTEMPTS = 10;
+
     // ===== ตัวกรองสัญญาณเมาส์ (โหมดมุมมองเท่านั้น) =====
     private volatile boolean filterEnabled = true;
     private volatile float filterSmooth = 0.35f;
@@ -488,7 +502,9 @@ public class MouseController {
         }
     };
 
-    // ขอ pointer capture ให้ติดเร็วตอนสลับโหมด: ขอทันที ถ้ายังไม่ติดลองซ้ำทุก 16ms (สูงสุด 20 ครั้ง)
+    // [แก้] ตัวเฝ้า pointer capture ถาวร (ตราบที่ไม่ pause / ไม่พิมพ์ / ไม่ destroy)
+    // - ยังไม่ติด: ลองถี่ 16ms x20 ครั้ง แล้วลองต่อทุก 100ms ไม่จำกัดจนกว่าจะติด และบังคับ refocus เป็นระยะ
+    // - ติดแล้ว: ตรวจซ้ำทุก 250ms เผื่อหลุดโดยไม่มี callback
     private int captureTries = 0;
     private final Runnable captureRunnable = new Runnable() {
         @Override
@@ -496,7 +512,7 @@ public class MouseController {
             if (destroyed || isPaused || typingMode || mouseLockView == null) return;
             boolean ok;
             try {
-                mouseLockView.requestFocus();
+                if (!mouseLockView.isFocused()) mouseLockView.requestFocus();
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     if (!mouseLockView.hasPointerCapture()) mouseLockView.requestPointerCapture();
                     ok = mouseLockView.hasPointerCapture();
@@ -504,9 +520,23 @@ public class MouseController {
                     ok = mouseLockView.isFocused();
                 }
             } catch (Exception e) {
+                ok = false;
+            }
+            if (ok) {
+                captureTries = 0;
+                injectHandler.postDelayed(this, CAPTURE_WATCH_MS);
                 return;
             }
-            if (!ok && ++captureTries < 20) injectHandler.postDelayed(this, 16);
+            captureTries++;
+            if (captureTries % CAPTURE_FORCE_EVERY == 0) {
+                long nowMs = android.os.SystemClock.uptimeMillis();
+                if (nowMs - lastForceTime > FORCE_REFOCUS_MIN_GAP_MS) {
+                    lastForceTime = nowMs;
+                    forceWindowRefocus();
+                }
+            }
+            injectHandler.postDelayed(this,
+                    captureTries < CAPTURE_RETRY_FAST_COUNT ? CAPTURE_RETRY_FAST_MS : CAPTURE_RETRY_SLOW_MS);
         }
     };
 
@@ -687,12 +717,18 @@ public class MouseController {
                 if (hasWindowFocus) {
                     if (typingMode) return;
                     forceAttempts = 0;
-                    requestFocus();
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        requestPointerCapture();
-                    }
+                    requestCaptureFast();
                 } else if (eventListener != null) {
                     eventListener.onWindowFocusLost();
+                }
+            }
+
+            // [ใหม่] capture หลุดเมื่อไหร่ ขอคืนทันที (ไม่รอรอบตรวจ)
+            @Override
+            public void onPointerCaptureChange(boolean hasCapture) {
+                super.onPointerCaptureChange(hasCapture);
+                if (!hasCapture && !destroyed && !isPaused && !typingMode) {
+                    requestCaptureFast();
                 }
             }
         };
@@ -854,13 +890,8 @@ public class MouseController {
         if (mouseLockView != null) {
             mouseLockView.setVisibility(View.VISIBLE);
             if (cursorLayer != null) cursorLayer.setVisibility(View.VISIBLE);
-            mouseLockView.post(() -> {
-                if (typingMode) return;
-                mouseLockView.requestFocus();
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    mouseLockView.requestPointerCapture();
-                }
-            });
+            // เริ่มตัวเฝ้า capture ใหม่ (ถูกหยุดตอน pause)
+            if (!typingMode) mouseLockView.post(this::requestCaptureFast);
         }
     }
 
@@ -886,34 +917,21 @@ public class MouseController {
         // window ได้โฟกัสอยู่แล้วแต่ capture ยังไม่ติด: ขอ capture เฉยๆ
         if (mouseLockView.hasWindowFocus()) {
             focusMissCount = 0;
-            mouseLockView.post(() -> {
-                try {
-                    mouseLockView.requestFocus();
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        mouseLockView.requestPointerCapture();
-                    }
-                } catch (Exception ignored) {}
-            });
+            mouseLockView.post(this::requestCaptureFast);
             return;
         }
 
         focusMissCount++;
         long nowMs = android.os.SystemClock.uptimeMillis();
-        // บังคับโฟกัสใหม่: หลุดต่อเนื่อง 2 รอบ ห่างกันอย่างน้อย 5 วิ และไม่เกิน 3 ครั้ง
-        if (focusMissCount >= 2 && forceAttempts < 3 && nowMs - lastForceTime > 5000) {
+        // บังคับโฟกัสใหม่: หลุดต่อเนื่อง 2 รอบ ห่างกันอย่างน้อย 1.5 วิ และไม่เกิน 10 ครั้ง (รีเซ็ตเมื่อ capture ติด)
+        if (focusMissCount >= 2 && forceAttempts < FORCE_REFOCUS_MAX_ATTEMPTS
+                && nowMs - lastForceTime > FORCE_REFOCUS_MIN_GAP_MS) {
             focusMissCount = 0;
             forceAttempts++;
             lastForceTime = nowMs;
             forceWindowRefocus();
         } else {
-            mouseLockView.post(() -> {
-                try {
-                    mouseLockView.requestFocus();
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        mouseLockView.requestPointerCapture();
-                    }
-                } catch (Exception ignored) {}
-            });
+            mouseLockView.post(this::requestCaptureFast);
         }
     }
 
@@ -940,6 +958,7 @@ public class MouseController {
     // ส่งตำแหน่งนิ้วเสมือนของโหมดมุมมอง
     // Hz = 0: ซิงค์เฟรมจอ (ส่ง 1 ครั้งต่อเฟรม ผ่าน Choreographer)
     // Hz > 0: ส่งทันทีถ้าพ้น interval แล้ว (leading) ถ้ายังไม่พ้นให้นัดส่งตำแหน่งล่าสุดตอนครบ interval (trailing)
+    // หมายเหตุ: TouchSimulator มีเธรดส่งของตัวเอง (และรวม MOVE ที่ค้างให้) เรียกจาก main thread ได้เลย ไม่ต้องมีเธรดซ้อน
     private void scheduleViewInject() {
         if (viewInjectHz <= 0) {
             if (!frameQueued) {
@@ -1050,29 +1069,22 @@ public class MouseController {
                         : mouseSensitivity * (0.5f + Math.min(speed, 1f) * 0.0625f);
 
                 if (isMouseMode) {
-                    // ถ้านิ้วเมาส์ (ID 2) ถูกล้างไปแล้ว ให้ DOWN ใหม่อัตโนมัติ (debounce 2 ครั้งกัน flicker)
+                    // [แก้] ไม่วางนิ้วใหม่ระหว่างใช้งาน:
+                    // - วางใหม่เฉพาะตอนไม่มีนิ้วเลย (token = 0) หรือ TouchSimulator ล้างนิ้วทิ้งนานเกิน
+                    //   LOST_POINTER_STREAK_LIMIT MOVE ติดกัน (สะดุดชั่วคราวไม่นับ)
+                    // - วางที่ "ตำแหน่งปัจจุบัน" (บีบเข้าจอเฉพาะตอน DOWN) ทั้งระบบคงที่และระบบบิต ไม่เด้งกลับจุดเริ่มต้น
                     boolean tokenGone = mouseMoveToken == 0;
-                    // ระบบคงที่ + X ลอยนอกจอได้: ข้ามการเช็ค isPointerDown ทั้งหมด
-                    boolean freeX = !viewFlickAccel && VIEW_X_FREE_IN_ZONE;
                     // ตอนกดยิง/คลิกค้างอยู่ (pressing) ข้ามการเช็ค isPointerDown
-                    boolean reportedUp = !tokenGone && !freeX && !pressing && !TouchSimulator.isPointerDown(2);
+                    boolean reportedUp = !tokenGone && !pressing && !TouchSimulator.isPointerDown(2);
                     if (reportedUp) {
                         lostPointerStreak++;
                     } else {
                         lostPointerStreak = 0;
                     }
-                    if (tokenGone || lostPointerStreak >= 2) {
+                    if (tokenGone || lostPointerStreak >= LOST_POINTER_STREAK_LIMIT) {
                         lostPointerStreak = 0;
-                        if (!viewFlickAccel && VIEW_X_FREE_IN_ZONE) {
-                            // ระบบคงที่: วางนิ้วกลับที่ตำแหน่ง X ปัจจุบัน (บีบเข้าจอเฉพาะตอน DOWN)
-                            viewX = Math.max(0.0, Math.min(maxScreenWidth - 1, viewX));
-                            viewY = VIEW_Y_FREE_IN_ZONE
-                                    ? Math.max(0.0, Math.min(maxScreenHeight - 1, viewY))
-                                    : (hasCustomTarget ? targetBtnY : maxScreenHeight * 0.5f);
-                        } else {
-                            viewX = hasCustomTarget ? targetBtnX : maxScreenWidth * 0.75f;
-                            viewY = hasCustomTarget ? targetBtnY : maxScreenHeight * 0.5f;
-                        }
+                        viewX = Math.max(0.0, Math.min(maxScreenWidth - 1, viewX));
+                        viewY = Math.max(0.0, Math.min(maxScreenHeight - 1, viewY));
                         mouseMoveToken = TouchSimulator.simulateDown(2, Math.round((float) viewX), Math.round((float) viewY));
                     }
 
