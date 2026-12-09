@@ -2,6 +2,7 @@ package com.mynovo.mynovo1;
 
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.Process;
 import android.os.SystemClock;
 
 /**
@@ -14,6 +15,11 @@ import android.os.SystemClock;
  *   rt.setRate(12f);                            // 12 ครั้ง/วินาที
  *   // กดค้างเพื่อรัว: ตอนกดปุ่มลง -> rt.start()   ตอนปล่อย -> rt.stop()
  *   rt.release();                               // ตอนลบปุ่ม/ปิด service
+ *
+ * [แก้] กันคิวส่ง event ของ TouchSimulator ล้น (ทำให้กล้องหน่วงและปล่อยปุ่มแล้วยังรัวต่อ):
+ *   ก่อนวางนิ้วแต่ละรอบ ถ้ามี event ค้างในคิวเกิน MAX_PENDING จะข้ามรอบนั้น
+ *   (ความถี่ที่ตั้งไว้เป็นเพดาน ถ้าระบบส่งไม่ทันจะลดลงเองอัตโนมัติ)
+ *   ส่วนการปล่อยนิ้ว (UP) จะไม่ถูกข้ามเด็ดขาด
  */
 public class RapidTap {
     public static final float MIN_RATE = 1f;
@@ -21,8 +27,12 @@ public class RapidTap {
     private static final long MIN_PRESS_MS = 1L;
     public static final long MIN_INTERVAL_MS = 2L;
 
+    // event ที่ค้างในคิว TouchSimulator ได้สูงสุดกี่ตัวก่อนจะข้ามรอบแตะ
+    private static final int MAX_PENDING = 3;
+
     // เธรดแยก ไม่ให้จังหวะแตะสะดุดตามหน้าจอ/main thread
-    private static final HandlerThread thread = new HandlerThread("RapidTap");
+    private static final HandlerThread thread =
+            new HandlerThread("RapidTap", Process.THREAD_PRIORITY_URGENT_DISPLAY);
     private static final Handler handler;
     static {
         thread.start();
@@ -32,7 +42,7 @@ public class RapidTap {
     private final int pointerId;
     private volatile float x, y;
     private volatile float rate = 10f;
-    // [เพิ่ม] ช่วงห่างระหว่างการแตะแต่ละครั้ง (ms) ตั้งตรงๆ ได้ละเอียดถึง 2ms
+    // ช่วงห่างระหว่างการแตะแต่ละครั้ง (ms) ตั้งตรงๆ ได้ละเอียดถึง 2ms
     private volatile long intervalMs = 100L;
     private volatile long pressMs = 25L;
 
@@ -54,7 +64,7 @@ public class RapidTap {
         this.intervalMs = Math.max(MIN_INTERVAL_MS, Math.round(1000f / this.rate));
     }
 
-    // [เพิ่ม] ตั้งช่วงห่างเป็น ms โดยตรง (เริ่มรอบแตะถัดไปทุกๆ intervalMs)
+    // ตั้งช่วงห่างเป็น ms โดยตรง (เริ่มรอบแตะถัดไปทุกๆ intervalMs)
     public void setIntervalMs(long ms) {
         this.intervalMs = Math.max(MIN_INTERVAL_MS, ms);
     }
@@ -107,10 +117,17 @@ public class RapidTap {
         public void run() {
             if (!running) return;
             long start = SystemClock.uptimeMillis();
+            long interval = intervalMs;
+
+            // [แก้] คิวส่ง event ค้างเยอะ -> ข้ามรอบนี้ ไม่ต่อคิวเพิ่ม (กันกล้องหน่วงและกันรัวต่อหลังปล่อยปุ่ม)
+            if (TouchSimulator.pendingCount() > MAX_PENDING) {
+                handler.postAtTime(downRunnable, start + Math.max(MIN_INTERVAL_MS, interval));
+                return;
+            }
+
             token = TouchSimulator.simulateDown(pointerId, Math.round(x), Math.round(y));
             isDown = token != 0;
 
-            long interval = intervalMs;
             long press = Math.min(pressMs, Math.max(MIN_PRESS_MS, interval - 1L));
             handler.postAtTime(upRunnable, start + press);
             // เก็บเวลาเริ่มรอบไว้คำนวณรอบถัดไปให้จังหวะนิ่ง ไม่เพี้ยนสะสม
