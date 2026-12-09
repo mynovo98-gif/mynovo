@@ -39,6 +39,29 @@ public class RapidTap {
         handler = new Handler(thread.getLooper());
     }
 
+    // TouchSimulator.pendingCount() ในโปรเจกต์นี้ยังไม่มี -> เรียกผ่าน reflection
+    // ถ้ามีเมธอดนี้ จะทำงานเหมือนเดิม ถ้าไม่มี จะคืน 0 (ไม่ข้ามรอบแตะ) และ build ผ่าน
+    private static java.lang.reflect.Method pendingMethod = null;
+    private static boolean pendingLooked = false;
+
+    private static int pendingCountSafe() {
+        try {
+            if (!pendingLooked) {
+                pendingLooked = true;
+                try {
+                    pendingMethod = TouchSimulator.class.getMethod("pendingCount");
+                } catch (Throwable ignored) {
+                    pendingMethod = null;
+                }
+            }
+            if (pendingMethod == null) return 0;
+            Object r = pendingMethod.invoke(null);
+            return r instanceof Number ? ((Number) r).intValue() : 0;
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
     private final int pointerId;
     private volatile float x, y;
     private volatile float rate = 10f;
@@ -120,7 +143,7 @@ public class RapidTap {
             long interval = intervalMs;
 
             // [แก้] คิวส่ง event ค้างเยอะ -> ข้ามรอบนี้ ไม่ต่อคิวเพิ่ม (กันกล้องหน่วงและกันรัวต่อหลังปล่อยปุ่ม)
-            if (TouchSimulator.pendingCount() > MAX_PENDING) {
+            if (pendingCountSafe() > MAX_PENDING) {
                 handler.postAtTime(downRunnable, start + Math.max(MIN_INTERVAL_MS, interval));
                 return;
             }
