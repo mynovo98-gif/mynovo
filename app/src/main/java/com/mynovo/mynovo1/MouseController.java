@@ -128,8 +128,8 @@ public class MouseController {
 
     // ===== ตัวกรองสัญญาณเมาส์ (โหมดมุมมองเท่านั้น) =====
     private volatile boolean filterEnabled = true;
-    private volatile float filterSmooth = 0.35f;
-    private volatile float filterDeadzonePx = 0.5f;
+    private volatile float filterSmooth = 0.05f;
+    private volatile float filterDeadzonePx = 0.0f;
 
     private static final float FILTER_FAST_SPEED = 0.6f;
     private static final float FILTER_SPIKE_RATIO = 6f;
