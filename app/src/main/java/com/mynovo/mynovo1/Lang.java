@@ -218,5 +218,125 @@ public final class Lang {
         e("Close app", "ปิดแอป", "Fechar app");
         e("Blue Mouse Pro is running", "Blue Mouse Pro กำลังทำงาน", "Blue Mouse Pro em execução");
         e("Keymapper is ready", "พร้อมใช้งานคีย์แมปเปอร์", "Keymapper pronto");
+
+        // =====================================================================
+        // ========== หน้าหลักของแอป (MainActivity + แถบเมนูล่าง) ==========
+        // =====================================================================
+
+        // ---------- แถบเมนูล่าง ----------
+        e("Start Game", "เริ่มเกม", "Iniciar jogo");
+        e("Account", "บัญชี", "Conta");
+        e("Activation", "แอคติเวท", "Ativação");
+        e("Settings", "ตั้งค่า", "Configurações");
+
+        // ---------- สถานะ Shizuku / Activation ----------
+        e("Shizuku Connected Successfully!", "เชื่อมต่อ Shizuku สำเร็จ!", "Shizuku conectado com sucesso!");
+        e("Shizuku Permission Denied", "ไม่ได้รับสิทธิ์ Shizuku", "Permissão do Shizuku negada");
+        e("Status: Activated & Ready (Command Active)", "สถานะ: เปิดใช้งานแล้วและพร้อมใช้ (Command ทำงานอยู่)", "Status: Ativado e pronto (Command ativo)");
+        e("Status: Activated & Ready (Shizuku Active)", "สถานะ: เปิดใช้งานแล้วและพร้อมใช้ (Shizuku ทำงานอยู่)", "Status: Ativado e pronto (Shizuku ativo)");
+        e("Status: Not Activated (Tap to Activate)", "สถานะ: ยังไม่ได้เปิดใช้งาน (แตะเพื่อเปิดใช้งาน)", "Status: Não ativado (toque para ativar)");
+        e("Status: Checking...", "สถานะ: กำลังตรวจสอบ...", "Status: Verificando...");
+
+        // ---------- หน้าเริ่มเกม ----------
+        e("Activation Center", "ศูนย์แอคติเวท", "Central de ativação");
+        e("Available peripherals", "อุปกรณ์ต่อพ่วงที่ใช้ได้", "Periféricos disponíveis");
+        e("My game", "เกมของฉัน", "Meus jogos");
+        e("＋ Add Game (Max 5)", "＋ เพิ่มเกม (สูงสุด 5)", "＋ Adicionar jogo (máx. 5)");
+        e("Maximum 5 games allowed", "เพิ่มได้สูงสุด 5 เกม", "Máximo de 5 jogos");
+        e("• No peripherals connected", "• ไม่มีอุปกรณ์ต่อพ่วงที่เชื่อมต่อ", "• Nenhum periférico conectado");
+        e("Game removed", "ลบเกมแล้ว", "Jogo removido");
+        e("Please activate the Shizuku system before entering the game!", "กรุณาแอคติเวทระบบ Shizuku ก่อนเข้าเกม!", "Ative o sistema Shizuku antes de entrar no jogo!");
+        e("No apps found", "ไม่พบแอป", "Nenhum app encontrado");
+        e("🎮 Select Game or App (Max 5)", "🎮 เลือกเกมหรือแอป (สูงสุด 5)", "🎮 Selecione jogo ou app (máx. 5)");
+        e("🔍 Search app...", "🔍 ค้นหาแอป...", "🔍 Buscar app...");
+        e("Game already added", "เพิ่มเกมนี้ไปแล้ว", "Jogo já adicionado");
+        e("Added: ", "เพิ่มแล้ว: ", "Adicionado: ");
+        e("Error loading apps: ", "โหลดแอปไม่สำเร็จ: ", "Erro ao carregar apps: ");
+
+        // ---------- หน้า Account ----------
+        e("Account & Cloud Sync", "บัญชี & ซิงค์คลาวด์", "Conta e sincronização na nuvem");
+        e("Email", "อีเมล", "E-mail");
+        e("Password (min 6)", "รหัสผ่าน (อย่างน้อย 6 ตัว)", "Senha (mín. 6)");
+        t("เข้าสู่ระบบ", "Log in", "Entrar");
+        t("สร้างแอคเคาท์", "Create account", "Criar conta");
+        t("กรอกอีเมลและรหัสผ่านก่อน", "Enter your email and password first", "Digite seu e-mail e senha primeiro");
+        t("กรอกอีเมล และรหัสผ่านอย่างน้อย 6 ตัว", "Enter an email and a password of at least 6 characters", "Digite um e-mail e uma senha com pelo menos 6 caracteres");
+        t("Login สำเร็จ", "Login successful", "Login realizado com sucesso");
+        t("สมัครสำเร็จ", "Registration successful", "Cadastro realizado com sucesso");
+        e("Login failed", "เข้าสู่ระบบไม่สำเร็จ", "Falha no login");
+        e("Register failed", "สมัครไม่สำเร็จ", "Falha no cadastro");
+        t("รีเซ็ตรหัส/เปลี่ยนรหัส", "Reset / change password", "Redefinir / alterar senha");
+        t("กรอกอีเมลก่อน", "Enter your email first", "Digite seu e-mail primeiro");
+        t("ส่งลิงก์รีเซ็ตรหัสผ่านแล้ว", "Password reset link sent", "Link de redefinição de senha enviado");
+        t("ส่งไม่สำเร็จ", "Failed to send", "Falha ao enviar");
+        e("Signed in", "เข้าสู่ระบบแล้ว", "Conectado");
+        e("(no email)", "(ไม่มีอีเมล)", "(sem e-mail)");
+        e("LOGOUT", "ออกจากระบบ", "SAIR");
+        e("Logged out", "ออกจากระบบแล้ว", "Sessão encerrada");
+
+        // ---------- Terminal ----------
+        e("Terminal (Shizuku)", "เทอร์มินัล (Shizuku)", "Terminal (Shizuku)");
+        e("Ready for commands... (start Shizuku Service + grant permission first)", "พร้อมรับคำสั่ง... (รัน Shizuku Service + ขอสิทธิ์ก่อนใช้งาน)", "Pronto para comandos... (inicie o Shizuku Service e conceda a permissão primeiro)");
+        e("Type a shell command e.g. ls, pwd, dumpsys ...", "พิมพ์คำสั่ง shell เช่น ls, pwd, dumpsys ...", "Digite um comando shell, ex.: ls, pwd, dumpsys ...");
+        e("Copied", "คัดลอกแล้ว", "Copiado");
+        e("Unavailable. Start the Shizuku Service and grant permission first (see Activation)", "ใช้งานไม่ได้ กรุณาเปิด Shizuku Service และขอสิทธิ์ก่อน (ดูที่ Activation)", "Indisponível. Inicie o Shizuku Service e conceda a permissão primeiro (veja Ativação)");
+        e("(no output)", "(ไม่มีผลลัพธ์)", "(sem saída)");
+        e("[16:9] adjusting screen ratio...", "[16:9] ปรับสัดส่วนจอ...", "[16:9] ajustando proporção da tela...");
+        e("Original screen size restored", "คืนขนาดจอเดิมแล้ว", "Tamanho original da tela restaurado");
+        e("Cannot read the screen size", "อ่านขนาดจอไม่ได้", "Não foi possível ler o tamanho da tela");
+        e("This screen is already 16:9 or wider (", "จอนี้เป็น 16:9 หรือกว้างกว่าอยู่แล้ว (", "Esta tela já é 16:9 ou mais larga (");
+        e(") no adjustment needed", ") ไม่ต้องปรับ", ") não precisa ajustar");
+        e("16:9 set (", "ตั้ง 16:9 แล้ว (", "16:9 definido (");
+        e("If the screen looks odd, press RESET to restore the original", "ถ้าจอแปลก กดปุ่ม RESET เพื่อคืนค่าเดิม", "Se a tela ficar estranha, pressione RESET para restaurar o original");
+
+        // ---------- เลือกวิธี Activation ----------
+        e("Please select the activation method.", "กรุณาเลือกวิธีแอคติเวท", "Selecione o método de ativação.");
+        e("Shizuku Activation", "แอคติเวทด้วย Shizuku", "Ativação via Shizuku");
+        e("Wireless Activation (ADB)", "แอคติเวทไร้สาย (ADB)", "Ativação sem fio (ADB)");
+        e("Wired / Computer Activation", "แอคติเวทผ่านสาย / คอมพิวเตอร์", "Ativação por cabo / computador");
+        e("Quick Activation (Command)", "แอคติเวทด่วน (Command)", "Ativação rápida (Command)");
+
+        // ---------- Shizuku dialog ----------
+        e("1. Start Shizuku service", "1. เปิดบริการ Shizuku", "1. Iniciar o serviço Shizuku");
+        e("2. Grant permission to use Shizuku", "2. ให้สิทธิ์ใช้งาน Shizuku", "2. Conceder permissão para usar o Shizuku");
+        e("3. Tap to Activate", "3. แตะเพื่อแอคติเวท", "3. Toque para ativar");
+        e("READY", "พร้อม", "PRONTO");
+        e("ACTIVATE", "แอคติเวท", "ATIVAR");
+        e("RUN / ALLOW", "รัน / อนุญาต", "EXECUTAR / PERMITIR");
+        e("Open Start in the Shizuku app, then come back to this page", "ไปเปิด Start ในแอป Shizuku แล้วกดกลับมาหน้านี้", "Abra Start no app Shizuku e volte para esta página");
+        e("Shizuku app not found on this device", "ไม่พบแอป Shizuku ในเครื่อง", "App Shizuku não encontrado neste dispositivo");
+        e("Please open the Shizuku app yourself", "กรุณาเปิดแอป Shizuku ด้วยตัวเอง", "Abra o app Shizuku manualmente");
+        e("Tap 'Allow' in the Shizuku window", "กรุณากด 'อนุญาต (Allow)' ในหน้าต่าง Shizuku", "Toque em 'Permitir' na janela do Shizuku");
+        e("Start the Shizuku Service in step 1 first", "กรุณาเปิด Shizuku Service ในข้อ 1 ก่อน", "Inicie o Shizuku Service no passo 1 primeiro");
+        e("Error requesting permission", "เกิดข้อผิดพลาดในการขอสิทธิ์", "Erro ao solicitar a permissão");
+        e("Activation Successful!", "แอคติเวทสำเร็จ!", "Ativação concluída!");
+        e("An error occurred", "เกิดข้อผิดพลาด", "Ocorreu um erro");
+
+        // ---------- Wired / PC dialog ----------
+        e("1. Connect device via USB\n2. Enable USB Debugging\n3. Run PC activation command\n\nStatus:",
+                "1. เชื่อมต่ออุปกรณ์ผ่าน USB\n2. เปิด USB Debugging\n3. รันคำสั่งแอคติเวทบนคอมพิวเตอร์\n\nสถานะ:",
+                "1. Conecte o dispositivo via USB\n2. Ative a Depuração USB\n3. Execute o comando de ativação no PC\n\nStatus:");
+        e(" [ ✅ Connected ]", " [ ✅ เชื่อมต่อแล้ว ]", " [ ✅ Conectado ]");
+        e(" [ ❌ Not Connected ]", " [ ❌ ยังไม่เชื่อมต่อ ]", " [ ❌ Não conectado ]");
+        e("Connection Successful!", "เชื่อมต่อสำเร็จ!", "Conexão bem-sucedida!");
+        e("Connection not found", "ไม่พบการเชื่อมต่อ", "Conexão não encontrada");
+
+        // ---------- Deactivation ----------
+        e("Activation Status", "สถานะแอคติเวท", "Status da ativação");
+        e("Current Status: Activated & Ready (Command Active)", "สถานะปัจจุบัน: เปิดใช้งานแล้วและพร้อมใช้ (Command ทำงานอยู่)", "Status atual: Ativado e pronto (Command ativo)");
+        e("Current Status: Activated & Ready (Shizuku Active)", "สถานะปัจจุบัน: เปิดใช้งานแล้วและพร้อมใช้ (Shizuku ทำงานอยู่)", "Status atual: Ativado e pronto (Shizuku ativo)");
+        e("Refresh Status", "รีเฟรชสถานะ", "Atualizar status");
+        e("Status Refreshed", "รีเฟรชสถานะแล้ว", "Status atualizado");
+        e("Deactivate", "ปิดการแอคติเวท", "Desativar");
+        e("Failed to stop the server, try running the activate command again", "ปิด server ไม่สำเร็จ ลองรันคำสั่ง activate ใหม่อีกครั้ง", "Falha ao parar o servidor, tente executar o comando de ativação novamente");
+        e("A connection is still active", "ยังมีทางเชื่อมที่ทำงานอยู่", "Ainda há uma conexão ativa");
+        e("Deactivated", "ปิดการแอคติเวทแล้ว", "Desativado");
+
+        // ---------- เปิดเกม ----------
+        e("Please enable the 'Display over other apps' permission before entering the game", "กรุณาเปิดสิทธิ์ 'ปรากฏด้านบนสุด' ก่อนเข้าเกม", "Ative a permissão 'Sobrepor a outros apps' antes de entrar no jogo");
+        e("Please enable 'Usage access' permission for the Blue Mouse Pro app", "กรุณาเปิดสิทธิ์ 'การเข้าถึงข้อมูลการใช้งาน' ให้แอป Blue Mouse Pro ด้วยครับ", "Ative a permissão 'Acesso ao uso' para o app Blue Mouse Pro");
+        e("Cannot launch this app", "เปิดแอปนี้ไม่ได้", "Não foi possível abrir este app");
+        e("Welcome to Blue Mouse Pro", "ยินดีต้อนรับสู่ Blue Mouse Pro", "Bem-vindo ao Blue Mouse Pro");
+        e("Error launching app", "เปิดแอปไม่สำเร็จ", "Erro ao abrir o app");
     }
 }
