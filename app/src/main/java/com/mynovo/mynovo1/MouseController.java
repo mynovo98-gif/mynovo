@@ -131,7 +131,7 @@ public class MouseController {
     private volatile float filterSmooth = 0.05f;
     private volatile float filterDeadzonePx = 0.0f;
 
-    private static final float FILTER_FAST_SPEED = 0.6f;
+    private static final float FILTER_FAST_SPEED = 0.02f;
     private static final float FILTER_SPIKE_RATIO = 6f;
     private static final float FILTER_SPIKE_MIN_PX = 120f;
     private static final float FILTER_RESET_GAP_MS = 120f;
