@@ -84,6 +84,9 @@ public class MainActivity extends AppCompatActivity {
     // ปุ่มที่เด้งขึ้นมาเหนือปุ่มในแถบเมนูล่าง (ตอนนี้คือปุ่มรูปปากกา)
     private ImageView cButton;
 
+    // ปุ่มรูปเคอร์เซอร์ (res/drawable/btn_click.png) ที่เด้งขึ้นมาข้างๆ ปุ่มปากกา
+    private ImageView cButton2;
+
     // wizard Wireless activation (ใช้ WirelessAdbWizardManager ภายใน)
     private WirelessActivationDialog wirelessDialog;
 
@@ -118,9 +121,9 @@ public class MainActivity extends AppCompatActivity {
                 checkRealActivationStatus();
                 refreshCurrentDialog();
                 if (grantResult == PackageManager.PERMISSION_GRANTED) {
-                    Toast.makeText(MainActivity.this, "✅ Shizuku Connected Successfully!", Toast.LENGTH_LONG).show();
+                    Toast.makeText(MainActivity.this, "✅ " + Lang.tr("Shizuku Connected Successfully!"), Toast.LENGTH_LONG).show();
                 } else {
-                    Toast.makeText(MainActivity.this, "❌ Shizuku Permission Denied", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(MainActivity.this, "❌ " + Lang.tr("Shizuku Permission Denied"), Toast.LENGTH_SHORT).show();
                 }
             });
         }
@@ -129,6 +132,10 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        // [ภาษา] โหลดภาษาที่ผู้ใช้เลือกไว้ (ค่าเริ่มต้น = ไทย)
+        Lang.init(this);
+
         setContentView(R.layout.activity_main);
 
         // ให้ client ของ shell server (Quick Activation) รู้จัก context
@@ -146,15 +153,34 @@ public class MainActivity extends AppCompatActivity {
         navActivation = findViewById(R.id.navActivation);
         navSettings = findViewById(R.id.navSettings);
 
+        // [ภาษา] ตั้งชื่อแท็บแถบเมนูล่างตามภาษาที่เลือก
+        applyNavLabels();
+
         loadStartGameView();
 
         navStartGame.setOnClickListener(v -> loadStartGameView());
         navAccount.setOnClickListener(v -> loadAccountView());
-        navActivation.setOnClickListener(v -> handleActivationClick());
+        // [VIP] แท็บนี้เดิมคือ Activation ตอนนี้เปิดหน้า VIP (ระบบ Activation ยังเข้าได้จากการ์ดในหน้าเริ่มเกม)
+        navActivation.setOnClickListener(v -> loadVipView());
         navSettings.setOnClickListener(v -> loadSettingsView());
 
         // ปุ่มกลางแถบเมนูล่าง
         addCenterPenButton();
+    }
+
+    // ตั้งข้อความแท็บแถบเมนูล่างตามภาษา (ข้อความอยู่ใน activity_main.xml เป็นค่าเริ่มต้น แล้วเขียนทับด้วยโค้ดนี้)
+    private void applyNavLabels() {
+        setNavText(R.id.tvNavStartGame, "Start Game");
+        setNavText(R.id.tvNavAccount, "Account");
+        setNavText(R.id.tvNavActivation, "VIP"); // [VIP] เปลี่ยนจาก "Activation"
+        setNavText(R.id.tvNavSettings, "Settings");
+    }
+
+    private void setNavText(int viewId, String key) {
+        try {
+            TextView tv = findViewById(viewId);
+            if (tv != null) tv.setText(Lang.tr(key));
+        } catch (Exception ignored) {}
     }
 
     @Override
@@ -251,13 +277,13 @@ public class MainActivity extends AppCompatActivity {
         if (tvActivationStatus != null) {
             if (active) {
                 if (isShellServerActive()) {
-                    tvActivationStatus.setText("Status: Activated & Ready (Command Active)");
+                    tvActivationStatus.setText(Lang.tr("Status: Activated & Ready (Command Active)"));
                 } else {
-                    tvActivationStatus.setText("Status: Activated & Ready (Shizuku Active)");
+                    tvActivationStatus.setText(Lang.tr("Status: Activated & Ready (Shizuku Active)"));
                 }
                 tvActivationStatus.setTextColor(Color.parseColor("#50FA7B"));
             } else {
-                tvActivationStatus.setText("Status: Not Activated (Tap to Activate)");
+                tvActivationStatus.setText(Lang.tr("Status: Not Activated (Tap to Activate)"));
                 tvActivationStatus.setTextColor(Color.parseColor("#FF5555"));
             }
         }
@@ -285,14 +311,14 @@ public class MainActivity extends AppCompatActivity {
         btnCardActivation.setFocusable(true);
 
         TextView tvActTitle = new TextView(this);
-        tvActTitle.setText("Activation Center");
+        tvActTitle.setText(Lang.tr("Activation Center"));
         tvActTitle.setTextColor(Color.WHITE);
         tvActTitle.setTextSize(13f);
         tvActTitle.setTypeface(null, android.graphics.Typeface.BOLD);
         btnCardActivation.addView(tvActTitle);
 
         tvActivationStatus = new TextView(this);
-        tvActivationStatus.setText("Status: Checking...");
+        tvActivationStatus.setText(Lang.tr("Status: Checking..."));
         tvActivationStatus.setTextSize(11f);
         tvActivationStatus.setPadding(0, 6, 0, 0);
         btnCardActivation.addView(tvActivationStatus);
@@ -306,7 +332,7 @@ public class MainActivity extends AppCompatActivity {
         peripheralCard.setLayoutParams(cardParams);
 
         TextView tvPeriTitle = new TextView(this);
-        tvPeriTitle.setText("Available peripherals");
+        tvPeriTitle.setText(Lang.tr("Available peripherals"));
         tvPeriTitle.setTextColor(Color.parseColor("#8BE9FD"));
         tvPeriTitle.setTextSize(14f);
         tvPeriTitle.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -318,7 +344,7 @@ public class MainActivity extends AppCompatActivity {
         peripheralCard.addView(layoutPeripheralsContainer);
 
         TextView tvMyGameHeader = new TextView(this);
-        tvMyGameHeader.setText("My game");
+        tvMyGameHeader.setText(Lang.tr("My game"));
         tvMyGameHeader.setTextColor(Color.parseColor("#8BE9FD"));
         tvMyGameHeader.setTextSize(14f);
         tvMyGameHeader.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -334,7 +360,7 @@ public class MainActivity extends AppCompatActivity {
         btnAddApp.setFocusable(true);
 
         TextView tvAddText = new TextView(this);
-        tvAddText.setText("＋ Add Game (Max 5)");
+        tvAddText.setText(Lang.tr("＋ Add Game (Max 5)"));
         tvAddText.setTextColor(Color.parseColor("#8BE9FD"));
         tvAddText.setTextSize(13f);
         tvAddText.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -342,7 +368,7 @@ public class MainActivity extends AppCompatActivity {
 
         btnAddApp.setOnClickListener(v -> {
             if (savedGamesList.size() >= 5) {
-                Toast.makeText(this, "Maximum 5 games allowed", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Lang.tr("Maximum 5 games allowed"), Toast.LENGTH_SHORT).show();
                 return;
             }
             showAppSelectionDialog();
@@ -506,7 +532,7 @@ public class MainActivity extends AppCompatActivity {
         layout.setPadding(40, 32, 40, 32);
 
         TextView tvTitle = new TextView(this);
-        tvTitle.setText("Account & Cloud Sync");
+        tvTitle.setText(Lang.tr("Account & Cloud Sync"));
         tvTitle.setTextColor(Color.parseColor("#8BE9FD"));
         tvTitle.setTextSize(18f);
         tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -514,55 +540,55 @@ public class MainActivity extends AppCompatActivity {
         tvTitle.setPadding(0, 0, 0, 24);
         layout.addView(tvTitle);
 
-        final EditText etEmail = makeAccountInput("Email", false);
-        final EditText etPass = makeAccountInput("Password (min 6)", true);
+        final EditText etEmail = makeAccountInput(Lang.tr("Email"), false);
+        final EditText etPass = makeAccountInput(Lang.tr("Password (min 6)"), true);
         layout.addView(etEmail);
         layout.addView(etPass);
 
-        layout.addView(makeAccountButton("เข้าสู่ระบบ", "#BD93F9", v -> {
+        layout.addView(makeAccountButton(Lang.tr("เข้าสู่ระบบ"), "#BD93F9", v -> {
             String email = etEmail.getText().toString().trim();
             String pass = etPass.getText().toString();
             if (email.isEmpty() || pass.isEmpty()) {
-                Toast.makeText(this, "กรอกอีเมลและรหัสผ่านก่อน", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Lang.tr("กรอกอีเมลและรหัสผ่านก่อน"), Toast.LENGTH_SHORT).show();
                 return;
             }
             FirebaseAuth.getInstance().signInWithEmailAndPassword(email, pass)
                     .addOnCompleteListener(task -> {
                         if (isFinishing()) return;
                         if (task.isSuccessful()) {
-                            Toast.makeText(this, "✅ Login สำเร็จ", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, "✅ " + Lang.tr("Login สำเร็จ"), Toast.LENGTH_SHORT).show();
                             loadAccountView();
                         } else {
                             Toast.makeText(this, "❌ " + (task.getException() != null
-                                    ? task.getException().getMessage() : "Login failed"),
+                                    ? task.getException().getMessage() : Lang.tr("Login failed")),
                                     Toast.LENGTH_LONG).show();
                         }
                     });
         }));
 
-        layout.addView(makeAccountButton("สร้างแอคเคาท์", "#282C34", v -> {
+        layout.addView(makeAccountButton(Lang.tr("สร้างแอคเคาท์"), "#282C34", v -> {
             String email = etEmail.getText().toString().trim();
             String pass = etPass.getText().toString();
             if (email.isEmpty() || pass.length() < 6) {
-                Toast.makeText(this, "กรอกอีเมล และรหัสผ่านอย่างน้อย 6 ตัว", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Lang.tr("กรอกอีเมล และรหัสผ่านอย่างน้อย 6 ตัว"), Toast.LENGTH_SHORT).show();
                 return;
             }
             FirebaseAuth.getInstance().createUserWithEmailAndPassword(email, pass)
                     .addOnCompleteListener(task -> {
                         if (isFinishing()) return;
                         if (task.isSuccessful()) {
-                            Toast.makeText(this, "✅ สมัครสำเร็จ", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, "✅ " + Lang.tr("สมัครสำเร็จ"), Toast.LENGTH_SHORT).show();
                             loadAccountView();
                         } else {
                             Toast.makeText(this, "❌ " + (task.getException() != null
-                                    ? task.getException().getMessage() : "Register failed"),
+                                    ? task.getException().getMessage() : Lang.tr("Register failed")),
                                     Toast.LENGTH_LONG).show();
                         }
                     });
         }));
 
         TextView tvForgot = new TextView(this);
-        tvForgot.setText("รีเซ็ตรหัส/เปลี่ยนรหัส");
+        tvForgot.setText(Lang.tr("รีเซ็ตรหัส/เปลี่ยนรหัส"));
         tvForgot.setTextColor(Color.parseColor("#8BE9FD"));
         tvForgot.setTextSize(12f);
         tvForgot.setGravity(Gravity.CENTER);
@@ -570,15 +596,15 @@ public class MainActivity extends AppCompatActivity {
         tvForgot.setOnClickListener(v -> {
             String email = etEmail.getText().toString().trim();
             if (email.isEmpty()) {
-                Toast.makeText(this, "กรอกอีเมลก่อน", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Lang.tr("กรอกอีเมลก่อน"), Toast.LENGTH_SHORT).show();
                 return;
             }
             FirebaseAuth.getInstance().sendPasswordResetEmail(email)
                     .addOnCompleteListener(task -> {
                         if (isFinishing()) return;
                         Toast.makeText(this, task.isSuccessful()
-                                ? "ส่งลิงก์รีเซ็ตรหัสผ่านแล้ว✅️"
-                                : "❌ ส่งไม่สำเร็จ", Toast.LENGTH_LONG).show();
+                                ? Lang.tr("ส่งลิงก์รีเซ็ตรหัสผ่านแล้ว") + " ✅"
+                                : "❌ " + Lang.tr("ส่งไม่สำเร็จ"), Toast.LENGTH_LONG).show();
                     });
         });
         layout.addView(tvForgot);
@@ -595,7 +621,7 @@ public class MainActivity extends AppCompatActivity {
         layout.setPadding(40, 32, 40, 32);
 
         TextView tvTitle = new TextView(this);
-        tvTitle.setText("Signed in");
+        tvTitle.setText(Lang.tr("Signed in"));
         tvTitle.setTextColor(Color.parseColor("#50FA7B"));
         tvTitle.setTextSize(18f);
         tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -603,18 +629,83 @@ public class MainActivity extends AppCompatActivity {
         layout.addView(tvTitle);
 
         TextView tvEmail = new TextView(this);
-        tvEmail.setText(user.getEmail() != null ? user.getEmail() : "(no email)");
+        tvEmail.setText(user.getEmail() != null ? user.getEmail() : Lang.tr("(no email)"));
         tvEmail.setTextColor(Color.WHITE);
         tvEmail.setTextSize(14f);
         tvEmail.setGravity(Gravity.CENTER);
         tvEmail.setPadding(0, 12, 0, 24);
         layout.addView(tvEmail);
 
-        layout.addView(makeAccountButton("LOGOUT", "#FF5555", v -> {
+        layout.addView(makeAccountButton(Lang.tr("LOGOUT"), "#FF5555", v -> {
             FirebaseAuth.getInstance().signOut();
-            Toast.makeText(this, "Logged out", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, Lang.tr("Logged out"), Toast.LENGTH_SHORT).show();
             loadAccountView();
         }));
+
+        fragmentContainer.removeAllViews();
+        fragmentContainer.addView(layout);
+    }
+
+    // ===================== ระบบ VIP (แทนแท็บ Activation เดิม) =====================
+    // เช็กสถานะจาก Firestore: คอลเลกชัน "vip" เอกสารชื่อ = uid ของผู้ใช้ มีฟิลด์ expiresAt (Timestamp)
+    // ต้องมี dependency com.google.firebase:firebase-firestore ใน build.gradle
+    // และตั้ง Firestore Rules ให้ผู้ใช้อ่านเอกสารตัวเองได้อย่างเดียว ห้ามเขียนจากแอป
+    private void loadVipView() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setGravity(Gravity.CENTER);
+        layout.setPadding(40, 32, 40, 32);
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText("👑 VIP");
+        tvTitle.setTextColor(Color.parseColor("#F1FA8C"));
+        tvTitle.setTextSize(20f);
+        tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+        tvTitle.setGravity(Gravity.CENTER);
+        tvTitle.setPadding(0, 0, 0, 16);
+        layout.addView(tvTitle);
+
+        final TextView tvStatus = new TextView(this);
+        tvStatus.setTextSize(14f);
+        tvStatus.setGravity(Gravity.CENTER);
+        layout.addView(tvStatus);
+
+        FirebaseUser user = null;
+        try { user = FirebaseAuth.getInstance().getCurrentUser(); } catch (Exception ignored) {}
+
+        if (user == null) {
+            tvStatus.setText("กรุณาเข้าสู่ระบบก่อนใช้งาน VIP");
+            tvStatus.setTextColor(Color.parseColor("#FF5555"));
+            layout.addView(makeAccountButton("ไปหน้าเข้าสู่ระบบ", "#BD93F9", v -> loadAccountView()));
+        } else {
+            tvStatus.setText("กำลังตรวจสอบสถานะ...");
+            tvStatus.setTextColor(Color.WHITE);
+
+            try {
+                com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                        .collection("vip").document(user.getUid()).get()
+                        .addOnCompleteListener(task -> {
+                            if (isFinishing()) return;
+                            boolean vip = false;
+                            java.util.Date exp = null;
+                            if (task.isSuccessful() && task.getResult() != null
+                                    && task.getResult().getTimestamp("expiresAt") != null) {
+                                exp = task.getResult().getTimestamp("expiresAt").toDate();
+                                vip = exp.after(new java.util.Date());
+                            }
+                            if (vip) {
+                                tvStatus.setText("✅ VIP ใช้งานได้ถึง " + exp);
+                                tvStatus.setTextColor(Color.parseColor("#50FA7B"));
+                            } else {
+                                tvStatus.setText("ยังไม่ได้เป็น VIP หรือหมดอายุแล้ว");
+                                tvStatus.setTextColor(Color.parseColor("#FF5555"));
+                            }
+                        });
+            } catch (Exception e) {
+                tvStatus.setText("ตรวจสอบสถานะไม่สำเร็จ");
+                tvStatus.setTextColor(Color.parseColor("#FF5555"));
+            }
+        }
 
         fragmentContainer.removeAllViews();
         fragmentContainer.addView(layout);
@@ -656,22 +747,81 @@ public class MainActivity extends AppCompatActivity {
         return btn;
     }
 
+    // ===================== หน้าตั้งค่าแอป (มีตัวเลือกเปลี่ยนภาษา) =====================
+    // ภาษาที่เลือกเก็บถาวรผ่าน Lang.set() (SharedPreferences "MynovoCore" คีย์ "lang")
     private void loadSettingsView() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setGravity(Gravity.CENTER);
-        layout.setPadding(32, 32, 32, 32);
-        TextView tv = new TextView(this);
-        tv.setText("Application Settings\nComing Soon...");
-        tv.setTextColor(Color.WHITE);
-        tv.setTextSize(16f);
-        tv.setGravity(Gravity.CENTER);
-        layout.addView(tv);
+        layout.setPadding(40, 32, 40, 32);
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText(Lang.tr("System Settings"));
+        tvTitle.setTextColor(Color.parseColor("#8BE9FD"));
+        tvTitle.setTextSize(18f);
+        tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+        tvTitle.setGravity(Gravity.CENTER);
+        tvTitle.setPadding(0, 0, 0, 24);
+        layout.addView(tvTitle);
+
+        // การ์ดภาษา
+        LinearLayout langCard = new LinearLayout(this);
+        langCard.setOrientation(LinearLayout.VERTICAL);
+        langCard.setBackgroundColor(Color.parseColor("#1E2230"));
+        langCard.setPadding(24, 20, 24, 20);
+        LinearLayout.LayoutParams langCardParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        langCard.setLayoutParams(langCardParams);
+
+        TextView tvLangLabel = new TextView(this);
+        tvLangLabel.setText("🌐 " + Lang.tr("Language"));
+        tvLangLabel.setTextColor(Color.WHITE);
+        tvLangLabel.setTextSize(14f);
+        tvLangLabel.setTypeface(null, android.graphics.Typeface.BOLD);
+        tvLangLabel.setPadding(0, 0, 0, 12);
+        langCard.addView(tvLangLabel);
+
+        final String current = Lang.code();
+        for (int i = 0; i < Lang.CODES.length; i++) {
+            final String code = Lang.CODES[i];
+            final String name = Lang.NAMES[i];
+            final boolean selected = code.equals(current);
+
+            TextView btn = new TextView(this);
+            btn.setText((selected ? "✓  " : "      ") + name);
+            btn.setTextColor(selected ? Color.parseColor("#0F111A") : Color.WHITE);
+            btn.setTextSize(13f);
+            btn.setTypeface(null, android.graphics.Typeface.BOLD);
+            btn.setGravity(Gravity.CENTER_VERTICAL);
+            btn.setPadding(24, 20, 24, 20);
+            btn.setBackgroundColor(Color.parseColor(selected ? "#50FA7B" : "#282C34"));
+            btn.setClickable(true);
+            btn.setFocusable(true);
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            bp.setMargins(0, 8, 0, 8);
+            btn.setLayoutParams(bp);
+
+            btn.setOnClickListener(v -> {
+                if (code.equals(Lang.code())) return;
+                Lang.set(MainActivity.this, code);
+                Toast.makeText(MainActivity.this, "✅ " + name, Toast.LENGTH_SHORT).show();
+                applyNavLabels();   // เปลี่ยนชื่อแท็บแถบเมนูล่างทันที
+                loadSettingsView(); // วาดหน้าตั้งค่าใหม่ด้วยภาษาที่เลือก
+            });
+            langCard.addView(btn);
+        }
+
+        layout.addView(langCard);
+
+        scroll.addView(layout);
         fragmentContainer.removeAllViews();
-        fragmentContainer.addView(layout);
+        fragmentContainer.addView(scroll);
     }
 
-    // ===== ปุ่มกลางแถบเมนูล่าง (แทรกระหว่าง Account กับ Activation) =====
+    // ===== ปุ่มกลางแถบเมนูล่าง (แทรกระหว่าง Account กับ Activation/VIP) =====
     // แทรกจากโค้ด ไม่ต้องแก้ activity_main.xml
     // สลับแล้ว: ปุ่มในแถบเมนู = รูปตัว C (res/drawable/btn_pen.png)
     //           ปุ่มที่เด้งขึ้นมา = รูปปากกา (res/drawable/ic_command_menu.png)
@@ -733,6 +883,9 @@ public class MainActivity extends AppCompatActivity {
         if (cButton != null && cButton.getParent() instanceof ViewGroup) {
             ((ViewGroup) cButton.getParent()).removeView(cButton);
         }
+        if (cButton2 != null && cButton2.getParent() instanceof ViewGroup) {
+            ((ViewGroup) cButton2.getParent()).removeView(cButton2);
+        }
     }
 
     private void showCButton(View pen) {
@@ -766,6 +919,26 @@ public class MainActivity extends AppCompatActivity {
         lp.leftMargin = cx - size / 2 + offsetX;
         lp.topMargin = cy - gap - size / 2;
         content.addView(cButton, lp);
+
+        // ปุ่มรูปเคอร์เซอร์ อยู่ข้างๆ (ขวา) ปุ่มปากกา
+        int spacing = Math.round(12 * d); // ระยะห่างระหว่างสองปุ่ม ปรับได้
+        cButton2 = new ImageView(this);
+        cButton2.setImageResource(R.drawable.btn_click);
+        cButton2.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        cButton2.setContentDescription("Click");
+        cButton2.setElevation(24 * d);
+        cButton2.setClickable(true);
+        cButton2.setOnClickListener(v -> {
+            hideCButton();
+            // TODO: ใส่ฟังก์ชันของปุ่มนี้ตรงนี้
+            Toast.makeText(MainActivity.this, "Click", Toast.LENGTH_SHORT).show();
+        });
+
+        FrameLayout.LayoutParams lp2 = new FrameLayout.LayoutParams(
+                size, size, Gravity.TOP | Gravity.START);
+        lp2.leftMargin = lp.leftMargin + size + spacing;
+        lp2.topMargin = lp.topMargin;
+        content.addView(cButton2, lp2);
     }
 
     // ===== Terminal: พิมพ์คำสั่ง shell เอง สั่งผ่าน Shizuku =====
@@ -799,7 +972,7 @@ public class MainActivity extends AppCompatActivity {
         headerRow.addView(btnCopy);
 
         TextView tvTitle = new TextView(this);
-        tvTitle.setText("Terminal (Shizuku)");
+        tvTitle.setText(Lang.tr("Terminal (Shizuku)"));
         tvTitle.setTextColor(Color.parseColor("#8BE9FD"));
         tvTitle.setTextSize(16f);
         tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -815,7 +988,8 @@ public class MainActivity extends AppCompatActivity {
         outputScroll.setBackgroundColor(Color.parseColor("#0F111A"));
         outputScroll.setPadding(16, 16, 16, 16);
 
-        final String readyText = "$ พร้อมรับคำสั่ง... (รัน Shizuku Service + ขอสิทธิ์ก่อนใช้งาน)\n";
+        final String readyText = "$ " + Lang.tr("Ready for commands... (start Shizuku Service + grant permission first)") + "\n";
+        final String unavailableText = Lang.tr("Unavailable. Start the Shizuku Service and grant permission first (see Activation)");
         final TextView tvOutput = new TextView(this);
         tvOutput.setText(readyText);
         tvOutput.setTextColor(Color.parseColor("#50FA7B"));
@@ -830,7 +1004,7 @@ public class MainActivity extends AppCompatActivity {
             if (cm != null) {
                 cm.setPrimaryClip(android.content.ClipData.newPlainText(
                         "terminal", tvOutput.getText().toString()));
-                Toast.makeText(this, "คัดลอกแล้ว", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Lang.tr("Copied"), Toast.LENGTH_SHORT).show();
             }
         });
 
@@ -855,7 +1029,7 @@ public class MainActivity extends AppCompatActivity {
         inputRow.setPadding(0, 12, 0, 0);
 
         final EditText etCommand = new EditText(this);
-        etCommand.setHint("พิมพ์คำสั่ง shell เช่น ls, pwd, dumpsys ...");
+        etCommand.setHint(Lang.tr("Type a shell command e.g. ls, pwd, dumpsys ..."));
         etCommand.setHintTextColor(Color.parseColor("#6272A4"));
         etCommand.setTextColor(Color.WHITE);
         etCommand.setTextSize(13f);
@@ -889,7 +1063,7 @@ public class MainActivity extends AppCompatActivity {
 
         AlertDialog.Builder builder = new AlertDialog.Builder(this);
         builder.setView(dialogScroll);
-        builder.setNegativeButton("Close", null);
+        builder.setNegativeButton(Lang.tr("Close"), null);
         AlertDialog dialog = builder.create();
         if (dialog.getWindow() != null) {
             dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.parseColor("#1E2230")));
@@ -911,9 +1085,9 @@ public class MainActivity extends AppCompatActivity {
                 String result = runShizukuShell(cmd);
                 runOnUiThread(() -> {
                     if (result == null) {
-                        tvOutput.append("ใช้งานไม่ได้ กรุณาเปิด Shizuku Service และขอสิทธิ์ก่อน (ดูที่ Activation)\n");
+                        tvOutput.append(unavailableText + "\n");
                     } else {
-                        tvOutput.append(result.isEmpty() ? "(ไม่มีผลลัพธ์)\n" : result);
+                        tvOutput.append(result.isEmpty() ? Lang.tr("(no output)") + "\n" : result);
                     }
                     outputScroll.post(() -> outputScroll.fullScroll(View.FOCUS_DOWN));
                     setViewsEnabled(lockables, true);
@@ -932,13 +1106,13 @@ public class MainActivity extends AppCompatActivity {
 
         // ปุ่ม 16:9
         btn169.setOnClickListener(v -> {
-            tvOutput.append("\n$ [16:9] ปรับสัดส่วนจอ...\n");
+            tvOutput.append("\n$ " + Lang.tr("[16:9] adjusting screen ratio...") + "\n");
             setViewsEnabled(lockables, false);
             new Thread(() -> {
                 String result = applyAspect169();
                 runOnUiThread(() -> {
                     if (result == null) {
-                        tvOutput.append("❌ ใช้งานไม่ได้ กรุณาเปิด Shizuku Service และขอสิทธิ์ก่อน (ดูที่ Activation)\n");
+                        tvOutput.append("❌ " + unavailableText + "\n");
                     } else {
                         tvOutput.append(result);
                     }
@@ -957,10 +1131,10 @@ public class MainActivity extends AppCompatActivity {
                 String now = (result == null) ? null : runShizukuShell("wm size");
                 runOnUiThread(() -> {
                     if (result == null) {
-                        tvOutput.append("❌ ใช้งานไม่ได้ กรุณาเปิด Shizuku Service และขอสิทธิ์ก่อน (ดูที่ Activation)\n");
+                        tvOutput.append("❌ " + unavailableText + "\n");
                     } else {
                         if (!result.trim().isEmpty()) tvOutput.append(result);
-                        tvOutput.append("↺ คืนขนาดจอเดิมแล้ว\n" + (now == null ? "" : now));
+                        tvOutput.append("↺ " + Lang.tr("Original screen size restored") + "\n" + (now == null ? "" : now));
                     }
                     outputScroll.post(() -> outputScroll.fullScroll(View.FOCUS_DOWN));
                     setViewsEnabled(lockables, true);
@@ -1016,7 +1190,7 @@ public class MainActivity extends AppCompatActivity {
 
         Matcher m = Pattern.compile("Physical size:\\s*(\\d+)x(\\d+)").matcher(sizeOut);
         if (!m.find()) {
-            return "อ่านขนาดจอไม่ได้\n" + sizeOut;
+            return Lang.tr("Cannot read the screen size") + "\n" + sizeOut;
         }
         int w = Integer.parseInt(m.group(1));
         int h = Integer.parseInt(m.group(2));
@@ -1027,7 +1201,7 @@ public class MainActivity extends AppCompatActivity {
         target = target - (target % 2); // ทำให้เป็นเลขคู่
 
         if (target >= longSide) {
-            return "จอนี้เป็น 16:9 หรือกว้างกว่าอยู่แล้ว (" + w + "x" + h + ") ไม่ต้องปรับ\n";
+            return Lang.tr("This screen is already 16:9 or wider (") + w + "x" + h + Lang.tr(") no adjustment needed") + "\n";
         }
 
         int nw, nh;
@@ -1047,9 +1221,9 @@ public class MainActivity extends AppCompatActivity {
         StringBuilder sb = new StringBuilder();
         sb.append("$ ").append(cmd).append("\n");
         if (!out.trim().isEmpty()) sb.append(out);
-        sb.append("ตั้ง 16:9 แล้ว (").append(nw).append("x").append(nh).append(")\n");
+        sb.append(Lang.tr("16:9 set (")).append(nw).append("x").append(nh).append(")\n");
         if (now != null) sb.append(now);
-        sb.append("ถ้าจอแปลก กดปุ่ม RESET เพื่อคืนค่าเดิม\n");
+        sb.append(Lang.tr("If the screen looks odd, press RESET to restore the original")).append("\n");
         return sb.toString();
     }
 
@@ -1068,7 +1242,7 @@ public class MainActivity extends AppCompatActivity {
         container.setBackgroundColor(Color.parseColor("#1E2230"));
 
         TextView tvTitle = new TextView(this);
-        tvTitle.setText("Please select the activation method.");
+        tvTitle.setText(Lang.tr("Please select the activation method."));
         tvTitle.setTextColor(Color.parseColor("#8BE9FD"));
         tvTitle.setTextSize(15f);
         tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -1079,22 +1253,22 @@ public class MainActivity extends AppCompatActivity {
         builder.setView(container);
         AlertDialog dialog = builder.create();
 
-        container.addView(createMethodButton("Shizuku Activation", v -> {
+        container.addView(createMethodButton(Lang.tr("Shizuku Activation"), v -> {
             dialog.dismiss();
             showProShizukuActivationDialog();
         }));
 
-        container.addView(createMethodButton("Wireless Activation (ADB)", v -> {
+        container.addView(createMethodButton(Lang.tr("Wireless Activation (ADB)"), v -> {
             dialog.dismiss();
             showWirelessActivationGuide();
         }));
 
-        container.addView(createMethodButton("Wired / Computer Activation", v -> {
+        container.addView(createMethodButton(Lang.tr("Wired / Computer Activation"), v -> {
             dialog.dismiss();
             showPcActivationGuideDialog();
         }));
 
-        container.addView(createMethodButton("Quick Activation (Command)", v -> {
+        container.addView(createMethodButton(Lang.tr("Quick Activation (Command)"), v -> {
             dialog.dismiss();
             ShellActivationDialog.show(MainActivity.this);
         }));
@@ -1142,7 +1316,7 @@ public class MainActivity extends AppCompatActivity {
         container.setBackgroundColor(Color.parseColor("#1E2230"));
 
         TextView tvTitle = new TextView(this);
-        tvTitle.setText("Shizuku Activation");
+        tvTitle.setText(Lang.tr("Shizuku Activation"));
         tvTitle.setTextColor(Color.parseColor("#8BE9FD"));
         tvTitle.setTextSize(18f);
         tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -1153,30 +1327,30 @@ public class MainActivity extends AppCompatActivity {
         builder.setView(container);
         AlertDialog dialog = builder.create();
 
-        container.addView(createProStepRow("1. Start Shizuku service", isBinderRunning, v -> {
+        container.addView(createProStepRow(Lang.tr("1. Start Shizuku service"), isBinderRunning, v -> {
             try {
                 Intent intent = getPackageManager().getLaunchIntentForPackage("moe.shizuku.privileged.api");
                 if (intent != null) {
                     startActivity(intent);
-                    Toast.makeText(this, "ไปเปิด Start ในแอป Shizuku แล้วกดกลับมาหน้านี้", Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, Lang.tr("Open Start in the Shizuku app, then come back to this page"), Toast.LENGTH_LONG).show();
                 } else {
-                    Toast.makeText(this, "ไม่พบแอป Shizuku ในเครื่อง", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, Lang.tr("Shizuku app not found on this device"), Toast.LENGTH_SHORT).show();
                 }
             } catch (Exception e) {
-                Toast.makeText(this, "กรุณาเปิดแอป Shizuku ด้วยตัวเอง", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Lang.tr("Please open the Shizuku app yourself"), Toast.LENGTH_SHORT).show();
             }
         }));
 
-        container.addView(createProStepRow("2. Grant permission to use Shizuku", isHasPermission, v -> {
+        container.addView(createProStepRow(Lang.tr("2. Grant permission to use Shizuku"), isHasPermission, v -> {
             try {
                 if (Shizuku.pingBinder()) {
                     Shizuku.requestPermission(0);
-                    Toast.makeText(this, "⚠️ กรุณากด 'อนุญาต (Allow)' ในหน้าต่าง Shizuku", Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, "⚠️ " + Lang.tr("Tap 'Allow' in the Shizuku window"), Toast.LENGTH_LONG).show();
                 } else {
-                    Toast.makeText(this, "⚠️ กรุณาเปิด Shizuku Service ในข้อ 1 ก่อน", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "⚠️ " + Lang.tr("Start the Shizuku Service in step 1 first"), Toast.LENGTH_SHORT).show();
                 }
             } catch (Exception e) {
-                Toast.makeText(this, "เกิดข้อผิดพลาดในการขอสิทธิ์", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Lang.tr("Error requesting permission"), Toast.LENGTH_SHORT).show();
             }
         }));
 
@@ -1187,13 +1361,13 @@ public class MainActivity extends AppCompatActivity {
 
         TextView tvText3 = new TextView(this);
         tvText3.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-        tvText3.setText("3. Tap to Activate");
+        tvText3.setText(Lang.tr("3. Tap to Activate"));
         tvText3.setTextColor(Color.WHITE);
         tvText3.setTextSize(13f);
         row3.addView(tvText3);
 
         TextView btnActivate = new TextView(this);
-        btnActivate.setText(isHasPermission ? "READY" : "ACTIVATE");
+        btnActivate.setText(Lang.tr(isHasPermission ? "READY" : "ACTIVATE"));
         btnActivate.setTextColor(Color.WHITE);
         btnActivate.setTextSize(12f);
         btnActivate.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -1208,16 +1382,16 @@ public class MainActivity extends AppCompatActivity {
                 if (permOK) {
                     TouchSimulator.setShizukuEnabled(this, true);
                     checkRealActivationStatus();
-                    Toast.makeText(this, "✅ Activation Successful!", Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, "✅ " + Lang.tr("Activation Successful!"), Toast.LENGTH_LONG).show();
                     dialog.dismiss();
                 } else if (binderOK) {
                     Shizuku.requestPermission(0);
-                    Toast.makeText(this, "⚠️ กรุณากด Allow ในหน้าต่าง Shizuku", Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, "⚠️ " + Lang.tr("Tap 'Allow' in the Shizuku window"), Toast.LENGTH_LONG).show();
                 } else {
-                    Toast.makeText(this, "❌ กรุณาเปิด Shizuku Service ในข้อ 1 ก่อน", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "❌ " + Lang.tr("Start the Shizuku Service in step 1 first"), Toast.LENGTH_SHORT).show();
                 }
             } catch (Exception e) {
-                Toast.makeText(this, "❌ เกิดข้อผิดพลาด", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "❌ " + Lang.tr("An error occurred"), Toast.LENGTH_SHORT).show();
             }
         });
         row3.addView(btnActivate);
@@ -1255,7 +1429,7 @@ public class MainActivity extends AppCompatActivity {
             row.addView(tvCheck);
         } else {
             TextView btnAction = new TextView(this);
-            btnAction.setText("RUN / ALLOW");
+            btnAction.setText(Lang.tr("RUN / ALLOW"));
             btnAction.setTextColor(Color.WHITE);
             btnAction.setTextSize(11f);
             btnAction.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -1281,30 +1455,30 @@ public class MainActivity extends AppCompatActivity {
 
     private void showPcActivationGuideDialog() {
         boolean hasPermission = isReallyActivated();
-        String statusCheck = hasPermission ? " [ ✅ Connected ]" : " [ ❌ Not Connected ]";
+        String statusCheck = hasPermission ? Lang.tr(" [ ✅ Connected ]") : Lang.tr(" [ ❌ Not Connected ]");
 
         AlertDialog.Builder builder = new AlertDialog.Builder(this);
         TextView tvTitle = new TextView(this);
-        tvTitle.setText("Wired / Computer Activation");
+        tvTitle.setText(Lang.tr("Wired / Computer Activation"));
         tvTitle.setTextColor(Color.parseColor("#8BE9FD"));
         tvTitle.setTextSize(14f);
         tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
         tvTitle.setPadding(32, 32, 32, 16);
         builder.setCustomTitle(tvTitle);
 
-        builder.setMessage("1. Connect device via USB\n2. Enable USB Debugging\n3. Run PC activation command\n\nStatus:" + statusCheck);
+        builder.setMessage(Lang.tr("1. Connect device via USB\n2. Enable USB Debugging\n3. Run PC activation command\n\nStatus:") + statusCheck);
 
-        builder.setPositiveButton("ACTIVATE", (dialog, which) -> {
+        builder.setPositiveButton(Lang.tr("ACTIVATE"), (dialog, which) -> {
             // หลังกด Deactivate แล้ว กด ACTIVATE เพื่อกลับมาใช้ทางเชื่อมที่คอมเปิดไว้
             TouchSimulator.setShizukuEnabled(this, true);
             checkRealActivationStatus();
             if (isReallyActivated()) {
-                Toast.makeText(this, "✅ Connection Successful!", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "✅ " + Lang.tr("Connection Successful!"), Toast.LENGTH_SHORT).show();
             } else {
-                Toast.makeText(this, "❌ Connection not found", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "❌ " + Lang.tr("Connection not found"), Toast.LENGTH_SHORT).show();
             }
         });
-        builder.setNegativeButton("Close", null);
+        builder.setNegativeButton(Lang.tr("Close"), null);
 
         AlertDialog dialog = builder.create();
         if (dialog.getWindow() != null) {
@@ -1319,7 +1493,7 @@ public class MainActivity extends AppCompatActivity {
     private void showDeactivationDialog() {
         AlertDialog.Builder builder = new AlertDialog.Builder(this);
         TextView tvTitle = new TextView(this);
-        tvTitle.setText("Activation Status");
+        tvTitle.setText(Lang.tr("Activation Status"));
         tvTitle.setTextColor(Color.parseColor("#8BE9FD"));
         tvTitle.setTextSize(14f);
         tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -1328,16 +1502,16 @@ public class MainActivity extends AppCompatActivity {
 
         // บอกวิธีที่ใช้งานอยู่ (Command หรือ Shizuku)
         builder.setMessage(isShellServerActive()
-                ? "Current Status: Activated & Ready (Command Active)"
-                : "Current Status: Activated & Ready (Shizuku Active)");
+                ? Lang.tr("Current Status: Activated & Ready (Command Active)")
+                : Lang.tr("Current Status: Activated & Ready (Shizuku Active)"));
 
-        builder.setPositiveButton("Refresh Status", (dialog, which) -> {
+        builder.setPositiveButton(Lang.tr("Refresh Status"), (dialog, which) -> {
             checkRealActivationStatus();
-            Toast.makeText(this, "Status Refreshed", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, Lang.tr("Status Refreshed"), Toast.LENGTH_SHORT).show();
         });
         // ปุ่มปิดระบบแอคติเวท
-        builder.setNeutralButton("Deactivate", (dialog, which) -> deactivateSystem());
-        builder.setNegativeButton("Close", null);
+        builder.setNeutralButton(Lang.tr("Deactivate"), (dialog, which) -> deactivateSystem());
+        builder.setNegativeButton(Lang.tr("Close"), null);
 
         AlertDialog dialog = builder.create();
         if (dialog.getWindow() != null) {
@@ -1371,11 +1545,11 @@ public class MainActivity extends AppCompatActivity {
         checkRealActivationStatus();
         refreshCurrentDialog();
         if (!serverStopped) {
-            Toast.makeText(this, "❌ ปิด server ไม่สำเร็จ ลองรันคำสั่ง activate ใหม่อีกครั้ง", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "❌ " + Lang.tr("Failed to stop the server, try running the activate command again"), Toast.LENGTH_LONG).show();
         } else if (isReallyActivated()) {
-            Toast.makeText(this, "⚠️ ยังมีทางเชื่อมที่ทำงานอยู่", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "⚠️ " + Lang.tr("A connection is still active"), Toast.LENGTH_LONG).show();
         } else {
-            Toast.makeText(this, "✅ Deactivated", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "✅ " + Lang.tr("Deactivated"), Toast.LENGTH_LONG).show();
         }
     }
 
@@ -1415,7 +1589,7 @@ public class MainActivity extends AppCompatActivity {
 
         if (connectedDevices.isEmpty()) {
             TextView tvEmpty = new TextView(this);
-            tvEmpty.setText("• No peripherals connected");
+            tvEmpty.setText(Lang.tr("• No peripherals connected"));
             tvEmpty.setTextColor(Color.parseColor("#FF5555"));
             tvEmpty.setTextSize(12f);
             layoutPeripheralsContainer.addView(tvEmpty);
@@ -1539,7 +1713,7 @@ public class MainActivity extends AppCompatActivity {
                 savedGamesList.remove(index);
                 saveGamesList();
                 renderSavedGamesUI();
-                Toast.makeText(this, "Game removed", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Lang.tr("Game removed"), Toast.LENGTH_SHORT).show();
             });
             contentLayout.addView(tvDelete);
 
@@ -1549,7 +1723,7 @@ public class MainActivity extends AppCompatActivity {
                 if (isReallyActivated()) {
                     launchGame(item.packageName);
                 } else {
-                    Toast.makeText(this, "❌ กรุณาแอคติเวทระบบ Shizuku ก่อนเข้าเกม!", Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, "❌ " + Lang.tr("Please activate the Shizuku system before entering the game!"), Toast.LENGTH_LONG).show();
                     showActivationMethodSelector();
                 }
             });
@@ -1606,7 +1780,7 @@ public class MainActivity extends AppCompatActivity {
             loadInstalledApps();
 
             if (allInstalledApps.isEmpty()) {
-                Toast.makeText(this, "No apps found", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Lang.tr("No apps found"), Toast.LENGTH_SHORT).show();
                 return;
             }
 
@@ -1619,14 +1793,14 @@ public class MainActivity extends AppCompatActivity {
             rootLayout.setBackgroundColor(Color.parseColor("#161925"));
 
             TextView tvTitle = new TextView(this);
-            tvTitle.setText("🎮 Select Game or App (Max 5)");
+            tvTitle.setText(Lang.tr("🎮 Select Game or App (Max 5)"));
             tvTitle.setTextColor(Color.WHITE);
             tvTitle.setTextSize(15f);
             tvTitle.setPadding(0, 0, 0, 16);
             rootLayout.addView(tvTitle);
 
             EditText etSearch = new EditText(this);
-            etSearch.setHint("🔍 Search app...");
+            etSearch.setHint(Lang.tr("🔍 Search app..."));
             etSearch.setHintTextColor(Color.parseColor("#6272A4"));
             etSearch.setTextColor(Color.WHITE);
             etSearch.setTextSize(13f);
@@ -1686,7 +1860,7 @@ public class MainActivity extends AppCompatActivity {
 
                     for (GameItem item : savedGamesList) {
                         if (item.packageName.equals(selectedApp.packageName)) {
-                            Toast.makeText(this, "Game already added", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, Lang.tr("Game already added"), Toast.LENGTH_SHORT).show();
                             return;
                         }
                     }
@@ -1696,13 +1870,13 @@ public class MainActivity extends AppCompatActivity {
                     renderSavedGamesUI();
 
                     dialog.dismiss();
-                    Toast.makeText(this, "Added: " + selectedApp.name, Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, Lang.tr("Added: ") + selectedApp.name, Toast.LENGTH_SHORT).show();
                 }
             });
 
             dialog.show();
         } catch (Exception e) {
-            Toast.makeText(this, "Error loading apps: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, Lang.tr("Error loading apps: ") + e.getMessage(), Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -1838,24 +2012,24 @@ public class MainActivity extends AppCompatActivity {
                 Intent permissionIntent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                         Uri.parse("package:" + getPackageName()));
                 startActivity(permissionIntent);
-                Toast.makeText(this, "⚠️ กรุณาเปิดสิทธิ์ 'ปรากฏด้านบนสุด' ก่อนเข้าเกม", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "⚠️ " + Lang.tr("Please enable the 'Display over other apps' permission before entering the game"), Toast.LENGTH_LONG).show();
                 return;
             }
 
             if (!hasUsageStatsPermission()) {
                 startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));
-                Toast.makeText(this, "⚠️ กรุณาเปิดสิทธิ์ 'การเข้าถึงข้อมูลการใช้งาน' ให้แอป Blue Mouse Pro ด้วยครับ", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "⚠️ " + Lang.tr("Please enable 'Usage access' permission for the Blue Mouse Pro app"), Toast.LENGTH_LONG).show();
                 return;
             }
 
             PackageManager pm = getPackageManager();
             final Intent intent = pm.getLaunchIntentForPackage(packageName);
             if (intent == null) {
-                Toast.makeText(this, "Cannot launch this app", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Lang.tr("Cannot launch this app"), Toast.LENGTH_SHORT).show();
                 return;
             }
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            Toast.makeText(this, "ยินดีต้อนรับสู้Blue mouse pro", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, Lang.tr("Welcome to Blue Mouse Pro"), Toast.LENGTH_SHORT).show();
 
             final boolean dex = isDexModeActive();
             final int minePre = myDisplayId();
@@ -1894,10 +2068,10 @@ public class MainActivity extends AppCompatActivity {
                 final int did = displayId;
                 final boolean shOk = runShizukuShell("echo ok") != null;
                 runOnUiThread(() -> {
-                    // แสดงผลวินิจฉัยบนจอ เพื่อดูว่าติดที่ขั้นไหน
+                    // แสดงผลวินิจฉัยบนจอ เพื่อดูว่าติดที่ขั้นไหน (ข้อความดีบัก ไม่แปล)
                     Toast.makeText(MainActivity.this,
-                            "DeX=" + dex + " จอแอป=" + minePre + " จอเป้าหมาย=" + did
-                                    + " Shizuku shell=" + shOk + " สั่งเปิดสำเร็จ=" + done,
+                            "DeX=" + dex + " app display=" + minePre + " target display=" + did
+                                    + " Shizuku shell=" + shOk + " launched=" + done,
                             Toast.LENGTH_LONG).show();
                     if (!done) {
                         // DeX ไม่เปิด หรือเปิดบนจอ DeX ไม่ได้ ใช้วิธีเดิม (จอที่ MainActivity อยู่)
@@ -1905,7 +2079,7 @@ public class MainActivity extends AppCompatActivity {
                             Log.w("DEX", "DeX active but no external display found -> launch on phone");
                         }
                         try { startActivity(intent); } catch (Exception e) {
-                            Toast.makeText(MainActivity.this, "Error launching app", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(MainActivity.this, Lang.tr("Error launching app"), Toast.LENGTH_SHORT).show();
                             return;
                         }
                     }
@@ -1921,7 +2095,7 @@ public class MainActivity extends AppCompatActivity {
                 });
             }).start();
         } catch (Exception e) {
-            Toast.makeText(this, "Error launching app", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, Lang.tr("Error launching app"), Toast.LENGTH_SHORT).show();
         }
     }
 

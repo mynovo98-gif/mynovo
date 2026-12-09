@@ -50,6 +50,7 @@
             android:focusable="true">
 
             <TextView
+                android:id="@+id/tvNavStartGame"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Start Game"
@@ -71,6 +72,7 @@
             android:focusable="true">
 
             <TextView
+                android:id="@+id/tvNavAccount"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Account"
@@ -91,6 +93,7 @@
             android:focusable="true">
 
             <TextView
+                android:id="@+id/tvNavActivation"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Activation"
@@ -111,6 +114,7 @@
             android:focusable="true">
 
             <TextView
+                android:id="@+id/tvNavSettings"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Settings"
