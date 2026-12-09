@@ -110,7 +110,9 @@ public class MouseController {
 
     // ความถี่ส่งตำแหน่งเริ่มต้น (Hz) ก่อนที่หน้าตั้งค่าจะเรียก setViewHz()
     // 0 = ซิงค์เฟรมจอ (Choreographer)
-    private static final int DEFAULT_VIEW_HZ = 250;
+    // [แก้] เดิม 250 -> เปลี่ยนเป็น 0 (ซิงค์เฟรมจอ) ให้จังหวะส่งตรงกับการวาดเฟรม ลดอาการกระตุกตอนหันช้า
+    // หมายเหตุ: ถ้าหน้าตั้งค่าเรียก setViewHz(...) ค่าที่ตั้งไว้ในนั้นจะทับค่านี้ ต้องไปแก้ที่หน้าตั้งค่าด้วย
+    private static final int DEFAULT_VIEW_HZ = 0;
 
     // [ใหม่] นิ้วเสมือนถูกล้างโดย TouchSimulator นานแค่ไหน (จำนวน MOVE ติดกัน) ถึงจะวางกลับ
     // วางกลับที่ "ตำแหน่งปัจจุบัน" ไม่ใช่จุดเริ่มต้น / ค่าสูง = ไม่ตื่นตูมกับการสะดุดชั่วคราว
@@ -127,11 +129,12 @@ public class MouseController {
     private static final int FORCE_REFOCUS_MAX_ATTEMPTS = 10;
 
     // ===== ตัวกรองสัญญาณเมาส์ (โหมดมุมมองเท่านั้น) =====
-    private volatile boolean filterEnabled = true;
-    private volatile float filterSmooth = 0.05f;
-    private volatile float filterDeadzonePx = 0.0f;
+    // [แก้] เดิม true -> ปิดตัวกรองเป็นค่าเริ่มต้น (ถ้าหน้าตั้งค่าเรียก setMouseFilter(true, ...) จะเปิดทับ)
+    private volatile boolean filterEnabled = false;
+    private volatile float filterSmooth = 0.35f;
+    private volatile float filterDeadzonePx = 0.5f;
 
-    private static final float FILTER_FAST_SPEED = 0.02f;
+    private static final float FILTER_FAST_SPEED = 0.6f;
     private static final float FILTER_SPIKE_RATIO = 6f;
     private static final float FILTER_SPIKE_MIN_PX = 120f;
     private static final float FILTER_RESET_GAP_MS = 120f;
