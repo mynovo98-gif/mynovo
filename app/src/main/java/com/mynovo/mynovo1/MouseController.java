@@ -15,6 +15,36 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 
 public class MouseController {
+    // ===== ระบบล็อคฟีเจอร์ VIP =====
+    // true = ปลดล็อคแล้ว (เช็คผลจาก server ภายนอกแล้วเรียก setVipUnlocked(...) เข้ามา)
+    // ฟีเจอร์ที่ถูกล็อค: ตัวกรองสมูท (setMouseFilter), Straight Line Correction
+    // (setStraightCorrection / setStraightCorrectionXY), ระบบสบัดเมาส์ (setViewFlickAccel /
+    // toggleViewFlickAccel / setBitParams / setLockMaxV)
+    // ฟีเจอร์ที่ "ไม่ถูกล็อค" (ใช้ได้เสมอไม่ว่า VIP หรือไม่): ความไว X/Y (setViewSensitivity)
+    // และความถี่ส่งตำแหน่ง Hz (setViewHz)
+    private volatile boolean vipUnlocked = false;
+
+    public boolean isVipUnlocked() {
+        return vipUnlocked;
+    }
+
+    // เรียกจากภายนอกหลังเช็คสถานะ VIP กับ server แล้ว
+    // true = ปลดล็อคฟีเจอร์ที่ล็อคไว้ทั้งหมด (ยังต้องเรียก setter ของฟีเจอร์นั้นๆ อีกทีเพื่อนำค่าที่ผู้ใช้ตั้งไว้มาใช้)
+    // false = บังคับปิดฟีเจอร์ที่ล็อคไว้ทั้งหมดกลับเป็นค่าเริ่มต้นทันที (กัน VIP หมดอายุแล้วฟีเจอร์ยังค้างเปิดอยู่)
+    public void setVipUnlocked(boolean unlocked) {
+        this.vipUnlocked = unlocked;
+        if (!unlocked) {
+            // บังคับรีเซ็ตฟีเจอร์ที่ล็อคไว้กลับเป็นค่าเริ่มต้นทันทีที่ไม่ใช่ VIP
+            filterEnabled = false;
+            resetMouseFilter();
+            slcXEnabled = false;
+            slcYEnabled = false;
+            viewFlickAccel = true; // ค่าเริ่มต้น (ระบบบิต)
+            bitGain = 0f;          // ค่าเริ่มต้น (ไม่เร่งเพิ่ม)
+            lockMaxV = 0.8f;       // ค่าเริ่มต้น
+        }
+    }
+
     // ความทึบของหน้าต่างล็อคเมาส์ (รับ input การขยับ/คลิก) - ถ้าเพิ่มแล้ว D-pad/ปุ่มแตะกลับมากดไม่ลง ให้ลดลง
     private static final float MOUSE_LOCK_ALPHA = 0.05f;
     // ความทึบของหน้าต่างเคอร์เซอร์ (ชั้นที่วาดไอคอนเมาส์)
@@ -184,8 +214,8 @@ public class MouseController {
         fOut[1] = oy;
     }
 
-    // [แก้] บังคับ filterEnabled = false เสมอ ไม่ว่าหน้าตั้งค่าจะเรียกด้วยค่า enabled อะไรก็ตาม
-    // ตามที่ขอให้ปิดตัวกรองสมูทของเมาส์อย่างถาวร
+    // [แก้] ตัวกรองสมูทถูกปิดถาวรตามที่ขอ และเป็นฟีเจอร์ล็อค VIP ด้วย:
+    // ถึง VIP จะปลดล็อคแล้ว ก็ยังคงบังคับ filterEnabled = false เสมอ (ปิดถาวรไม่ว่า VIP หรือไม่)
     public void setMouseFilter(boolean enabled, float smooth, float deadzonePx) {
         filterEnabled = false;
         filterSmooth = Math.max(0f, Math.min(1f, smooth));
@@ -208,13 +238,14 @@ public class MouseController {
     private static final float SLC_MIN_SPEED = 0.12f;
     private final float[] slcOut = new float[2];
 
-    // ตั้งค่าแยกสองแกน
+    // ตั้งค่าแยกสองแกน [ฟีเจอร์ล็อค VIP] ถ้ายังไม่ปลดล็อค จะบังคับปิด (xOn/yOn=false) เสมอ
+    // แต่ยังรับค่ามุม/ความแรงไว้ เผื่อ VIP ปลดล็อคทีหลังแล้วเรียกซ้ำด้วยค่าที่ผู้ใช้ตั้งไว้
     public void setStraightCorrectionXY(boolean xOn, float xAngleDeg, float xStrength,
                                         boolean yOn, float yAngleDeg, float yStrength) {
-        slcXEnabled = xOn;
+        slcXEnabled = vipUnlocked && xOn;
         slcXAngleDeg = Math.max(1f, Math.min(45f, xAngleDeg));
         slcXStrength = Math.max(0f, Math.min(1f, xStrength));
-        slcYEnabled = yOn;
+        slcYEnabled = vipUnlocked && yOn;
         slcYAngleDeg = Math.max(1f, Math.min(45f, yAngleDeg));
         slcYStrength = Math.max(0f, Math.min(1f, yStrength));
     }
@@ -584,13 +615,24 @@ public class MouseController {
     private float smoothedLeftSpeedPxMs = 0f;
     private static final float LEFT_SPEED_SMOOTHING_ALPHA = 0.25f;
 
-    public void setViewFlickAccel(boolean on) { viewFlickAccel = on; }
-    public void toggleViewFlickAccel() { viewFlickAccel = !viewFlickAccel; }
+    // [ฟีเจอร์ล็อค VIP] ถ้ายังไม่ปลดล็อค จะไม่ยอมสลับออกจากค่าเริ่มต้น (ระบบบิต, ไม่มีสบัดเพิ่ม)
+    public void setViewFlickAccel(boolean on) {
+        if (!vipUnlocked) return;
+        viewFlickAccel = on;
+    }
+    public void toggleViewFlickAccel() {
+        if (!vipUnlocked) return;
+        viewFlickAccel = !viewFlickAccel;
+    }
     public boolean isViewFlickAccel() { return viewFlickAccel; }
-    public void setLockMaxV(float v) { lockMaxV = Math.max(0.05f, v); }
+    public void setLockMaxV(float v) {
+        if (!vipUnlocked) return;
+        lockMaxV = Math.max(0.05f, v);
+    }
+    // [ฟีเจอร์ล็อค VIP] ไม่ปลดล็อค = ไม่ยอมเปลี่ยน bitGain ออกจาก 0 (ไม่มีแรงเร่งสบัดเพิ่ม)
     public void setBitParams(float ref, float gain, float max) {
         bitRef = Math.max(0.05f, ref);
-        bitGain = Math.max(0f, gain);
+        bitGain = vipUnlocked ? Math.max(0f, gain) : 0f;
         bitMax = Math.max(1f, max);
     }
 
