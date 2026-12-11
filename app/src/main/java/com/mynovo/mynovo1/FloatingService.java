@@ -660,6 +660,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
             mouseController = new MouseController(ui(), windowManager, maxScreenWidth, maxScreenHeight, cursorSize, mouseSensitivity, this);
             applyVsyncInject();
+            startVipCheck(); // [VIP] check VIP status and unlock/lock the MouseController features
             if (onExternalDisplay()) Log.i("MC_DEX", "display=" + targetDisplay.getDisplayId() + " refresh=" + targetDisplay.getRefreshRate() + "Hz");
 
             // [FPS] create the FPS overlay and restore the previously saved on/off state
@@ -832,6 +833,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             mouseController = new MouseController(ui(), windowManager, maxScreenWidth, maxScreenHeight,
                     cursorSize, mouseSensitivity, this);
             applyVsyncInject();
+            startVipCheck(); // [VIP] the new MouseController starts locked, so check VIP status again
 
             if (!targetPackage.isEmpty()) {
                 handler.post(this::loadPresetFromCloud);
@@ -5256,6 +5258,56 @@ public class FloatingService extends Service implements MouseController.MouseEve
             bringCursorToFront();
             updateEditModeUI();
         });
+    }
+
+    // ===== [VIP] Check the VIP status and unlock/lock the MouseController features =====
+    // Reads vip/{uid}.expiresAt from Firestore (server only). Not VIP / not signed in -> locked.
+    private long vipExpiresAt = 0;
+    private int vipTickCount = 0;
+    private final Runnable vipTick = new Runnable() {
+        @Override public void run() {
+            if (destroyed) return;
+            // check the expiry time locally every 30 s (locks right away when it runs out)
+            if (vipExpiresAt > 0 && System.currentTimeMillis() > vipExpiresAt) applyVip(false, 0);
+            // ask the server about every 3 minutes
+            if (vipTickCount++ % 6 == 0) refreshVipStatus();
+            handler.postDelayed(this, 30000);
+        }
+    };
+
+    private void startVipCheck() {
+        handler.removeCallbacks(vipTick);
+        vipTickCount = 0;
+        // a new MouseController starts locked: if we already know the user is VIP, unlock it right away
+        if (vipExpiresAt > System.currentTimeMillis()) applyVip(true, vipExpiresAt);
+        handler.post(vipTick);
+    }
+
+    private void refreshVipStatus() {
+        try {
+            com.google.firebase.auth.FirebaseUser u =
+                    com.google.firebase.auth.FirebaseAuth.getInstance().getCurrentUser();
+            if (u == null) { applyVip(false, 0); return; }
+            com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                    .collection("vip").document(u.getUid())
+                    .get(com.google.firebase.firestore.Source.SERVER)
+                    .addOnCompleteListener(task -> {
+                        if (destroyed) return;
+                        if (!task.isSuccessful() || task.getResult() == null) return; // offline: keep the current state
+                        com.google.firebase.Timestamp ts = task.getResult().getTimestamp("expiresAt");
+                        long exp = ts != null ? ts.toDate().getTime() : 0;
+                        applyVip(exp > System.currentTimeMillis(), exp);
+                    });
+        } catch (Throwable ignored) {}
+    }
+
+    private void applyVip(boolean vip, long exp) {
+        vipExpiresAt = exp;
+        if (mouseController == null || mouseController.isVipUnlocked() == vip) return;
+        mouseController.setVipUnlocked(vip);
+        if (vip) applyViewSettingsFromButton(); // put the user's saved values back into the MouseController
+        Toast.makeText(this, vip ? "👑 VIP: ปลดล็อคฟีเจอร์แล้ว" : "ฟีเจอร์นี้ใช้ได้เฉพาะ VIP",
+                Toast.LENGTH_SHORT).show();
     }
 
     private void startAppMonitor() {
