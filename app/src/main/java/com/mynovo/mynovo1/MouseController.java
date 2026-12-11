@@ -109,10 +109,11 @@ public class MouseController {
     private static final float CONST_CAP_DT_MAX_MS = 16f;
 
     // ความถี่ส่งตำแหน่งเริ่มต้น (Hz) ก่อนที่หน้าตั้งค่าจะเรียก setViewHz()
-    // 0 = ซิงค์เฟรมจอ (Choreographer)
-    // [แก้] เดิม 250 -> เปลี่ยนเป็น 0 (ซิงค์เฟรมจอ) ให้จังหวะส่งตรงกับการวาดเฟรม ลดอาการกระตุกตอนหันช้า
+    // [แก้] เดิม 0 (ซิงค์เฟรมจอผ่าน Choreographer) -> เปลี่ยนเป็นความถี่คงที่ 250Hz
+    // เหตุผล: การซิงค์กับเฟรมจอทำให้ถ้าเฟรมเรตจอ/เกมตกหรือไม่สม่ำเสมอ การส่งตำแหน่งเมาส์จะกระตุกตามไปด้วย
+    // ความถี่คงที่จะเดินตามเวลาจริง ไม่ขึ้นกับเฟรมเรต ลดอาการกระตุกตอนเฟรมเรตต่ำ/ไม่คงที่
     // หมายเหตุ: ถ้าหน้าตั้งค่าเรียก setViewHz(...) ค่าที่ตั้งไว้ในนั้นจะทับค่านี้ ต้องไปแก้ที่หน้าตั้งค่าด้วย
-    private static final int DEFAULT_VIEW_HZ = 0;
+    private static final int DEFAULT_VIEW_HZ = 250;
 
     // [ใหม่] นิ้วเสมือนถูกล้างโดย TouchSimulator นานแค่ไหน (จำนวน MOVE ติดกัน) ถึงจะวางกลับ
     // วางกลับที่ "ตำแหน่งปัจจุบัน" ไม่ใช่จุดเริ่มต้น / ค่าสูง = ไม่ตื่นตูมกับการสะดุดชั่วคราว
@@ -129,7 +130,7 @@ public class MouseController {
     private static final int FORCE_REFOCUS_MAX_ATTEMPTS = 10;
 
     // ===== ตัวกรองสัญญาณเมาส์ (โหมดมุมมองเท่านั้น) =====
-    // [แก้] เดิม true -> ปิดตัวกรองเป็นค่าเริ่มต้น (ถ้าหน้าตั้งค่าเรียก setMouseFilter(true, ...) จะเปิดทับ)
+    // [แก้] บังคับปิดถาวร (ดู setMouseFilter ด้านล่าง) ตามที่ขอให้ปิดตัวกรองสมูท
     private volatile boolean filterEnabled = false;
     private volatile float filterSmooth = 0.35f;
     private volatile float filterDeadzonePx = 0.5f;
@@ -183,8 +184,10 @@ public class MouseController {
         fOut[1] = oy;
     }
 
+    // [แก้] บังคับ filterEnabled = false เสมอ ไม่ว่าหน้าตั้งค่าจะเรียกด้วยค่า enabled อะไรก็ตาม
+    // ตามที่ขอให้ปิดตัวกรองสมูทของเมาส์อย่างถาวร
     public void setMouseFilter(boolean enabled, float smooth, float deadzonePx) {
-        filterEnabled = enabled;
+        filterEnabled = false;
         filterSmooth = Math.max(0f, Math.min(1f, smooth));
         filterDeadzonePx = Math.max(0f, deadzonePx);
         resetMouseFilter();
