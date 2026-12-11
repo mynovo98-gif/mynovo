@@ -2008,7 +2008,17 @@ public class FloatingService extends Service implements MouseController.MouseEve
         } catch (Exception ignored) {}
     }
 
-    // ===== [RECOIL] Recoil compensation =====
+    // ===== [VIP] helpers: true only when the MouseController is really unlocked =====
+
+    private boolean vipOk() {
+        return mouseController != null && mouseController.isVipUnlocked();
+    }
+
+    private void toastVipOnly() {
+        Toast.makeText(this, "🔒 ฟีเจอร์นี้ใช้ได้เฉพาะ VIP", Toast.LENGTH_SHORT).show();
+    }
+
+    // ===== [RECOIL] Recoil compensation (VIP only) =====
 
     private void saveRecoil() {
         try {
@@ -2022,8 +2032,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void refreshRecoilUi() {
         if (btnRecoilToggle == null) return;
-        btnRecoilToggle.setText(recoilOn ? Lang.tr("Recoil: ON") : Lang.tr("Recoil: OFF"));
-        styleModeButton(btnRecoilToggle, recoilOn);
+        boolean on = recoilOn && vipOk();
+        btnRecoilToggle.setText((on ? Lang.tr("Recoil: ON") : Lang.tr("Recoil: OFF"))
+                + (vipOk() ? "" : " 🔒"));
+        styleModeButton(btnRecoilToggle, on);
         if (btnRecoilDown != null) styleModeButton(btnRecoilDown, recoilDir == 1);
         if (btnRecoilUp != null) styleModeButton(btnRecoilUp, recoilDir == -1);
     }
@@ -2046,6 +2058,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         // ON/OFF
         LinearLayout r1 = cloudRow();
         btnRecoilToggle = createSubMenuOption("", "#2E3447", v -> {
+            if (!vipOk()) { toastVipOnly(); return; }
             recoilOn = !recoilOn;
             saveRecoil();
             refreshRecoilUi();
@@ -2057,11 +2070,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
         // Direction
         LinearLayout r2 = cloudRow();
         btnRecoilDown = createSubMenuOption(Lang.tr("ลากลง"), "#2E3447", v -> {
+            if (!vipOk()) { toastVipOnly(); return; }
             recoilDir = 1;
             saveRecoil();
             refreshRecoilUi();
         });
         btnRecoilUp = createSubMenuOption(Lang.tr("ลากขึ้น"), "#2E3447", v -> {
+            if (!vipOk()) { toastVipOnly(); return; }
             recoilDir = -1;
             saveRecoil();
             refreshRecoilUi();
@@ -2082,11 +2097,15 @@ public class FloatingService extends Service implements MouseController.MouseEve
         bar.setProgress(recoilStrength);
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                if (!vipOk()) {
+                    if (fromUser) { toastVipOnly(); s.setProgress(recoilStrength); }
+                    return;
+                }
                 recoilStrength = p;
                 tv.setText(Lang.tr("ความแรง: ") + p);
             }
             @Override public void onStartTrackingTouch(SeekBar s) {}
-            @Override public void onStopTrackingTouch(SeekBar s) { saveRecoil(); }
+            @Override public void onStopTrackingTouch(SeekBar s) { if (vipOk()) saveRecoil(); }
         });
         box.addView(bar);
 
@@ -2099,6 +2118,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private final Runnable recoilTick = new Runnable() {
         @Override public void run() {
             if (!recoilRunning || !recoilOn || destroyed) return;
+            if (!vipOk()) { stopRecoil(); return; } // VIP expired / not VIP: stop pulling
             if ((recoilLogN++ % 30) == 0 && mouseController != null) {
                 Log.d("RCL", "down2=" + TouchSimulator.isPointerDown(2)
                         + " " + mouseController.dbg());
@@ -2113,7 +2133,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     };
 
     private void startRecoil() {
-        if (!recoilOn || recoilRunning || destroyed) return;
+        if (!vipOk() || !recoilOn || recoilRunning || destroyed) return;
         recoilLastNs = 0;
         recoilRunning = true;
         handler.post(recoilTick);
@@ -3256,10 +3276,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
         b.setTextColor(selected ? Color.parseColor("#1B1E2E") : Color.WHITE);
     }
 
+    // [VIP] Flick mode: Constant / Bit. Non-VIP users cannot switch to Constant or change the acceleration
+    // strength; the screen shows the real (locked) state = Bit.
     private void addFlickSettings(LinearLayout layout, final View container,
                                   final LinearLayout constExtra) {
         final float[] cfg = flickCfg(container);
-        layout.addView(createSettingsLabel(Lang.tr("Flick mode")));
+        layout.addView(createSettingsLabel(Lang.tr("Flick mode") + (vipOk() ? "" : "  🔒 VIP")));
 
         LinearLayout modeRow = new LinearLayout(ui());
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -3276,28 +3298,37 @@ public class FloatingService extends Service implements MouseController.MouseEve
         addNumberRow(bitGroup, Lang.tr("Start accelerating above speed (px/ms)"), 0.05f, 20f, cfg[2],
                 v -> { cfg[2] = v; applyViewSettingsFromButton(); });
         addNumberRow(bitGroup, Lang.tr("Acceleration strength (0 = no extra)"), 0f, 20f, cfg[3],
-                v -> { cfg[3] = v; applyViewSettingsFromButton(); });
+                v -> { if (!vipOk()) return; cfg[3] = v; applyViewSettingsFromButton(); });
         addNumberRow(bitGroup, Lang.tr("Max acceleration (x)"), 1f, 50f, cfg[4],
                 v -> { cfg[4] = v; applyViewSettingsFromButton(); });
         layout.addView(bitGroup);
 
         final Runnable refresh = () -> {
-            boolean bit = cfg[0] > 0.5f;
+            // not VIP = show the mode that is really in use (Bit)
+            boolean bit = !vipOk() || cfg[0] > 0.5f;
             styleModeButton(btnConst, !bit);
             styleModeButton(btnBit, bit);
             bitGroup.setVisibility(bit ? View.VISIBLE : View.GONE);
             constExtra.setVisibility(bit ? View.GONE : View.VISIBLE);
         };
-        btnConst.setOnClickListener(v -> { cfg[0] = 0f; refresh.run(); applyViewSettingsFromButton(); savePresetToCloud(); });
-        btnBit.setOnClickListener(v -> { cfg[0] = 1f; refresh.run(); applyViewSettingsFromButton(); savePresetToCloud(); });
+        btnConst.setOnClickListener(v -> {
+            if (!vipOk()) { toastVipOnly(); return; }
+            cfg[0] = 0f; refresh.run(); applyViewSettingsFromButton(); savePresetToCloud();
+        });
+        btnBit.setOnClickListener(v -> {
+            if (!vipOk()) { toastVipOnly(); return; }
+            cfg[0] = 1f; refresh.run(); applyViewSettingsFromButton(); savePresetToCloud();
+        });
         refresh.run();
     }
 
     // Straight line correction (View button): X axis and Y axis are configured separately.
     // X axis = nearly horizontal drags, Y axis = nearly vertical drags (each has its own on/off, angle, strength)
+    // [VIP] non-VIP users cannot turn it On.
     private void addStraightLineSettings(LinearLayout layout, final View container) {
         final float[] cfg = flickCfg(container);
-        layout.addView(createSettingsLabel(Lang.tr("Straight line correction")));
+        layout.addView(createSettingsLabel(Lang.tr("Straight line correction")
+                + (vipOk() ? "" : "  🔒 VIP")));
         addStraightLineAxis(layout, cfg, Lang.tr("X axis - horizontal line"), 6, 7, 8);
         addStraightLineAxis(layout, cfg, Lang.tr("Y axis - vertical line"), 9, 10, 11);
     }
@@ -3324,13 +3355,18 @@ public class FloatingService extends Service implements MouseController.MouseEve
         layout.addView(group);
 
         final Runnable refresh = () -> {
-            boolean on = cfg[iOn] > 0.5f;
+            boolean on = vipOk() && cfg[iOn] > 0.5f;
             styleModeButton(btnOff, !on);
             styleModeButton(btnOn, on);
             group.setVisibility(on ? View.VISIBLE : View.GONE);
         };
-        btnOff.setOnClickListener(v -> { cfg[iOn] = 0f; refresh.run(); applyViewSettingsFromButton(); savePresetToCloud(); });
-        btnOn.setOnClickListener(v -> { cfg[iOn] = 1f; refresh.run(); applyViewSettingsFromButton(); savePresetToCloud(); });
+        btnOff.setOnClickListener(v -> {
+            cfg[iOn] = 0f; refresh.run(); applyViewSettingsFromButton(); savePresetToCloud();
+        });
+        btnOn.setOnClickListener(v -> {
+            if (!vipOk()) { toastVipOnly(); return; }
+            cfg[iOn] = 1f; refresh.run(); applyViewSettingsFromButton(); savePresetToCloud();
+        });
         refresh.run();
     }
 
@@ -5301,13 +5337,21 @@ public class FloatingService extends Service implements MouseController.MouseEve
         } catch (Throwable ignored) {}
     }
 
+    // [VIP] Always force the lock when the user is not VIP (even if the state looks the same), stop Recoil,
+    // and refresh the Recoil panel so the screen matches the real state.
     private void applyVip(boolean vip, long exp) {
         vipExpiresAt = exp;
-        if (mouseController == null || mouseController.isVipUnlocked() == vip) return;
+        if (mouseController == null) return;
+        boolean was = mouseController.isVipUnlocked();
+        if (vip && was) return;
         mouseController.setVipUnlocked(vip);
         if (vip) applyViewSettingsFromButton(); // put the user's saved values back into the MouseController
-        Toast.makeText(this, vip ? "👑 VIP: ปลดล็อคฟีเจอร์แล้ว" : "ฟีเจอร์นี้ใช้ได้เฉพาะ VIP",
-                Toast.LENGTH_SHORT).show();
+        else stopRecoil();
+        refreshRecoilUi();
+        if (vip != was) {
+            Toast.makeText(this, vip ? "👑 VIP: ปลดล็อคฟีเจอร์แล้ว" : "ฟีเจอร์นี้ใช้ได้เฉพาะ VIP",
+                    Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void startAppMonitor() {
