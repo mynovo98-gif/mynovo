@@ -3138,7 +3138,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 Integer hz = buttonHzMap.get(b);
                 mouseController.setViewHz(hz != null ? hz : 500);
                 float[] fc = flickCfg(b);
-                mouseController.setViewFlickAccel(fc[0] > 0.5f);
+                // [BIT ONLY] always use Bit flick mode (Constant mode removed)
+                mouseController.setViewFlickAccel(true);
                 mouseController.setLockMaxV(fc[1]);
                 mouseController.setBitParams(fc[2], fc[3], fc[4]);
                 mouseController.setStraightCorrectionXY(
@@ -3276,50 +3277,23 @@ public class FloatingService extends Service implements MouseController.MouseEve
         b.setTextColor(selected ? Color.parseColor("#1B1E2E") : Color.WHITE);
     }
 
-    // [VIP] Flick mode: Constant / Bit. Non-VIP users cannot switch to Constant or change the acceleration
-    // strength; the screen shows the real (locked) state = Bit.
+    // [BIT ONLY] Flick mode is always Bit. The Constant/Bit switch was removed.
+    // [VIP] non-VIP users still cannot change the acceleration strength.
     private void addFlickSettings(LinearLayout layout, final View container,
                                   final LinearLayout constExtra) {
         final float[] cfg = flickCfg(container);
-        layout.addView(createSettingsLabel(Lang.tr("Flick mode") + (vipOk() ? "" : "  🔒 VIP")));
+        cfg[0] = 1f; // force Bit mode (also fixes old presets saved as Constant)
+        constExtra.setVisibility(View.GONE);
 
-        LinearLayout modeRow = new LinearLayout(ui());
-        modeRow.setOrientation(LinearLayout.HORIZONTAL);
-        modeRow.setGravity(Gravity.CENTER);
-        final Button btnConst = createSubMenuOption(Lang.tr("Constant"), "#2E3447", null);
-        final Button btnBit = createSubMenuOption(Lang.tr("Bit"), "#2E3447", null);
-        modeRow.addView(btnConst);
-        modeRow.addView(btnBit);
-        layout.addView(modeRow);
+        layout.addView(createSettingsLabel(Lang.tr("Flick mode") + ": " + Lang.tr("Bit")
+                + (vipOk() ? "" : "  🔒 VIP")));
 
-        final LinearLayout bitGroup = new LinearLayout(ui());
-        bitGroup.setOrientation(LinearLayout.VERTICAL);
-
-        addNumberRow(bitGroup, Lang.tr("Start accelerating above speed (px/ms)"), 0.05f, 20f, cfg[2],
+        addNumberRow(layout, Lang.tr("Start accelerating above speed (px/ms)"), 0.05f, 20f, cfg[2],
                 v -> { cfg[2] = v; applyViewSettingsFromButton(); });
-        addNumberRow(bitGroup, Lang.tr("Acceleration strength (0 = no extra)"), 0f, 20f, cfg[3],
+        addNumberRow(layout, Lang.tr("Acceleration strength (0 = no extra)"), 0f, 20f, cfg[3],
                 v -> { if (!vipOk()) return; cfg[3] = v; applyViewSettingsFromButton(); });
-        addNumberRow(bitGroup, Lang.tr("Max acceleration (x)"), 1f, 50f, cfg[4],
+        addNumberRow(layout, Lang.tr("Max acceleration (x)"), 1f, 50f, cfg[4],
                 v -> { cfg[4] = v; applyViewSettingsFromButton(); });
-        layout.addView(bitGroup);
-
-        final Runnable refresh = () -> {
-            // not VIP = show the mode that is really in use (Bit)
-            boolean bit = !vipOk() || cfg[0] > 0.5f;
-            styleModeButton(btnConst, !bit);
-            styleModeButton(btnBit, bit);
-            bitGroup.setVisibility(bit ? View.VISIBLE : View.GONE);
-            constExtra.setVisibility(bit ? View.GONE : View.VISIBLE);
-        };
-        btnConst.setOnClickListener(v -> {
-            if (!vipOk()) { toastVipOnly(); return; }
-            cfg[0] = 0f; refresh.run(); applyViewSettingsFromButton(); savePresetToCloud();
-        });
-        btnBit.setOnClickListener(v -> {
-            if (!vipOk()) { toastVipOnly(); return; }
-            cfg[0] = 1f; refresh.run(); applyViewSettingsFromButton(); savePresetToCloud();
-        });
-        refresh.run();
     }
 
     // Straight line correction (View button): X axis and Y axis are configured separately.
@@ -5071,7 +5045,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 addSensRow(layout, container, false);
 
                 // [removed] the "X axis boost" and "stickiness" rows were removed from the View settings.
-                // An empty group is kept only because addFlickSettings() needs it for the Constant/Bit switch.
+                // An empty group is kept only because addFlickSettings() still takes it as a parameter.
                 final LinearLayout constExtra = new LinearLayout(ui());
                 constExtra.setOrientation(LinearLayout.VERTICAL);
                 layout.addView(constExtra);
