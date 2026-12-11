@@ -2258,4 +2258,111 @@ public class MainActivity extends AppCompatActivity {
                     // วิธีที่ 2: ถ้า Shizuku ใช้ไม่ได้ และเรามองเห็นจอนั้นอยู่ ให้ใช้ ActivityOptions
                     if (!launched && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         try {
-                            DisplayManager dm = (DisplayManager
+                            DisplayManager dm = (DisplayManager) getSystemService(DISPLAY_SERVICE);
+                            Display target = (dm != null) ? dm.getDisplay(displayId) : null;
+                            if (target != null) {
+                                ActivityOptions opts = ActivityOptions.makeBasic();
+                                opts.setLaunchDisplayId(displayId);
+                                startActivity(intent, opts.toBundle());
+                                launched = true;
+                            }
+                        } catch (Throwable t) {
+                            Log.w("DEX", "ActivityOptions launch failed: " + t);
+                        }
+                    }
+                }
+
+                final boolean ok = launched;
+                runOnUiThread(() -> {
+                    if (!ok) {
+                        // ไม่ใช่ DeX หรือสั่งบนจอนอกไม่สำเร็จ: เปิดบนจอปัจจุบันตามปกติ
+                        try {
+                            startActivity(intent);
+                        } catch (Exception e) {
+                            Toast.makeText(MainActivity.this, Lang.tr("Cannot launch this app"), Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                });
+            }).start();
+        } catch (Exception e) {
+            Toast.makeText(this, Lang.tr("Cannot launch this app"), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    // ===================== คลาสช่วย (ถ้ามีไฟล์แยกอยู่แล้ว ให้ลบส่วนนี้ออก) =====================
+
+    private static class AppInfo {
+        final String name;
+        final String packageName;
+        final Drawable icon;
+
+        AppInfo(String name, String packageName, Drawable icon) {
+            this.name = name;
+            this.packageName = packageName;
+            this.icon = icon;
+        }
+    }
+
+    private static class GameItem {
+        final String name;
+        final String packageName;
+
+        GameItem(String name, String packageName) {
+            this.name = name;
+            this.packageName = packageName;
+        }
+    }
+
+    private class AppGridAdapter extends BaseAdapter {
+        @Override
+        public int getCount() {
+            return filteredApps.size();
+        }
+
+        @Override
+        public Object getItem(int position) {
+            return filteredApps.get(position);
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return position;
+        }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            LinearLayout cell;
+            ImageView iv;
+            TextView tv;
+
+            if (convertView instanceof LinearLayout) {
+                cell = (LinearLayout) convertView;
+                iv = (ImageView) cell.getChildAt(0);
+                tv = (TextView) cell.getChildAt(1);
+            } else {
+                cell = new LinearLayout(MainActivity.this);
+                cell.setOrientation(LinearLayout.VERTICAL);
+                cell.setGravity(Gravity.CENTER_HORIZONTAL);
+                cell.setPadding(8, 8, 8, 8);
+
+                iv = new ImageView(MainActivity.this);
+                iv.setLayoutParams(new LinearLayout.LayoutParams(110, 110));
+                cell.addView(iv);
+
+                tv = new TextView(MainActivity.this);
+                tv.setTextColor(Color.WHITE);
+                tv.setTextSize(11f);
+                tv.setGravity(Gravity.CENTER_HORIZONTAL);
+                tv.setMaxLines(2);
+                tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                tv.setPadding(0, 6, 0, 0);
+                cell.addView(tv);
+            }
+
+            AppInfo app = filteredApps.get(position);
+            iv.setImageDrawable(app.icon);
+            tv.setText(app.name);
+            return cell;
+        }
+    }
+}
