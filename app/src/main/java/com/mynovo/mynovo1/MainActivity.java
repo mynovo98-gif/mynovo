@@ -765,8 +765,11 @@ public class MainActivity extends AppCompatActivity {
             tvStatus.setTextColor(Color.WHITE);
 
             try {
+                // [แก้] บังคับอ่านจาก Firestore server เสมอ (Source.SERVER) ไม่ใช้ local cache
+                // กันปัญหาลบ/แก้ข้อมูล VIP ใน Firestore แล้วแอปยังขึ้นสถานะเก่าจากแคชในเครื่อง
                 com.google.firebase.firestore.FirebaseFirestore.getInstance()
-                        .collection("vip").document(user.getUid()).get()
+                        .collection("vip").document(user.getUid())
+                        .get(com.google.firebase.firestore.Source.SERVER)
                         .addOnCompleteListener(task -> {
                             if (isFinishing()) return;
                             boolean vip = false;
@@ -2255,93 +2258,4 @@ public class MainActivity extends AppCompatActivity {
                     // วิธีที่ 2: ถ้า Shizuku ใช้ไม่ได้ และเรามองเห็นจอนั้นอยู่ ให้ใช้ ActivityOptions
                     if (!launched && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         try {
-                            DisplayManager dm = (DisplayManager) getSystemService(DISPLAY_SERVICE);
-                            if (dm != null && dm.getDisplay(displayId) != null) {
-                                final ActivityOptions opts = ActivityOptions.makeBasic();
-                                opts.setLaunchDisplayId(displayId);
-                                startActivity(intent, opts.toBundle());
-                                launched = true;
-                            }
-                        } catch (Throwable t) {
-                            Log.w("DEX", "ActivityOptions launch failed: " + t);
-                        }
-                    }
-                }
-
-                if (!launched) {
-                    // เปิดบนจอปัจจุบันตามปกติ
-                    runOnUiThread(() -> {
-                        try {
-                            startActivity(intent);
-                        } catch (Exception e) {
-                            Toast.makeText(MainActivity.this,
-                                    Lang.tr("Cannot launch this app"), Toast.LENGTH_SHORT).show();
-                        }
-                    });
-                }
-            }).start();
-        } catch (Exception e) {
-            Toast.makeText(this, Lang.tr("Cannot launch this app") + ": " + e.getMessage(),
-                    Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    // ===== คลาสข้อมูล =====
-    private static class GameItem {
-        String name;
-        String packageName;
-
-        GameItem(String name, String packageName) {
-            this.name = name;
-            this.packageName = packageName;
-        }
-    }
-
-    private static class AppInfo {
-        String name;
-        String packageName;
-        Drawable icon;
-
-        AppInfo(String name, String packageName, Drawable icon) {
-            this.name = name;
-            this.packageName = packageName;
-            this.icon = icon;
-        }
-    }
-
-    private class AppGridAdapter extends BaseAdapter {
-        @Override
-        public int getCount() { return filteredApps.size(); }
-
-        @Override
-        public Object getItem(int position) { return filteredApps.get(position); }
-
-        @Override
-        public long getItemId(int position) { return position; }
-
-        @Override
-        public View getView(int position, View convertView, ViewGroup parent) {
-            AppInfo app = filteredApps.get(position);
-
-            LinearLayout cell = new LinearLayout(MainActivity.this);
-            cell.setOrientation(LinearLayout.VERTICAL);
-            cell.setGravity(Gravity.CENTER);
-            cell.setPadding(8, 8, 8, 8);
-
-            ImageView iv = new ImageView(MainActivity.this);
-            iv.setLayoutParams(new LinearLayout.LayoutParams(120, 120));
-            iv.setImageDrawable(app.icon);
-            cell.addView(iv);
-
-            TextView tv = new TextView(MainActivity.this);
-            tv.setText(app.name);
-            tv.setTextColor(Color.WHITE);
-            tv.setTextSize(11f);
-            tv.setGravity(Gravity.CENTER);
-            tv.setMaxLines(2);
-            cell.addView(tv);
-
-            return cell;
-        }
-    }
-}
+                            DisplayManager dm = (DisplayManager
