@@ -2015,7 +2015,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private void toastVipOnly() {
-        Toast.makeText(this, "🔒 ฟีเจอร์นี้ใช้ได้เฉพาะ VIP", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "ฟีเจอร์นี้ใช้ได้เฉพาะ VIP", Toast.LENGTH_SHORT).show();
     }
 
     // ===== [RECOIL] Recoil compensation (VIP only) =====
@@ -2034,7 +2034,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (btnRecoilToggle == null) return;
         boolean on = recoilOn && vipOk();
         btnRecoilToggle.setText((on ? Lang.tr("Recoil: ON") : Lang.tr("Recoil: OFF"))
-                + (vipOk() ? "" : " 🔒"));
+                + (vipOk() ? "" : " (VIP)"));
         styleModeButton(btnRecoilToggle, on);
         if (btnRecoilDown != null) styleModeButton(btnRecoilDown, recoilDir == 1);
         if (btnRecoilUp != null) styleModeButton(btnRecoilUp, recoilDir == -1);
@@ -3276,12 +3276,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
         b.setTextColor(selected ? Color.parseColor("#1B1E2E") : Color.WHITE);
     }
 
-    // [VIP] Flick mode: Constant / Bit. Non-VIP users cannot switch to Constant or change the acceleration
-    // strength; the screen shows the real (locked) state = Bit.
+    // [VIP] Flick mode: Constant / Bit. Constant is free for everyone; Bit is VIP only.
+    // Non-VIP users always see (and use) Constant; the Bit button shows a VIP toast.
     private void addFlickSettings(LinearLayout layout, final View container,
                                   final LinearLayout constExtra) {
         final float[] cfg = flickCfg(container);
-        layout.addView(createSettingsLabel(Lang.tr("Flick mode") + (vipOk() ? "" : "  🔒 VIP")));
+        layout.addView(createSettingsLabel(Lang.tr("Flick mode") + (vipOk() ? "" : "  VIP(Bit)")));
 
         LinearLayout modeRow = new LinearLayout(ui());
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -3304,17 +3304,18 @@ public class FloatingService extends Service implements MouseController.MouseEve
         layout.addView(bitGroup);
 
         final Runnable refresh = () -> {
-            // not VIP = show the mode that is really in use (Bit)
-            boolean bit = !vipOk() || cfg[0] > 0.5f;
+            // not VIP = show the mode that is really in use (Constant)
+            boolean bit = vipOk() && cfg[0] > 0.5f;
             styleModeButton(btnConst, !bit);
             styleModeButton(btnBit, bit);
             bitGroup.setVisibility(bit ? View.VISIBLE : View.GONE);
             constExtra.setVisibility(bit ? View.GONE : View.VISIBLE);
         };
+        // Constant: everyone can use it
         btnConst.setOnClickListener(v -> {
-            if (!vipOk()) { toastVipOnly(); return; }
             cfg[0] = 0f; refresh.run(); applyViewSettingsFromButton(); savePresetToCloud();
         });
+        // Bit: VIP only
         btnBit.setOnClickListener(v -> {
             if (!vipOk()) { toastVipOnly(); return; }
             cfg[0] = 1f; refresh.run(); applyViewSettingsFromButton(); savePresetToCloud();
@@ -3328,7 +3329,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private void addStraightLineSettings(LinearLayout layout, final View container) {
         final float[] cfg = flickCfg(container);
         layout.addView(createSettingsLabel(Lang.tr("Straight line correction")
-                + (vipOk() ? "" : "  🔒 VIP")));
+                + (vipOk() ? "" : "  VIP")));
         addStraightLineAxis(layout, cfg, Lang.tr("X axis - horizontal line"), 6, 7, 8);
         addStraightLineAxis(layout, cfg, Lang.tr("Y axis - vertical line"), 9, 10, 11);
     }
@@ -5349,7 +5350,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         else stopRecoil();
         refreshRecoilUi();
         if (vip != was) {
-            Toast.makeText(this, vip ? "👑 VIP: ปลดล็อคฟีเจอร์แล้ว" : "ฟีเจอร์นี้ใช้ได้เฉพาะ VIP",
+            Toast.makeText(this, vip ? "VIP: ปลดล็อคฟีเจอร์แล้ว" : "ฟีเจอร์นี้ใช้ได้เฉพาะ VIP",
                     Toast.LENGTH_SHORT).show();
         }
     }
