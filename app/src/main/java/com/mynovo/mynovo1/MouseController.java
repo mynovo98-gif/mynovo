@@ -22,6 +22,7 @@ public class MouseController {
     // toggleViewFlickAccel / setBitParams / setLockMaxV)
     // ฟีเจอร์ที่ "ไม่ถูกล็อค" (ใช้ได้เสมอไม่ว่า VIP หรือไม่): ความไว X/Y (setViewSensitivity)
     // และความถี่ส่งตำแหน่ง Hz (setViewHz)
+    // ไม่ใช่ VIP = ใช้ได้เฉพาะโหมดคงที่ (ระบบบิตถูกล็อค)
     private volatile boolean vipUnlocked = false;
 
     public boolean isVipUnlocked() {
@@ -39,7 +40,7 @@ public class MouseController {
             resetMouseFilter();
             slcXEnabled = false;
             slcYEnabled = false;
-            viewFlickAccel = true; // ค่าเริ่มต้น (ระบบบิต)
+            viewFlickAccel = false; // ไม่ใช่ VIP = โหมดคงที่ (ระบบบิตล็อคไว้สำหรับ VIP)
             bitGain = 0f;          // ค่าเริ่มต้น (ไม่เร่งเพิ่ม)
             lockMaxV = 0.8f;       // ค่าเริ่มต้น
         }
@@ -596,8 +597,9 @@ public class MouseController {
     private float viewSensY = 1f;
 
     // ===== ระบบสบัดเมาส์: คงที่ / บิต =====
-    // true = ระบบบิต / false = ระบบคงที่ (โซนความเร็วคงที่ ทั้ง X และ Y)
-    private volatile boolean viewFlickAccel = true;
+    // true = ระบบบิต (เฉพาะ VIP) / false = ระบบคงที่ (โซนความเร็วคงที่ ทั้ง X และ Y)
+    // ค่าเริ่มต้น = คงที่ เพราะ MouseController ใหม่เริ่มที่ล็อค VIP เสมอ
+    private volatile boolean viewFlickAccel = false;
 
     // [เลิกใช้] เก็บ setter ไว้กันพรีเซ็ตเก่าพัง (ไม่มีผล)
     private volatile float lockMaxV = 0.8f;
@@ -615,14 +617,12 @@ public class MouseController {
     private float smoothedLeftSpeedPxMs = 0f;
     private static final float LEFT_SPEED_SMOOTHING_ALPHA = 0.25f;
 
-    // [ฟีเจอร์ล็อค VIP] ถ้ายังไม่ปลดล็อค จะไม่ยอมสลับออกจากค่าเริ่มต้น (ระบบบิต, ไม่มีสบัดเพิ่ม)
+    // [ฟีเจอร์ล็อค VIP] ไม่ใช่ VIP = บังคับโหมดคงที่เสมอ (ไม่ใช่แค่ไม่ยอมเปลี่ยนค่า)
     public void setViewFlickAccel(boolean on) {
-        if (!vipUnlocked) return;
-        viewFlickAccel = on;
+        viewFlickAccel = vipUnlocked && on;
     }
     public void toggleViewFlickAccel() {
-        if (!vipUnlocked) return;
-        viewFlickAccel = !viewFlickAccel;
+        viewFlickAccel = vipUnlocked && !viewFlickAccel;
     }
     public boolean isViewFlickAccel() { return viewFlickAccel; }
     public void setLockMaxV(float v) {
