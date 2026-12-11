@@ -65,6 +65,9 @@ public class MainActivity extends AppCompatActivity {
     private static final String KEY_SAVED_GAMES_JSON = "savedGamesJson";
     private static final String KEY_SAVED_PACKAGES_SET = "savedPackagesSet";
 
+    // [VIP] ชื่อคอลเลกชันที่เก็บโค้ด VIP ใน Firestore (ต้องตรงกับใน Firebase Console เป๊ะ รวมตัวพิมพ์ใหญ่/เล็ก)
+    private static final String VIP_CODES_COLLECTION = "VIP";
+
     private List<AppInfo> allInstalledApps = new ArrayList<>();
     private List<AppInfo> filteredApps = new ArrayList<>();
     private List<GameItem> savedGamesList = new ArrayList<>();
@@ -847,8 +850,8 @@ public class MainActivity extends AppCompatActivity {
     }
 
     // แลกโค้ด VIP
-    // Firestore: codes/{CODE} = { days: number, used: false }  (สร้างจาก Firebase Console)
-    //            vip/{uid}    = { expiresAt: timestamp, code: string }
+    // Firestore: VIP/{CODE} = { days: number (int64), used: false }  (สร้างจาก Firebase Console, ID ต้องเป็นตัวพิมพ์ใหญ่)
+    //            vip/{uid}  = { expiresAt: timestamp, code: string }
     // อ่านโค้ด -> เขียน batch (ทำเครื่องหมายโค้ดว่าใช้แล้ว + ต่ออายุ vip) พร้อมกันแบบ atomic
     // ความปลอดภัยอยู่ที่ Firestore Rules (ดูไฟล์ firestore.rules) ไม่ใช่ในแอป
     private void redeemVipCode(final FirebaseUser user, String raw, final Runnable onDone) {
@@ -861,16 +864,28 @@ public class MainActivity extends AppCompatActivity {
 
         final com.google.firebase.firestore.FirebaseFirestore db =
                 com.google.firebase.firestore.FirebaseFirestore.getInstance();
-        final com.google.firebase.firestore.DocumentReference codeRef = db.collection("codes").document(code);
+        // [แก้] เดิมอ่านจาก "codes" ซึ่งไม่มีใน Firestore -> ขึ้น "ไม่พบโค้ดนี้" เสมอ ตอนนี้อ่านจากคอลเลกชัน VIP
+        final com.google.firebase.firestore.DocumentReference codeRef =
+                db.collection(VIP_CODES_COLLECTION).document(code);
         final com.google.firebase.firestore.DocumentReference vipRef = db.collection("vip").document(user.getUid());
 
         codeRef.get().addOnCompleteListener(t1 -> {
             if (isFinishing()) return;
-            if (!t1.isSuccessful() || t1.getResult() == null || !t1.getResult().exists()) {
+
+            // [แก้] แยกกรณี "อ่านไม่ได้" (เช่น PERMISSION_DENIED จาก Rules / ไม่มีเน็ต) ออกจาก "ไม่มีเอกสาร"
+            // เดิมรวมเป็นข้อความ "ไม่พบโค้ดนี้" เหมือนกัน ทำให้หาสาเหตุไม่ได้
+            if (!t1.isSuccessful()) {
+                String msg = t1.getException() != null ? t1.getException().getMessage() : "error";
+                Toast.makeText(this, "❌ อ่านโค้ดไม่สำเร็จ: " + msg, Toast.LENGTH_LONG).show();
+                onDone.run();
+                return;
+            }
+            if (t1.getResult() == null || !t1.getResult().exists()) {
                 Toast.makeText(this, "❌ ไม่พบโค้ดนี้", Toast.LENGTH_LONG).show();
                 onDone.run();
                 return;
             }
+
             com.google.firebase.firestore.DocumentSnapshot cs = t1.getResult();
             Boolean used = cs.getBoolean("used");
             Long days = cs.getLong("days");
@@ -916,7 +931,10 @@ public class MainActivity extends AppCompatActivity {
                         Toast.makeText(this, "✅ ใช้โค้ดสำเร็จ +" + addDays + " วัน", Toast.LENGTH_LONG).show();
                         loadVipView(); // โหลดหน้าใหม่เพื่อแสดงวันหมดอายุล่าสุด
                     } else {
-                        Toast.makeText(this, "❌ ใช้โค้ดไม่สำเร็จ (อาจมีคนใช้ไปแล้ว)", Toast.LENGTH_LONG).show();
+                        // [แก้] แสดงสาเหตุจริง (เช่น PERMISSION_DENIED) แทนข้อความเดาเอง
+                        String msg = t3.getException() != null ? t3.getException().getMessage() : "";
+                        Toast.makeText(this, "❌ ใช้โค้ดไม่สำเร็จ" + (msg.isEmpty() ? "" : ": " + msg),
+                                Toast.LENGTH_LONG).show();
                     }
                 });
             });
