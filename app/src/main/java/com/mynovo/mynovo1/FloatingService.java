@@ -138,6 +138,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private WindowManager.LayoutParams configParams;
     private WindowManager.LayoutParams cloudParams;
 
+    // [LOGO FIX] true while the finger is on the floating logo (do not re-attach it during a drag)
+    private volatile boolean logoTouching = false;
+    // [LOGO FIX] throttle for the logo watchdog
+    private long lastLogoGuardAt = 0;
+
     private View warningDialogView = null;
     private WindowManager.LayoutParams warningParams;
 
@@ -619,6 +624,16 @@ public class FloatingService extends Service implements MouseController.MouseEve
         } catch (Throwable ignored) { fpsOverlay = null; }
     }
 
+    // [LOGO FIX] run a step that is NOT needed to show the logo; if it throws, only log it
+    // (before, any exception here tore the whole overlay down, so the logo never appeared)
+    private void safely(String what, Runnable r) {
+        try {
+            r.run();
+        } catch (Throwable t) {
+            Log.e("OVERLAY", what + " failed", t);
+        }
+    }
+
     private boolean buildOverlay() {
         if (overlayBuilt) return true;
         android.view.Display d = findTargetDisplay();
@@ -631,17 +646,20 @@ public class FloatingService extends Service implements MouseController.MouseEve
             maxScreenWidth = initSize[0];
             maxScreenHeight = initSize[1];
 
-            TouchSimulator.setContext(this);
-            ShellServerClient.setKeyListener(kbListener); // [KB]
-            ensureInputServerViaShizuku(); // start InputServer through Shizuku (faster injection path)
+            // [LOGO FIX] none of these can be allowed to stop the logo from appearing
+            safely("TouchSimulator.setContext", () -> TouchSimulator.setContext(this));
+            safely("setKeyListener", () -> ShellServerClient.setKeyListener(kbListener)); // [KB]
+            safely("ensureInputServerViaShizuku", this::ensureInputServerViaShizuku); // start InputServer through Shizuku (faster injection path)
             pushDisplayIdToSimulator(targetDisplay.getDisplayId());
             loadSettings();
 
-            enableGestureNav();
-            if (fpsTargetHz > 0) applyRefreshRate(fpsTargetHz);
-            new Thread(this::enableKeyBlockService).start();
+            safely("enableGestureNav", this::enableGestureNav);
+            safely("applyRefreshRate", () -> { if (fpsTargetHz > 0) applyRefreshRate(fpsTargetHz); });
+            safely("enableKeyBlockService", () -> new Thread(this::enableKeyBlockService).start());
             blockMetaKey = true;
-            startForegroundServiceForAndroid16();
+            // [LOGO FIX] on Android 14+ startForeground() can throw (foreground service type / permission missing),
+            // which used to kill the whole overlay build
+            safely("startForeground", this::startForegroundServiceForAndroid16);
 
             createEditModeBackground();
             createFloatingIcon();
@@ -657,34 +675,52 @@ public class FloatingService extends Service implements MouseController.MouseEve
             }
             // [FIX] only mark the overlay as built once everything above succeeded
             overlayBuilt = true;
-
-            mouseController = new MouseController(ui(), windowManager, maxScreenWidth, maxScreenHeight, cursorSize, mouseSensitivity, this);
-            applyVsyncInject();
-            startVipCheck(); // [VIP] check VIP status and unlock/lock the MouseController features
-            if (onExternalDisplay()) Log.i("MC_DEX", "display=" + targetDisplay.getDisplayId() + " refresh=" + targetDisplay.getRefreshRate() + "Hz");
-
-            // [FPS] create the FPS overlay and restore the previously saved on/off state
-            fpsOverlay = new FpsOverlay(displayContext, windowManager);
-            try {
-                boolean wantFps = getSharedPreferences("MynovoCore", MODE_PRIVATE)
-                        .getBoolean("fps_overlay_enabled", false);
-                if (wantFps) startFpsFeature();
-            } catch (Exception ignored) {}
-
-            if (!monitorThread.isAlive()) monitorThread.start();
-            monitorHandler = new Handler(monitorThread.getLooper());
-
-            checkFirstTimeLaunch();
-            registerDisplayListener();
-            updateKbGrab(); // [KB]
-            Log.i("OVERLAY", "overlay built on display=" + targetDisplay.getDisplayId()
-                    + " sdk=" + Build.VERSION.SDK_INT);
         } catch (Throwable e) {
             Log.e("OVERLAY", "buildOverlay failed", e);
             overlayBuilt = false; // let tryBuild() retry
             teardownPartialOverlay();
             return false;
         }
+
+        // ===== [LOGO FIX] From here the logo is already on screen. Every step below is guarded on its own,
+        // so a failure in one of them can no longer remove the logo (before: one exception = overlay torn down + endless retry).
+        try {
+            mouseController = new MouseController(ui(), windowManager, maxScreenWidth, maxScreenHeight, cursorSize, mouseSensitivity, this);
+            applyVsyncInject();
+        } catch (Throwable t) {
+            Log.e("OVERLAY", "MouseController init failed", t);
+            mouseController = null;
+            try {
+                Toast.makeText(this, "MouseController error: " + t, Toast.LENGTH_LONG).show();
+            } catch (Throwable ignored) {}
+        }
+        safely("startVipCheck", this::startVipCheck); // [VIP] check VIP status and unlock/lock the MouseController features
+        try {
+            if (onExternalDisplay()) Log.i("MC_DEX", "display=" + targetDisplay.getDisplayId() + " refresh=" + targetDisplay.getRefreshRate() + "Hz");
+        } catch (Throwable ignored) {}
+
+        // [FPS] create the FPS overlay and restore the previously saved on/off state
+        try {
+            fpsOverlay = new FpsOverlay(displayContext, windowManager);
+            boolean wantFps = getSharedPreferences("MynovoCore", MODE_PRIVATE)
+                    .getBoolean("fps_overlay_enabled", false);
+            if (wantFps) startFpsFeature();
+        } catch (Throwable t) {
+            Log.e("OVERLAY", "FPS overlay init failed", t);
+        }
+
+        safely("monitorThread", () -> {
+            if (!monitorThread.isAlive()) monitorThread.start();
+            monitorHandler = new Handler(monitorThread.getLooper());
+        });
+
+        safely("checkFirstTimeLaunch", this::checkFirstTimeLaunch);
+        safely("registerDisplayListener", this::registerDisplayListener);
+        safely("updateKbGrab", this::updateKbGrab); // [KB]
+        try {
+            Log.i("OVERLAY", "overlay built on display=" + targetDisplay.getDisplayId()
+                    + " sdk=" + Build.VERSION.SDK_INT);
+        } catch (Throwable ignored) {}
         return true;
     }
 
@@ -846,6 +882,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
         } catch (Exception e) {
             Log.e("OVERLAY", "rebuildOverlayForDisplay failed", e);
         }
+        // [LOGO FIX] whatever happened above, make sure the logo is attached and on top of the new buttons
+        handler.postDelayed(this::bringLogoToFront, 600);
     }
 
     private void removeViewSafely(View v) {
@@ -2261,12 +2299,46 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     // [logo fix] re-attach the floating logo on top of the window stack
+    // [LOGO FIX] skipped while the finger is on the logo (dragging); also re-shows it if it should be visible
     private void bringLogoToFront() {
         if (destroyed || floatingView == null || floatingParams == null || windowManager == null) return;
+        if (logoTouching) return;
         try {
             if (floatingView.getParent() != null) windowManager.removeViewImmediate(floatingView);
-            windowManager.addView(floatingView, floatingParams);
         } catch (Exception ignored) {}
+        try {
+            windowManager.addView(floatingView, floatingParams);
+        } catch (Exception e) {
+            Log.w("OVERLAY", "bringLogoToFront addView failed: " + e);
+        }
+        try {
+            if (!isEditModeActive() && floatingView.getVisibility() != View.VISIBLE) {
+                floatingView.setVisibility(View.VISIBLE);
+            }
+        } catch (Exception ignored) {}
+        bringCursorToFront();
+    }
+
+    // [LOGO FIX] Watchdog (called from focusGuardRunnable): if the logo was removed by the system, or left hidden
+    // while no menu is open, bring it back. Without this the logo could stay gone until the service was restarted.
+    private void ensureLogoVisible() {
+        if (destroyed || floatingView == null || floatingParams == null || windowManager == null) return;
+        if (logoTouching || batchLoading) return;
+        long now = android.os.SystemClock.uptimeMillis();
+        if (now - lastLogoGuardAt < 1500) return;
+        lastLogoGuardAt = now;
+        try {
+            if (floatingView.getParent() == null) {
+                windowManager.addView(floatingView, floatingParams);
+                Log.w("OVERLAY", "logo was detached, re-attached");
+                bringCursorToFront();
+            }
+            if (!isEditModeActive() && floatingView.getVisibility() != View.VISIBLE) {
+                floatingView.setVisibility(View.VISIBLE);
+            }
+        } catch (Exception e) {
+            Log.w("OVERLAY", "ensureLogoVisible failed: " + e);
+        }
     }
 
     private void createFloatingIcon() {
@@ -2302,8 +2374,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
             }
             floatingParams.x = dpToPx(140);
 
-            final int halfY = -(iconSize / 2);
-            final int fullY = dpToPx(0);
+            // [LOGO FIX] the resting position used to be -(iconSize / 2): half of the logo was above the top of the
+            // screen (hidden under the status bar / camera cutout on many phones). It now rests fully on screen.
+            // To get the old "half hidden" look back, change the next line to: -(iconSize / 2)
+            final int halfY = dpToPx(2);
+            final int fullY = dpToPx(2);
             floatingParams.y = halfY;
 
             floatingView = imgOverlayIcon;
@@ -2318,6 +2393,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 public boolean onTouch(View v, MotionEvent event) {
                     switch (event.getAction()) {
                         case MotionEvent.ACTION_DOWN:
+                            logoTouching = true;
                             initialX = floatingParams.x;
                             initialY = floatingParams.y;
                             initialTouchX = event.getRawX();
@@ -2340,6 +2416,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
                         case MotionEvent.ACTION_UP:
                         case MotionEvent.ACTION_CANCEL:
+                            logoTouching = false;
                             if (!isMoved) {
                                 if (isTypingMode) {
                                     setTypingMode(false);
@@ -2359,7 +2436,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
                                 }
                             }
                             floatingParams.y = halfY;
-                            windowManager.updateViewLayout(floatingView, floatingParams);
+                            if (floatingView != null && floatingView.getParent() != null) {
+                                windowManager.updateViewLayout(floatingView, floatingParams);
+                            }
                             return true;
                     }
                     return false;
@@ -3575,6 +3654,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 addMenuView.setVisibility(View.GONE);
                 menuView.setVisibility(View.GONE);
                 menuView.setVisibility(View.VISIBLE);
+                // [LOGO FIX] the main menu is open again, so the state must say so (the logo watchdog relies on it)
+                isMenuShown = true;
                 updateEditModeUI();
             });
             headerLayout.addView(btnClose);
@@ -5292,6 +5373,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
             }
             // [fix: buttons not appearing together] reveal every loaded button at once
             syncButtonsVisibility();
+            // [LOGO FIX] the buttons that were just added sit above the logo in the window stack:
+            // put the logo back on top (the cursor is raised again inside bringLogoToFront)
+            bringLogoToFront();
             bringCursorToFront();
             updateEditModeUI();
         });
@@ -5486,6 +5570,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (isTargetInForeground && !isEditModeActive() && mouseController != null) {
                     mouseController.checkAndRegainFocus();
                 }
+                // [LOGO FIX] logo watchdog: re-attach / re-show the logo if it went missing
+                ensureLogoVisible();
                 // [KB] a grab is wanted but InputServer is not connected yet (e.g. activate.sh run later) -> try reconnecting
                 // [lag fix] previously retried every 400 ms constantly, now every 3 seconds
                 if (kbGrabRequested && !ShellServerClient.isConnected()) {
