@@ -483,27 +483,17 @@ public class FloatingService extends Service implements MouseController.MouseEve
         } catch (Throwable ignored) {}
     }
 
-    // [speed] cache of drawable resource ids (getIdentifier is called many times per button while loading a preset)
-    private final Map<String, Integer> drawableIdCache = new HashMap<>();
-
     private int getDrawableId(String resName, int fallbackResId) {
-        Integer cached = drawableIdCache.get(resName);
-        int id;
-        if (cached != null) {
-            id = cached;
-        } else {
-            try {
-                id = getResources().getIdentifier(resName, "drawable", getPackageName());
-            } catch (Exception e) {
-                id = 0;
-            }
-            drawableIdCache.put(resName, id);
+        try {
+            int id = getResources().getIdentifier(resName, "drawable", getPackageName());
+            return (id != 0) ? id : fallbackResId;
+        } catch (Exception e) {
+            return fallbackResId;
         }
-        return (id != 0) ? id : fallbackResId;
     }
 
-    // [speed] decode the button images on a background thread so the main thread does not have to
-    // when the buttons are created right after entering the game (Resources caches the decoded drawables)
+    // [preload] decode the button icons on a background thread before the buttons are created,
+    // so the main thread does not have to decode them while the game is opening
     private void preloadButtonDrawables() {
         final Context c = ui();
         new Thread(() -> {
@@ -1659,7 +1649,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             pendingDefaultCount = 0;
 
             unblockUntrustedTouches();
-            preloadButtonDrawables(); // [speed] decode button images in the background
+            preloadButtonDrawables();
 
             if (!overlayInitialized) {
                 overlayInitialized = true;
@@ -1725,21 +1715,21 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 || isWaitingForKey;
     }
 
-    // [fix: buttons not appearing together / slow] Every button is its own window and the container IS the root view
-    // of that window. Changing the root view's visibility (GONE / INVISIBLE) makes the system destroy the window's
-    // surface, so showing the buttons again had to create a surface + draw for each window one after another
-    // (that is why they popped up one by one). Now the buttons always stay VISIBLE (surface stays alive) and are
-    // hidden / shown only through their alpha, applied to ALL buttons in one tight pass on the main thread.
-    //   not in the game -> alpha 0, hidden by hotkey -> alpha 0, edit mode -> alpha 1, otherwise globalBtnAlpha
+    // [fix: buttons not appearing together] Work out the visibility every button should have, then apply it to
+    // ALL buttons in one tight pass on the main thread, so they show/hide in the same frame.
+    //   not in the game -> GONE, hidden by hotkey -> INVISIBLE, otherwise VISIBLE
     private void syncButtonsVisibility() {
-        boolean edit = isEditModeActive();
-        boolean hide = !isTargetInForeground
-                || (buttonsHidden && !edit && toggleBtnsKeyId != -1);
-        float a = hide ? 0f : (edit ? 1.0f : globalBtnAlpha);
+        int want;
+        if (!isTargetInForeground) {
+            want = View.GONE;
+        } else if (buttonsHidden && !isEditModeActive() && toggleBtnsKeyId != -1) {
+            want = View.INVISIBLE;
+        } else {
+            want = View.VISIBLE;
+        }
         for (View b : mappingButtons) {
             if (b == null) continue;
-            if (b.getVisibility() != View.VISIBLE) b.setVisibility(View.VISIBLE);
-            if (b.getAlpha() != a) b.setAlpha(a);
+            if (b.getVisibility() != want) b.setVisibility(want);
         }
     }
 
@@ -2199,8 +2189,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         for (View container : mappingButtons) {
             if (container == null) continue;
-            // [changed] the button alpha (edit mode = 1.0, otherwise globalBtnAlpha, or 0 when hidden) is now set for
-            // all buttons together in syncButtonsVisibility() at the end of this method
+            container.setAlpha(editMode ? 1.0f : globalBtnAlpha);
 
             if ("MOUSE_LOCK".equals(String.valueOf(container.getTag()))) {
                 TextView mtv = buttonTextViewMap.get(container);
@@ -2252,8 +2241,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             } catch (Exception ignored) {}
         }
 
-        // sets alpha / visibility of all buttons in one pass (it returns early only while the game is not in front,
-        // in which case the buttons keep the alpha 0 they were given when the game left the front)
         applyButtonsHiddenState();
     }
 
@@ -3565,3 +3552,2239 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
     }
 
+    private void createAddMenuWindow() {
+        try {
+            LinearLayout addMenuLayout = new LinearLayout(ui());
+            addMenuLayout.setOrientation(LinearLayout.VERTICAL);
+            addMenuLayout.setPadding(dpToPx(4), dpToPx(4), dpToPx(4), dpToPx(4));
+
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.parseColor("#151823"));
+            bg.setCornerRadius(dpToPx(20));
+            bg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
+            addMenuLayout.setBackground(bg);
+
+            LinearLayout headerLayout = new LinearLayout(ui());
+            headerLayout.setOrientation(LinearLayout.HORIZONTAL);
+            headerLayout.setGravity(Gravity.CENTER_VERTICAL);
+            headerLayout.setPadding(0, 0, 0, dpToPx(4));
+
+            LinearLayout titleContainer = new LinearLayout(ui());
+            titleContainer.setOrientation(LinearLayout.VERTICAL);
+            titleContainer.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f));
+
+            TextView tvTitle = new TextView(ui());
+            tvTitle.setText(Lang.tr("Add control"));
+            tvTitle.setTextColor(Color.WHITE);
+            tvTitle.setTextSize(15f);
+            tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+            titleContainer.addView(tvTitle);
+            headerLayout.addView(titleContainer);
+
+            TextView btnClose = new TextView(ui());
+            btnClose.setText("X");
+            btnClose.setTextColor(Color.parseColor("#8C92A4"));
+            btnClose.setTextSize(16f);
+            btnClose.setGravity(Gravity.CENTER);
+            btnClose.setPadding(dpToPx(6), dpToPx(6), dpToPx(6), dpToPx(6));
+            btnClose.setOnClickListener(v -> {
+                if (isWaitingForKey) cancelKeyWait();
+                addMenuView.setVisibility(View.GONE);
+                menuView.setVisibility(View.GONE);
+                menuView.setVisibility(View.VISIBLE);
+                updateEditModeUI();
+            });
+            headerLayout.addView(btnClose);
+            addMenuLayout.addView(headerLayout);
+
+            int idTap = getDrawableId("btn_tap", R.drawable.btn_b);
+            int idDpad = getDrawableId("btn_dpad", R.drawable.btn_b);
+            int idFps = getDrawableId("btn_fps", R.drawable.btn_b);
+            int idRapid = getDrawableId("btn_rapid", R.drawable.btn_b);
+            int idFire = getDrawableId("btn_fire_box", R.drawable.btn_b);
+
+            int defaultCenterX = (int)(maxScreenWidth / 2f) - dpToPx(80);
+            int defaultCenterY = (int)(maxScreenHeight / 2f) - dpToPx(80);
+
+            android.widget.ScrollView sv = makeCappedScrollView(dpToPx(90));
+            showScrollBar(sv);
+            LinearLayout rows = new LinearLayout(ui());
+            rows.setOrientation(LinearLayout.VERTICAL);
+            rows.setPadding(0, 0, dpToPx(6), 0); // keep the scroll bar off the card edge
+            sv.addView(rows, new android.widget.ScrollView.LayoutParams(
+                    android.widget.ScrollView.LayoutParams.MATCH_PARENT,
+                    android.widget.ScrollView.LayoutParams.WRAP_CONTENT));
+
+            rows.addView(createButtonRow(
+                Lang.tr("ปุ่มแตะ"), idTap, v -> addNewMappingButton("NORMAL", defaultCenterX, defaultCenterY, false, -1, true),
+                Lang.tr("ปุ่มเดิน"), idDpad, v -> {
+                    if (dPadController != null) return;
+                    addNewMappingButton("DPAD", defaultCenterX, defaultCenterY, false, -1, true);
+                }
+            ));
+
+            rows.addView(createButtonRow(
+                Lang.tr("ล็อคเมาส์"), idFps, v -> addNewMappingButton("HIDE_MOUSE", defaultCenterX, defaultCenterY, false, -1, true),
+                Lang.tr("Rapid tap"), idRapid, v -> addNewMappingButton("RAPID_FIRE", defaultCenterX, defaultCenterY, false, -1, true)
+            ));
+
+            // Fire button only (the Swipe card was removed); the right slot stays empty
+            rows.addView(createButtonRow(
+                Lang.tr("ปุ่มยิง"), idFire, v -> {
+                    int fireKeyId = makeKeyId(60001, 0);
+                    addNewMappingButton("FIRE", defaultCenterX, defaultCenterY, false, fireKeyId, true);
+                },
+                null, 0, null
+            ));
+
+            // Recoil panel at the very bottom of the menu: ON/OFF, direction (up/down), strength 0-100
+            rows.addView(createRecoilRow());
+
+            addMenuLayout.addView(sv, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+            addMenuView = addMenuLayout;
+            // Flush to the left edge of the screen (LAYOUT_IN_SCREEN + NO_LIMITS + cutout ALWAYS)
+            addMenuParams = new WindowManager.LayoutParams(
+                    dpToPx(262), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    PixelFormat.TRANSLUCENT);
+            addMenuParams.gravity = Gravity.TOP | Gravity.START;
+            addMenuParams.x = 0; addMenuParams.y = 0;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                addMenuParams.layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+            }
+            addMenuView.setVisibility(View.GONE);
+            windowManager.addView(addMenuView, addMenuParams);
+        } catch (Exception e) {
+            Log.e("OVERLAY", "createAddMenuWindow failed", e);
+        }
+    }
+
+    private void showAddMenu() {
+        if (addMenuView == null) return;
+        try {
+            if (addMenuView.getParent() != null) windowManager.removeView(addMenuView);
+            windowManager.addView(addMenuView, addMenuParams);
+        } catch (Exception ignored) {}
+        addMenuView.setVisibility(View.VISIBLE);
+        bringCursorToFront();
+    }
+
+    private LinearLayout createButtonRow(String text1, int iconRes1, View.OnClickListener l1, String text2, int iconRes2, View.OnClickListener l2) {
+        LinearLayout row = new LinearLayout(ui());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rowParams.setMargins(0, dpToPx(3), 0, dpToPx(3));
+        row.setLayoutParams(rowParams);
+        row.addView(createSingleMenuCard(text1, iconRes1, l1));
+        if (text2 == null) {
+            View spacer = new View(ui());
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, dpToPx(108), 1.0f);
+            sp.setMargins(dpToPx(3), 0, dpToPx(3), 0);
+            spacer.setLayoutParams(sp);
+            row.addView(spacer);
+        } else {
+            row.addView(createSingleMenuCard(text2, iconRes2, l2));
+        }
+        return row;
+    }
+
+    private View createSingleMenuCard(String title, int iconResId, View.OnClickListener listener) {
+        LinearLayout card = new LinearLayout(ui());
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER);
+        card.setPadding(dpToPx(4), dpToPx(2), dpToPx(4), dpToPx(2));
+
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(Color.parseColor("#1B1F2D"));
+        cardBg.setCornerRadius(dpToPx(10));
+        cardBg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
+        card.setBackground(cardBg);
+
+        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(0, dpToPx(108), 1.0f);
+        cardParams.setMargins(dpToPx(3), 0, dpToPx(3), 0);
+        card.setLayoutParams(cardParams);
+
+        ImageView ivIcon = new ImageView(ui());
+        ivIcon.setImageResource(iconResId);
+        ivIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        ivIcon.setLayoutParams(new LinearLayout.LayoutParams(dpToPx(84), dpToPx(84)));
+        card.addView(ivIcon);
+
+        TextView tvLabel = new TextView(ui());
+        tvLabel.setText(title);
+        tvLabel.setTextColor(Color.WHITE);
+        tvLabel.setTextSize(11f);
+        tvLabel.setGravity(Gravity.CENTER);
+        tvLabel.setPadding(0, dpToPx(3), 0, 0);
+        card.addView(tvLabel);
+
+        card.setOnClickListener(listener);
+        return card;
+    }
+
+    private void updateDpadButtonsSize() {
+        for (View container : mappingButtons) {
+            if (container != null && "DPAD".equals(container.getTag())) {
+                int mainSize = dpadSize;
+                int padding = dpToPx(10);
+                int containerSize = mainSize + (padding * 2);
+
+                WindowManager.LayoutParams lp = (WindowManager.LayoutParams) container.getLayoutParams();
+                if (lp != null) {
+                    lp.width = containerSize;
+                    lp.height = containerSize;
+                    try {
+                        windowManager.updateViewLayout(container, lp);
+                    } catch (Exception ignored) {}
+                }
+
+                if (container instanceof FrameLayout) {
+                    FrameLayout fl = (FrameLayout) container;
+                    for (int i = 0; i < fl.getChildCount(); i++) {
+                        View child = fl.getChildAt(i);
+                        if (child instanceof TextView || "DPAD_IMG".equals(child.getTag())) {
+                            FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) child.getLayoutParams();
+                            flp.width = mainSize;
+                            flp.height = mainSize;
+                            child.setLayoutParams(flp);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private void createIconSettingsWindow() {
+        try {
+            final LinearLayout outer = new LinearLayout(ui());
+            outer.setOrientation(LinearLayout.VERTICAL);
+            outer.setPadding(dpToPx(20), dpToPx(20), dpToPx(20), dpToPx(20));
+
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.parseColor("#282B3E"));
+            bg.setCornerRadius(dpToPx(16));
+            bg.setStroke(dpToPx(2), Color.parseColor("#44496B"));
+            outer.setBackground(bg);
+
+            TextView tvTitle = new TextView(ui());
+            tvTitle.setText(Lang.tr("System Settings"));
+            tvTitle.setTextColor(Color.WHITE);
+            tvTitle.setTextSize(18f);
+            tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+            tvTitle.setGravity(Gravity.CENTER);
+            tvTitle.setPadding(0, 0, 0, dpToPx(20));
+            outer.addView(tvTitle);
+
+            android.widget.ScrollView sv = makeCappedScrollView(dpToPx(200));
+            final LinearLayout layout = new LinearLayout(ui());
+            layout.setOrientation(LinearLayout.VERTICAL);
+            sv.addView(layout, new android.widget.ScrollView.LayoutParams(
+                    android.widget.ScrollView.LayoutParams.MATCH_PARENT,
+                    android.widget.ScrollView.LayoutParams.WRAP_CONTENT));
+            outer.addView(sv, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+            // Language: Thai / English / Portuguese (Brazil)
+            layout.addView(createSettingsLabel(Lang.tr("Language")));
+            LinearLayout langRow = new LinearLayout(ui());
+            langRow.setOrientation(LinearLayout.HORIZONTAL);
+            langRow.setGravity(Gravity.CENTER);
+            for (int i = 0; i < Lang.CODES.length; i++) {
+                final String lc = Lang.CODES[i];
+                Button lb = createSubMenuOption(Lang.NAMES[i], "#2E3447", v -> onLanguageClick(lc));
+                LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, dpToPx(44), 1f);
+                llp.setMargins(dpToPx(4), 0, dpToPx(4), 0);
+                lb.setLayoutParams(llp);
+                lb.setTextSize(13f);
+                styleModeButton(lb, lc.equals(Lang.code()));
+                langRow.addView(lb);
+            }
+            layout.addView(langRow);
+
+            layout.addView(createSettingsLabel(Lang.tr("Menu icon opacity")));
+            SeekBar alphaSeekBar = new SeekBar(ui());
+            alphaSeekBar.setMax(100);
+            alphaSeekBar.setProgress((int)(currentAlpha * 100));
+            alphaSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                    currentAlpha = Math.max(0.3f, progress / 100f);
+                    if (floatingView != null) floatingView.setAlpha(currentAlpha);
+                    saveSettings();
+                }
+                @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+                @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+            });
+            layout.addView(alphaSeekBar);
+
+            final TextView tvDpadLabel = createSettingsLabel(Lang.tr("Joystick button size (DPAD Size): ") + dpadSizeDp + " dp");
+            layout.addView(tvDpadLabel);
+
+            SeekBar dpadSizeSeekBar = new SeekBar(ui());
+            dpadSizeSeekBar.setMax(200);
+            dpadSizeSeekBar.setProgress(Math.max(0, dpadSizeDp - 80));
+            dpadSizeSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                    dpadSizeDp = 80 + progress;
+                    dpadSize = dpToPx(dpadSizeDp);
+                    tvDpadLabel.setText(Lang.tr("Joystick button size (DPAD Size): ") + dpadSizeDp + " dp");
+                    updateDpadButtonsSize();
+                    saveSettings();
+                }
+                @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+                @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+            });
+            layout.addView(dpadSizeSeekBar);
+
+            final TextView tvBtnSize = createSettingsLabel(Lang.tr("All buttons size (Button Size): ") + globalBtnSizeDp + " dp");
+            layout.addView(tvBtnSize);
+            SeekBar btnSizeBar = new SeekBar(ui());
+            btnSizeBar.setMax(96 - 20);
+            btnSizeBar.setProgress(Math.max(0, Math.min(96 - 20, globalBtnSizeDp - 20)));
+            btnSizeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                    int dp = 20 + progress;
+                    tvBtnSize.setText(Lang.tr("All buttons size (Button Size): ") + dp + " dp");
+                    applyGlobalButtonSize(dp);
+                    saveSettings();
+                }
+                @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+                @Override public void onStopTrackingTouch(SeekBar seekBar) { savePresetToCloud(); }
+            });
+            layout.addView(btnSizeBar);
+
+            final int minPct = Math.round(BTN_MIN_ALPHA * 100f);
+            int curBtnPct = Math.max(minPct, Math.min(100, Math.round(globalBtnAlpha * 100f)));
+            final TextView tvBtnAlpha = createSettingsLabel(Lang.tr("All buttons opacity (Button Opacity): ") + curBtnPct + "%");
+            layout.addView(tvBtnAlpha);
+            SeekBar btnAlphaBar = new SeekBar(ui());
+            btnAlphaBar.setMax(100 - minPct);
+            btnAlphaBar.setProgress(curBtnPct - minPct);
+            btnAlphaBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                    int pct = minPct + progress;
+                    tvBtnAlpha.setText(Lang.tr("All buttons opacity (Button Opacity): ") + pct + "%");
+                    applyGlobalButtonAlpha(pct / 100f);
+                    saveSettings();
+                }
+                @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+                @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+            });
+            layout.addView(btnAlphaBar);
+
+            layout.addView(createSettingsLabel(Lang.tr("Virtual mouse size (Pointer Size)")));
+            SeekBar sizeSeekBar = new SeekBar(ui());
+            sizeSeekBar.setMax(100);
+            int currentSizeDp = Math.round(cursorSize / (float) dpToPx(1));
+            int sizeProgress = (currentSizeDp - 20) * 2;
+            sizeSeekBar.setProgress(Math.max(0, Math.min(100, sizeProgress)));
+
+            sizeSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                    cursorSize = dpToPx(20 + (progress / 2));
+                    if (mouseController != null) mouseController.updateCursorSize(cursorSize);
+                    saveSettings();
+                }
+                @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+                @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+            });
+            layout.addView(sizeSeekBar);
+
+            TextView tvSpeedLabel = createSettingsLabel(Lang.tr("Mouse speed (Sensitivity): ") + String.format("%.1f", mouseSensitivity) + "x");
+            layout.addView(tvSpeedLabel);
+
+            SeekBar speedSeekBar = new SeekBar(ui());
+            speedSeekBar.setMax(100);
+            speedSeekBar.setProgress((int) (mouseSensitivity * 10));
+            speedSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                    mouseSensitivity = Math.max(0.5f, progress / 10f);
+                    tvSpeedLabel.setText(Lang.tr("Mouse speed (Sensitivity): ") + String.format("%.1f", mouseSensitivity) + "x");
+                    if (mouseController != null) mouseController.updateSensitivity(mouseSensitivity);
+                    saveSettings();
+                }
+                @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+                @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+            });
+            layout.addView(speedSeekBar);
+
+            // Hotkey to show/hide buttons
+            layout.addView(createSettingsLabel(Lang.tr("Hotkey to show/hide buttons")));
+            LinearLayout toggleRow = new LinearLayout(ui());
+            toggleRow.setOrientation(LinearLayout.HORIZONTAL);
+            toggleRow.setGravity(Gravity.CENTER_VERTICAL);
+
+            btnToggleKeyRef = createSubMenuOption(toggleKeyButtonText(), "#2E3447",
+                    v -> startToggleKeyWait());
+            btnToggleKeyRef.setLayoutParams(new LinearLayout.LayoutParams(0, dpToPx(44), 3f));
+
+            Button btnClearKey = createSubMenuOption(Lang.tr("Clear"), "#FF5555",
+                    v -> { cancelToggleKeyWait(); setToggleKey(-1); });
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, dpToPx(44), 1f);
+            clp.leftMargin = dpToPx(8);
+            btnClearKey.setLayoutParams(clp);
+
+            toggleRow.addView(btnToggleKeyRef);
+            toggleRow.addView(btnClearKey);
+            layout.addView(toggleRow);
+
+            // [FPS] toggle the floating FPS display (replaces the old exclusive keyboard grab button)
+            layout.addView(createSettingsLabel(Lang.tr("Show FPS")));
+            btnFpsToggleRef = createSubMenuOption(fpsToggleButtonText(), "#2E3447",
+                    v -> onFpsToggleButtonClick());
+            btnFpsToggleRef.setLayoutParams(new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(44)));
+            layout.addView(btnFpsToggleRef);
+
+            // Choose FPS (lock screen refresh rate) 60 / 90 / 120
+            layout.addView(createSettingsLabel(Lang.tr("Choose FPS (lock screen refresh rate)")));
+            LinearLayout rateRow = new LinearLayout(ui());
+            rateRow.setOrientation(LinearLayout.HORIZONTAL);
+            rateRow.setGravity(Gravity.CENTER);
+            for (int i = 0; i < 3; i++) {
+                final int hz = RATE_STEPS[i];
+                btnRateOpt[i] = createSubMenuOption(hz + "", "#2E3447", v -> onRateButtonClick(hz));
+                LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(0, dpToPx(44), 1f);
+                rp.setMargins(dpToPx(4), 0, dpToPx(4), 0);
+                btnRateOpt[i].setLayoutParams(rp);
+                rateRow.addView(btnRateOpt[i]);
+            }
+            layout.addView(rateRow);
+            refreshRateButtons();
+
+            Button btnClose = new Button(ui());
+            btnClose.setText(Lang.tr("CLOSE"));
+            btnClose.setTextColor(Color.parseColor("#282B3E"));
+            btnClose.setBackgroundColor(Color.WHITE);
+            btnClose.setTextSize(12f);
+            LinearLayout.LayoutParams btnParams = new LinearLayout.LayoutParams(dpToPx(100), dpToPx(40));
+            btnParams.gravity = Gravity.END;
+            btnParams.topMargin = dpToPx(30);
+            btnClose.setLayoutParams(btnParams);
+            btnClose.setOnClickListener(v -> {
+                if (isWaitingToggleKey) cancelToggleKeyWait();
+                if (isWaitingForKey) cancelKeyWait();
+                iconSettingsView.setVisibility(View.GONE);
+                menuView.setVisibility(View.VISIBLE);
+                updateEditModeUI();
+            });
+            outer.addView(btnClose);
+
+            configParams = new WindowManager.LayoutParams(
+                    dpToPx(400), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+            configParams.gravity = Gravity.CENTER;
+
+            iconSettingsView = outer;
+            iconSettingsView.setVisibility(View.GONE);
+            windowManager.addView(iconSettingsView, configParams);
+        } catch (Exception e) {
+            Log.e("OVERLAY", "createIconSettingsWindow failed", e);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private int[] realScreenSize() {
+        try {
+            android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
+            windowManager.getDefaultDisplay().getRealMetrics(dm);
+            if (dm.widthPixels > 0 && dm.heightPixels > 0) {
+                return new int[]{dm.widthPixels, dm.heightPixels};
+            }
+        } catch (Exception ignored) {}
+        return new int[]{(int) maxScreenWidth, (int) maxScreenHeight};
+    }
+
+    private void resetAllMappingButtons() {
+        if (destroyed) return;
+        if (isWaitingForKey) cancelKeyWait();
+        closeButtonSettings();
+
+        stopRecoil();
+        if (dPadController != null) dPadController.release();
+        dPadController = null;
+        stopAllRapidTaps();
+        TouchSimulator.releaseTouch();
+        mouseLeftToken = 0;
+
+        for (Runnable r : rapidFireRunnables.values()) handler.removeCallbacks(r);
+        rapidFireRunnables.clear();
+        activeTouchPointers.clear();
+
+        for (View btn : new ArrayList<>(mappingButtons)) {
+            try { windowManager.removeView(btn); } catch (Exception ignored) {}
+        }
+        mappingButtons.clear();
+        buttonKeyMap.clear();
+        buttonTextViewMap.clear();
+        buttonSizeDpMap.clear();
+        buttonAlphaMap.clear();
+        buttonSensXMap.clear();
+        buttonSensYMap.clear();
+        buttonHzMap.clear();
+        buttonFlickMap.clear();
+        clearAllRapidData();
+
+        savePresetToCloud();
+        updateEditModeUI();
+    }
+
+    private TextView createSettingsLabel(String text) {
+        TextView tv = new TextView(ui());
+        tv.setText(text);
+        tv.setTextColor(Color.parseColor("#A0A5C0"));
+        tv.setTextSize(13f);
+        tv.setPadding(dpToPx(10), dpToPx(15), 0, dpToPx(8));
+        return tv;
+    }
+
+    private void createCloudWindow() {
+        try {
+            LinearLayout card = new LinearLayout(ui());
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dpToPx(16), dpToPx(14), dpToPx(16), dpToPx(10));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.parseColor("#151823"));
+            bg.setCornerRadius(dpToPx(20));
+            bg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
+            card.setBackground(bg);
+
+            TextView tvTitle = new TextView(ui());
+            tvTitle.setText(Lang.tr("บันทึกปุ่ม"));
+            tvTitle.setTextColor(Color.parseColor("#8BE9FD"));
+            tvTitle.setTextSize(16f);
+            tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+            tvTitle.setGravity(Gravity.CENTER);
+            tvTitle.setPadding(0, 0, 0, dpToPx(6));
+            card.addView(tvTitle);
+
+            android.widget.ScrollView sv = makeCappedScrollView(dpToPx(170));
+            LinearLayout body = new LinearLayout(ui());
+            body.setOrientation(LinearLayout.VERTICAL);
+            sv.addView(body, new android.widget.ScrollView.LayoutParams(
+                    android.widget.ScrollView.LayoutParams.MATCH_PARENT,
+                    android.widget.ScrollView.LayoutParams.WRAP_CONTENT));
+            card.addView(sv, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+            // ---- Choose from 3 preset slots ----
+            body.addView(cloudLabel(Lang.tr("Choose preset")));
+            LinearLayout slotRow = cloudRow();
+            for (int i = 0; i < 3; i++) {
+                final int slot = i;
+                btnSlot[i] = cloudButton(Lang.tr("Preset ") + (i + 1), "#8BE9FD", v -> switchPresetSlot(slot));
+                slotRow.addView(btnSlot[i]);
+            }
+            body.addView(slotRow);
+            refreshSlotButtons();
+
+            body.addView(cloudDivider());
+
+            // ---- Save / Load ----
+            body.addView(cloudLabel(Lang.tr("Manage buttons")));
+            LinearLayout saveRow = cloudRow();
+            saveRow.addView(cloudButton(Lang.tr("Save"), "#50FA7B", v -> {
+                savePresetToCloud();
+                Toast.makeText(this, Lang.tr("Saved to preset ") + (presetSlot + 1),
+                        Toast.LENGTH_SHORT).show();
+                setCloudFocusable(false);
+                closeSubWindows();
+                updateEditModeUI();
+            }));
+            saveRow.addView(cloudButton(Lang.tr("โหลดปุ่ม"), "#BD93F9", v -> {
+                loadPresetFromCloud();
+                Toast.makeText(this, Lang.tr("Loaded preset ") + (presetSlot + 1),
+                        Toast.LENGTH_SHORT).show();
+                setCloudFocusable(false);
+                closeSubWindows();
+                updateEditModeUI();
+            }));
+            body.addView(saveRow);
+
+            body.addView(cloudDivider());
+
+            // ---- Share buttons by code / file ----
+            body.addView(cloudLabel(Lang.tr("Share buttons by code / file")));
+            LinearLayout shareRow = cloudRow();
+            shareRow.addView(cloudButton(Lang.tr("คัดลอกโค้ดปุ่ม"), "#F1FA8C", v -> onCopyShareCode()));
+            shareRow.addView(cloudButton(Lang.tr("ใส่โค้ดปุ่ม"), "#FFB86C", v -> onImportShareCode()));
+            body.addView(shareRow);
+
+            LinearLayout fileRow = cloudRow();
+            fileRow.addView(cloudButton(Lang.tr("บันทึกไฟล์ปุ่ม"), "#F1FA8C", v -> onExportFile()));
+            fileRow.addView(cloudButton(Lang.tr("ใส่ไฟล์ปุ่ม"), "#FFB86C", v -> onImportFile()));
+            body.addView(fileRow);
+
+            etShareCode = new EditText(ui());
+            etShareCode.setHint(Lang.tr("Paste the code here (tap the field, then paste)"));
+            etShareCode.setHintTextColor(Color.parseColor("#5C6280"));
+            etShareCode.setTextColor(Color.WHITE);
+            etShareCode.setTextSize(11f);
+            etShareCode.setMaxLines(3);
+            etShareCode.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            etShareCode.setImeOptions(EditorInfo.IME_ACTION_DONE);
+            etShareCode.setPadding(dpToPx(10), dpToPx(8), dpToPx(10), dpToPx(8));
+            GradientDrawable etBg = new GradientDrawable();
+            etBg.setColor(Color.parseColor("#0F111A"));
+            etBg.setCornerRadius(dpToPx(8));
+            etBg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
+            etShareCode.setBackground(etBg);
+            LinearLayout.LayoutParams etLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            etLp.setMargins(dpToPx(4), dpToPx(6), dpToPx(4), dpToPx(4));
+            etShareCode.setLayoutParams(etLp);
+            etShareCode.setOnEditorActionListener((tv, actionId, ev) -> {
+                etShareCode.clearFocus();
+                setCloudFocusable(false);
+                return true;
+            });
+            etShareCode.setOnFocusChangeListener((v, has) -> { if (!has) setCloudFocusable(false); });
+            etShareCode.setOnTouchListener((v, ev) -> {
+                if (ev.getAction() == MotionEvent.ACTION_DOWN) {
+                    setCloudFocusable(true);
+                    etShareCode.post(etShareCode::requestFocus);
+                }
+                return false;
+            });
+            body.addView(etShareCode);
+
+            // ---- Bottom bar: Reset / Close (always pinned to the bottom, does not scroll with the content) ----
+            card.addView(cloudDivider());
+            LinearLayout footer = cloudRow();
+            footer.addView(cloudButton(Lang.tr("Reset buttons"), "#FF5555", v -> {
+                setCloudFocusable(false);
+                showWarningDialog(
+                        Lang.tr("Reset buttons of preset ") + (presetSlot + 1),
+                        Lang.tr("All buttons on the screen for this game in preset ") + (presetSlot + 1)
+                                + Lang.tr(" will be deleted (other presets are not touched)"),
+                        () -> {
+                            resetAllMappingButtons();
+                            Toast.makeText(this, Lang.tr("Buttons reset!"), Toast.LENGTH_SHORT).show();
+                            if (cloudView != null) cloudView.setVisibility(View.GONE);
+                            if (menuView != null) menuView.setVisibility(View.VISIBLE);
+                            updateEditModeUI();
+                        });
+            }));
+            footer.addView(cloudButton(Lang.tr("Close"), "#A0A5C0", v -> {
+                if (isWaitingForKey) cancelKeyWait();
+                setCloudFocusable(false);
+                cloudView.setVisibility(View.GONE);
+                menuView.setVisibility(View.VISIBLE);
+                updateEditModeUI();
+            }));
+            card.addView(footer);
+
+            cloudParams = new WindowManager.LayoutParams(
+                    dpToPx(360), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+            cloudParams.gravity = Gravity.CENTER;
+
+            cloudView = card;
+            cloudView.setVisibility(View.GONE);
+            windowManager.addView(cloudView, cloudParams);
+        } catch (Exception e) {
+            Log.e("OVERLAY", "createCloudWindow failed", e);
+        }
+    }
+
+    // ---------- UI helpers ----------
+
+    private TextView cloudLabel(String text) {
+        TextView tv = new TextView(ui());
+        tv.setText(text);
+        tv.setTextColor(Color.parseColor("#8C92A4"));
+        tv.setTextSize(12f);
+        tv.setPadding(dpToPx(4), dpToPx(6), 0, dpToPx(4));
+        return tv;
+    }
+
+    private LinearLayout cloudRow() {
+        LinearLayout row = new LinearLayout(ui());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER);
+        return row;
+    }
+
+    private View cloudDivider() {
+        View d = new View(ui());
+        d.setBackgroundColor(Color.parseColor("#262B3D"));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dpToPx(1)));
+        lp.setMargins(0, dpToPx(8), 0, dpToPx(4));
+        d.setLayoutParams(lp);
+        return d;
+    }
+
+    private Button cloudButton(String text, String colorHex, View.OnClickListener l) {
+        Button b = new Button(ui());
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextSize(13f);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setPadding(dpToPx(6), 0, dpToPx(6), 0);
+        b.setTag(colorHex);
+        styleCloudButton(b, false);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dpToPx(40), 1f);
+        lp.setMargins(dpToPx(4), dpToPx(2), dpToPx(4), dpToPx(2));
+        b.setLayoutParams(lp);
+        b.setOnClickListener(l);
+        return b;
+    }
+
+    private void styleCloudButton(Button b, boolean selected) {
+        String hex = b.getTag() instanceof String ? (String) b.getTag() : "#8BE9FD";
+        GradientDrawable g = new GradientDrawable();
+        g.setCornerRadius(dpToPx(10));
+        if (selected) {
+            g.setColor(Color.parseColor(hex));
+            b.setTextColor(Color.parseColor("#1B1E2E"));
+        } else {
+            g.setColor(Color.parseColor("#1E2235"));
+            g.setStroke(Math.max(1, dpToPx(1)), Color.parseColor(hex));
+            b.setTextColor(Color.parseColor(hex));
+        }
+        b.setBackground(g);
+    }
+
+    private void refreshSlotButtons() {
+        for (int i = 0; i < 3; i++) {
+            if (btnSlot[i] != null) styleCloudButton(btnSlot[i], i == presetSlot);
+        }
+    }
+
+    private void setCloudFocusable(boolean on) {
+        if (settingsTextEditing == on) return;
+        // while typing/pasting a code, the keyboard must be released to the system (same as the numeric settings field)
+        settingsTextEditing = on;
+        updateKbGrab();
+        try {
+            if (cloudView == null || cloudParams == null || cloudView.getParent() == null) return;
+            if (on) {
+                cloudParams.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+                cloudParams.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN;
+            } else {
+                cloudParams.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+            }
+            windowManager.updateViewLayout(cloudView, cloudParams);
+        } catch (Exception ignored) {}
+    }
+
+    // ---------- Switch preset ----------
+
+    private void switchPresetSlot(int slot) {
+        if (slot == presetSlot || slot < 0 || slot > 2) return;
+        if (!batchLoading) savePresetToCloud();      // save the old slot before switching
+        presetSlot = slot;
+        try {
+            getSharedPreferences("MynovoCore", MODE_PRIVATE).edit()
+                    .putInt("preset_slot", presetSlot).apply();
+        } catch (Exception ignored) {}
+        refreshSlotButtons();
+        loadPresetFromCloud();
+        Toast.makeText(this, Lang.tr("Using preset ") + (presetSlot + 1), Toast.LENGTH_SHORT).show();
+    }
+
+    // ---------- Button share code system ----------
+
+    private void onCopyShareCode() {
+        String code = encodeShareCode();
+        if (code == null) {
+            Toast.makeText(this, Lang.tr("No buttons to share in this preset yet"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(
+                    android.content.ClipData.newPlainText("MynovoPreset", code));
+        } catch (Exception ignored) {}
+        if (etShareCode != null) etShareCode.setText(code);
+        Toast.makeText(this, Lang.tr("Code copied (you can send it to a friend)"), Toast.LENGTH_SHORT).show();
+    }
+
+    private String readClipboardText() {
+        try {
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            android.content.ClipData d = cm != null ? cm.getPrimaryClip() : null;
+            if (d != null && d.getItemCount() > 0) {
+                CharSequence t = d.getItemAt(0).coerceToText(this);
+                if (t != null) return t.toString().trim();
+            }
+        } catch (Exception ignored) {}
+        return "";
+    }
+
+    private static final String SHARE_PREFIX = "MNV1:";
+    private static final String SHARE_PREFIX2 = "MNV2:";
+    private static final int SHARE_MAX_BUTTONS = 60;
+    private static final java.util.List<String> SHARE_TYPES = java.util.Arrays.asList(
+            "NORMAL", "DPAD", "HIDE_MOUSE", "RAPID_FIRE", "MOUSE_LOCK", "FIRE", "SWIPE", "ZOOM");
+
+    private static boolean near(double a, double b) { return Math.abs(a - b) < 0.004; }
+    private static int c100(double v) { return (int) Math.round(v * 100.0); }
+
+    private String encodeShareCode() {
+        try {
+            savePresetToCloud();
+            SharedPreferences prefs = getSharedPreferences(mappingPrefsName(), MODE_PRIVATE);
+            String arr = prefs.getString(presetKey(onExternalDisplay()), "");
+            if (arr == null || arr.isEmpty() || arr.equals("[]")) return null;
+            JSONArray src = new JSONArray(arr);
+            int n = Math.min(src.length(), SHARE_MAX_BUTTONS);
+
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            java.io.DataOutputStream out = new java.io.DataOutputStream(bos);
+            out.writeShort((int) maxScreenWidth);
+            out.writeShort((int) maxScreenHeight);
+            out.writeByte(n);
+
+            for (int i = 0; i < n; i++) {
+                JSONObject b = src.getJSONObject(i);
+                int ti = Math.max(0, SHARE_TYPES.indexOf(b.optString("type", "NORMAL")));
+                if (b.optInt("tg", 0) == 1) ti |= 0x80;   // high bit = press-to-start/press-to-stop mode
+                out.writeByte(ti);
+                out.writeShort(b.getInt("x"));
+                out.writeShort(b.getInt("y"));
+
+                int key = b.optInt("key", -1);
+                double sx = b.optDouble("sx", 1.0), sy = b.optDouble("sy", 1.0);
+                int hz = b.optInt("hz", 500);
+                boolean flick = b.has("fm") && !(b.optInt("fm", 1) == 1
+                        && near(b.optDouble("lm", 0.8), 0.8) && near(b.optDouble("br", 0.8), 0.8)
+                        && near(b.optDouble("bg", 0.0), 0.0) && near(b.optDouble("bm", 4.0), 4.0));
+                int ims = b.optInt("ims", 100), pms = b.optInt("pms", 25);
+
+                int f = 0;
+                if (key != -1) f |= 1;
+                if (b.has("size")) f |= 2;
+                if (!near(sx, 1.0)) f |= 4;
+                if (!near(sy, 1.0)) f |= 8;
+                if (hz != 500) f |= 16;
+                if (flick) f |= 32;
+                if (ims != 100) f |= 64;
+                if (pms != 25) f |= 128;
+                out.writeByte(f);
+
+                if ((f & 1) != 0) out.writeInt(key);
+                if ((f & 2) != 0) out.writeByte(b.getInt("size"));
+                if ((f & 4) != 0) out.writeShort(c100(sx));
+                if ((f & 8) != 0) out.writeShort(c100(sy));
+                if ((f & 16) != 0) out.writeShort(hz);
+                if ((f & 32) != 0) {
+                    out.writeByte(b.optInt("fm", 1));
+                    out.writeShort(c100(b.optDouble("lm", 0.8)));
+                    out.writeShort(c100(b.optDouble("br", 0.8)));
+                    out.writeShort(c100(b.optDouble("bg", 0.0)));
+                    out.writeShort(c100(b.optDouble("bm", 4.0)));
+                }
+                if ((f & 64) != 0) out.writeShort(ims);
+                if ((f & 128) != 0) out.writeShort(pms);
+            }
+            out.flush();
+            byte[] raw = bos.toByteArray();
+
+            java.util.zip.Deflater d = new java.util.zip.Deflater(
+                    java.util.zip.Deflater.BEST_COMPRESSION, true); // raw = no header
+            d.setInput(raw);
+            d.finish();
+            byte[] buf = new byte[raw.length + 64];
+            int len = d.deflate(buf);
+            d.end();
+
+            return SHARE_PREFIX2 + android.util.Base64.encodeToString(buf, 0, len,
+                    android.util.Base64.NO_WRAP | android.util.Base64.NO_PADDING
+                            | android.util.Base64.URL_SAFE);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    // ---- Decode the code (supports MNV2 and MNV1) ----
+    private JSONArray parseShareCode(String code) {
+        try {
+            code = code.replaceAll("\\s+", "");
+            if (code.startsWith(SHARE_PREFIX2)) {
+                return parseShareV2(code.substring(SHARE_PREFIX2.length()));
+            }
+            if (!code.startsWith(SHARE_PREFIX)) return null;
+
+            byte[] data = android.util.Base64.decode(
+                    code.substring(SHARE_PREFIX.length()), android.util.Base64.URL_SAFE);
+            java.util.zip.GZIPInputStream gin = new java.util.zip.GZIPInputStream(
+                    new java.io.ByteArrayInputStream(data));
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n, total = 0;
+            while ((n = gin.read(buf)) > 0) {
+                total += n;
+                if (total > 512 * 1024) return null; // guard against abnormally large data
+                bos.write(buf, 0, n);
+            }
+            JSONObject o = new JSONObject(bos.toString("UTF-8"));
+            return sanitizeShared(o.getJSONArray("b"), o.optInt("w", 0), o.optInt("h", 0));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private JSONArray parseShareV2(String b64) {
+        try {
+            byte[] data = android.util.Base64.decode(b64, android.util.Base64.URL_SAFE);
+            byte[] in2 = java.util.Arrays.copyOf(data, data.length + 1); // dummy byte for raw inflate
+
+            java.util.zip.Inflater inf = new java.util.zip.Inflater(true);
+            inf.setInput(in2);
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[1024];
+            while (!inf.finished()) {
+                int n = inf.inflate(buf);
+                if (n == 0 && (inf.needsInput() || inf.needsDictionary())) break;
+                bos.write(buf, 0, n);
+                if (bos.size() > 64 * 1024) { inf.end(); return null; }
+            }
+            inf.end();
+
+            java.io.DataInputStream in = new java.io.DataInputStream(
+                    new java.io.ByteArrayInputStream(bos.toByteArray()));
+            int w = in.readUnsignedShort(), h = in.readUnsignedShort();
+            int n = in.readUnsignedByte();
+            JSONArray arr = new JSONArray();
+            for (int i = 0; i < n && i < SHARE_MAX_BUTTONS; i++) {
+                int tb = in.readUnsignedByte();
+                int ti = tb & 0x7F;
+                if (ti >= SHARE_TYPES.size()) return null;
+                JSONObject o = new JSONObject();
+                o.put("type", SHARE_TYPES.get(ti));
+                if ((tb & 0x80) != 0) o.put("tg", 1);
+                o.put("x", (int) in.readShort());
+                o.put("y", (int) in.readShort());
+
+                int f = in.readUnsignedByte();
+                o.put("key", (f & 1) != 0 ? in.readInt() : -1);
+                if ((f & 2) != 0) o.put("size", in.readUnsignedByte());
+                if ((f & 4) != 0) o.put("sx", in.readUnsignedShort() / 100.0);
+                if ((f & 8) != 0) o.put("sy", in.readUnsignedShort() / 100.0);
+                if ((f & 16) != 0) o.put("hz", in.readUnsignedShort());
+                if ((f & 32) != 0) {
+                    o.put("fm", in.readUnsignedByte());
+                    o.put("lm", in.readUnsignedShort() / 100.0);
+                    o.put("br", in.readUnsignedShort() / 100.0);
+                    o.put("bg", in.readUnsignedShort() / 100.0);
+                    o.put("bm", in.readUnsignedShort() / 100.0);
+                }
+                if ((f & 64) != 0) o.put("ims", in.readUnsignedShort());
+                if ((f & 128) != 0) o.put("pms", in.readUnsignedShort());
+                arr.put(o);
+            }
+            return sanitizeShared(arr, w, h);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    // Safety check (the code comes from someone else) + rescale positions to our screen size (shared by MNV1/MNV2)
+    private JSONArray sanitizeShared(JSONArray src, int w, int h) throws Exception {
+        float sx = (w > 0 && maxScreenWidth > 0) ? maxScreenWidth / w : 1f;
+        float sy = (h > 0 && maxScreenHeight > 0) ? maxScreenHeight / h : 1f;
+
+        java.util.Set<String> allowed = new java.util.HashSet<>(SHARE_TYPES);
+        JSONArray out = new JSONArray();
+        boolean hasDpad = false;
+        for (int i = 0; i < src.length() && out.length() < SHARE_MAX_BUTTONS; i++) {
+            JSONObject b = src.getJSONObject(i);
+            String type = b.optString("type", "NORMAL");
+            if (!allowed.contains(type)) continue;
+            if ("DPAD".equals(type)) { if (hasDpad) continue; hasDpad = true; }
+            int x = Math.round(b.getInt("x") * sx);
+            int y = Math.round(b.getInt("y") * sy);
+            b.put("x", Math.max(0, Math.min((int) maxScreenWidth, x)));
+            b.put("y", Math.max(0, Math.min((int) maxScreenHeight, y)));
+            out.put(b);
+        }
+        return out.length() > 0 ? out : null;
+    }
+
+    // ===================== Import (shared by paste code and import file) =====================
+
+    private void onImportShareCode() {
+        String text = etShareCode != null ? etShareCode.getText().toString().trim() : "";
+        if (text.isEmpty()) text = readClipboardText();
+        if (text.isEmpty()) {
+            Toast.makeText(this, Lang.tr("Paste the code in the field first (tap the field, then paste)"), Toast.LENGTH_LONG).show();
+            return;
+        }
+        importFromText(text);
+    }
+
+    private void importFromText(String text) {
+        final JSONArray parsed = parseShareCode(text);
+        if (parsed == null) {
+            Toast.makeText(this, Lang.tr("Invalid code/file"), Toast.LENGTH_LONG).show();
+            return;
+        }
+        setCloudFocusable(false);
+        final int slotNow = presetSlot + 1;
+        showWarningDialog(
+                Lang.tr("Import buttons"),
+                Lang.tr("Found ") + parsed.length() + Lang.tr(" buttons\nExisting buttons in preset ") + slotNow
+                        + Lang.tr(" will be replaced (other presets are not touched)"),
+                () -> {
+                    try {
+                        SharedPreferences prefs = getSharedPreferences(mappingPrefsName(), MODE_PRIVATE);
+                        String key = presetKey(onExternalDisplay());
+                        prefs.edit()
+                                .putString(key, parsed.toString())
+                                .putString(key + "_size", (int) maxScreenWidth + "," + (int) maxScreenHeight)
+                                .apply();
+                        loadPresetFromCloud();
+                        if (etShareCode != null) etShareCode.setText("");
+                        Toast.makeText(this, Lang.tr("Imported into preset ") + slotNow,
+                                Toast.LENGTH_SHORT).show();
+                        if (cloudView != null) cloudView.setVisibility(View.GONE);
+                        if (menuView != null) menuView.setVisibility(View.VISIBLE);
+                        updateEditModeUI();
+                    } catch (Exception e) {
+                        Toast.makeText(this, Lang.tr("Import failed"), Toast.LENGTH_SHORT).show();
+                    }
+                });
+    }
+
+    // ===================== Export/Import .mnv file =====================
+
+    private void onExportFile() {
+        String code = encodeShareCode();
+        if (code == null) {
+            Toast.makeText(this, Lang.tr("No buttons to export in this preset yet"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String safe = targetPackage.replaceAll("[^A-Za-z0-9_.]", "_");
+        startPicker("export", code, "mynovo_" + safe + "_p" + (presetSlot + 1) + ".mnv");
+    }
+
+    private void onImportFile() {
+        startPicker("import", null, null);
+    }
+
+    private void startPicker(String mode, String text, String fileName) {
+        try {
+            setCloudFocusable(false);
+            FilePickerActivity.pendingExport = text;
+            pickerOpen = true;
+            Intent i = new Intent(this, FilePickerActivity.class);
+            i.putExtra(FilePickerActivity.EXTRA_MODE, mode);
+            if (fileName != null) i.putExtra(FilePickerActivity.EXTRA_NAME, fileName);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+            android.os.Bundle opts = null;
+            if (Build.VERSION.SDK_INT >= 26 && targetDisplay != null) {
+                // open the file picker on the same display as the buttons (in case DeX is used)
+                android.app.ActivityOptions ao = android.app.ActivityOptions.makeBasic();
+                ao.setLaunchDisplayId(targetDisplay.getDisplayId());
+                opts = ao.toBundle();
+            }
+            startActivity(i, opts);
+            // anti-stuck: if the Activity has not appeared after 5 s, stop blocking the shutdown
+            handler.postDelayed(() -> { if (!FilePickerActivity.alive) pickerOpen = false; }, 5000);
+        } catch (Exception e) {
+            pickerOpen = false;
+            Toast.makeText(this, Lang.tr("Cannot open the file picker"), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    // Called by FilePickerActivity when the file has been read
+    public void onFileImported(final String text) {
+        handler.post(() -> { if (!destroyed) importFromText(text); });
+    }
+
+    private Button createSubMenuOption(String text, String colorHex, View.OnClickListener listener) {
+        Button btn = new Button(ui());
+        btn.setText(text);
+        btn.setTextColor(Color.WHITE);
+        btn.setTextSize(14f);
+        btn.setAllCaps(false);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor(colorHex));
+        bg.setCornerRadius(dpToPx(8));
+        btn.setBackground(bg);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dpToPx(50), 1.0f);
+        params.setMargins(dpToPx(8), 0, dpToPx(8), 0);
+        btn.setLayoutParams(params);
+        btn.setOnClickListener(listener);
+        return btn;
+    }
+
+    // Change the UI language, then rebuild the menu windows so every label is retranslated.
+    // (the on-screen mapping buttons are not touched)
+    private void onLanguageClick(String code) {
+        if (destroyed || code == null || code.equals(Lang.code())) return;
+        Lang.set(this, code);
+        rebuildMenusForLanguage();
+        try { startForegroundServiceForAndroid16(); } catch (Throwable ignored) {}
+    }
+
+    private void rebuildMenusForLanguage() {
+        if (destroyed || windowManager == null) return;
+        try {
+            if (isWaitingToggleKey) cancelToggleKeyWait();
+            if (isWaitingForKey) cancelKeyWait();
+            closeButtonSettings();
+            removeViewSafely(menuView);
+            removeViewSafely(addMenuView);
+            removeViewSafely(iconSettingsView);
+            removeViewSafely(cloudView);
+            btnToggleKeyRef = null;
+            btnFpsToggleRef = null;
+            btnRecoilToggle = null;
+            btnRecoilDown = null;
+            btnRecoilUp = null;
+            etShareCode = null;
+            java.util.Arrays.fill(btnSlot, null);
+            java.util.Arrays.fill(btnRateOpt, null);
+
+            createMenuWindow();
+            createAddMenuWindow();
+            createIconSettingsWindow();
+            createCloudWindow();
+
+            // stay on the System Settings page so the person sees the change right away
+            if (menuView != null) menuView.setVisibility(View.GONE);
+            if (iconSettingsView != null) iconSettingsView.setVisibility(View.VISIBLE);
+            isMenuShown = true;
+            if (floatingView != null) floatingView.setVisibility(View.GONE);
+            bringCursorToFront();
+            updateEditModeUI();
+        } catch (Exception e) {
+            Log.e("LANG", "rebuildMenusForLanguage failed", e);
+        }
+    }
+
+    private void closeSubWindows() {
+        closeButtonSettings();
+        if (addMenuView != null) addMenuView.setVisibility(View.GONE);
+        if (iconSettingsView != null) iconSettingsView.setVisibility(View.GONE);
+        if (cloudView != null) cloudView.setVisibility(View.GONE);
+        isMenuShown = false;
+    }
+
+    private void toggleMenu() {
+        if (isMenuShown) {
+            menuView.setVisibility(View.GONE);
+            closeSubWindows();
+            isMenuShown = false;
+            if (floatingView != null) floatingView.setVisibility(View.VISIBLE);
+        } else {
+            menuView.setVisibility(View.VISIBLE);
+            isMenuShown = true;
+            if (floatingView != null) floatingView.setVisibility(View.GONE);
+        }
+        updateEditModeUI();
+    }
+
+    private void addNewMappingButton(String type, int posX, int posY, boolean askKey, int savedKey, boolean useStagger) {
+        if (destroyed) return;
+        try {
+            final FrameLayout mapBtnContainer = new FrameLayout(ui());
+            mapBtnContainer.setTag(type);
+            // [perf] cache each button as a hardware layer: changing alpha just re-composites the cached bitmap
+            mapBtnContainer.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+
+            final int mainSize = type.equals("DPAD") ? dpadSize : dpToPx(globalBtnSizeDp);
+            int subSize = dpToPx(20);
+            int padding = dpToPx(10);
+            final int containerSize = mainSize + (padding * 2);
+
+            int flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                    | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                    | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
+            if (!isEditModeActive()) {
+                flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            }
+
+            final WindowManager.LayoutParams btnParams = new WindowManager.LayoutParams(
+                    containerSize, containerSize, overlayType(), flags, PixelFormat.TRANSLUCENT
+            );
+            btnParams.gravity = Gravity.TOP | Gravity.START;
+            btnParams.alpha = btnWindowAlpha;
+            mapBtnContainer.setAlpha(globalBtnAlpha);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                btnParams.layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+            }
+
+            int actualX = posX;
+            int actualY = posY;
+            if (useStagger) {
+                int staggerOffset = mappingButtons.size() * dpToPx(45);
+                actualX += staggerOffset;
+                actualY += (staggerOffset % dpToPx(200));
+                int[] scr = realScreenSize();
+                int rangeX = Math.max(1, scr[0] - containerSize);
+                int rangeY = Math.max(1, scr[1] - containerSize);
+                actualX = Math.max(0, actualX % rangeX);
+                actualY = Math.max(0, actualY % rangeY);
+            }
+            btnParams.x = actualX;
+            btnParams.y = actualY;
+
+            if (type.equals("DPAD")) {
+                ImageView dpadImgView = new ImageView(ui());
+                int dpadResId = getDrawableId("ic_dpad_blue", 0);
+                if (dpadResId != 0) {
+                    dpadImgView.setImageResource(dpadResId);
+                } else {
+                    dpadImgView.setBackground(makeButtonBg());
+                }
+                dpadImgView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                FrameLayout.LayoutParams imgParams = new FrameLayout.LayoutParams(mainSize, mainSize);
+                imgParams.gravity = Gravity.CENTER;
+                dpadImgView.setLayoutParams(imgParams);
+                dpadImgView.setTag("DPAD_IMG");
+                mapBtnContainer.addView(dpadImgView);
+
+                dPadController = new DPadController(mapBtnContainer, handler, new DPadController.Host() {
+                    @Override public int getDpadSize() { return dpadSize; }
+                    @Override public boolean isDestroyed() { return destroyed; }
+                });
+            }
+
+            TextView mapBtn = new TextView(ui());
+            mapBtn.setTextColor(Color.WHITE);
+            mapBtn.setTypeface(null, android.graphics.Typeface.BOLD);
+            mapBtn.setGravity(Gravity.CENTER);
+            mapBtn.setTextSize(12f);
+            mapBtn.setMaxLines(1);
+            mapBtn.setPadding(dpToPx(1), 0, dpToPx(1), 0);
+            mapBtn.setShadowLayer(4f, 0f, 0f, Color.BLACK);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                mapBtn.setAutoSizeTextTypeUniformWithConfiguration(8, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+            }
+
+            if (type.equals("DPAD")) {
+                mapBtn.setText("");
+            } else {
+                String label;
+                if (type.equals("HIDE_MOUSE")) {
+                    int fpsEyeRes = getDrawableId("btn_fps_eye", 0);
+                    if (fpsEyeRes != 0) {
+                        mapBtn.setBackgroundResource(fpsEyeRes);
+                        label = "";
+                    } else {
+                        label = "VIEW";
+                        mapBtn.setBackground(makeButtonBg());
+                    }
+                }
+                else if (type.equals("RAPID_FIRE")) {
+                    label = "RAPID";
+                    mapBtn.setBackground(makeButtonBg());
+                }
+                else if (type.equals("MOUSE_LOCK")) {
+                    label = "LOCK";
+                    mapBtn.setBackground(makeButtonBg());
+                }
+                else if (type.equals("FIRE")) {
+                    int fireRes = getDrawableId("btn_fire", 0);
+                    if (fireRes != 0) {
+                        mapBtn.setBackgroundResource(fireRes);
+                        label = "";
+                    } else {
+                        label = Lang.tr("Fire");
+                        mapBtn.setBackground(makeButtonBg());
+                    }
+                }
+                else if (type.equals("NORMAL")) {
+                    int tapRes = getDrawableId("btn_circle_outline", 0);
+                    if (tapRes != 0) {
+                        mapBtn.setBackgroundResource(tapRes);
+                        label = "";
+                    } else {
+                        label = "?";
+                        mapBtn.setBackground(makeButtonBg());
+                    }
+                }
+                else {
+                    label = "?";
+                    mapBtn.setBackground(makeButtonBg());
+                }
+                mapBtn.setText(label);
+            }
+
+            FrameLayout.LayoutParams mainParams = new FrameLayout.LayoutParams(mainSize, mainSize);
+            mainParams.gravity = Gravity.CENTER;
+            mapBtn.setLayoutParams(mainParams);
+            mapBtnContainer.addView(mapBtn);
+
+            buttonTextViewMap.put(mapBtnContainer, mapBtn);
+
+            ImageView btnClose = new ImageView(ui());
+            btnClose.setImageResource(getDrawableId("ic_close", android.R.drawable.ic_menu_close_clear_cancel));
+            btnClose.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            btnClose.setTag("BTN_CLOSE");
+            btnClose.setVisibility(isEditModeActive() ? View.VISIBLE : View.GONE);
+            FrameLayout.LayoutParams closeParams = new FrameLayout.LayoutParams(subSize, subSize);
+            closeParams.gravity = Gravity.TOP | Gravity.END;
+            btnClose.setLayoutParams(closeParams);
+            btnClose.setClickable(true); btnClose.setFocusable(true);
+            btnClose.setOnClickListener(v -> {
+                try {
+                    if (pendingMappingButton == mapBtnContainer) cancelKeyWait();
+                    if ("DPAD".equals(mapBtnContainer.getTag())) {
+                        if (dPadController != null) dPadController.release();
+                        dPadController = null;
+                    }
+                    removeRapidData(mapBtnContainer);
+                    windowManager.removeView(mapBtnContainer);
+                    mappingButtons.remove(mapBtnContainer);
+                    buttonKeyMap.remove(mapBtnContainer);
+                    buttonTextViewMap.remove(mapBtnContainer);
+                    buttonSizeDpMap.remove(mapBtnContainer);
+                    buttonAlphaMap.remove(mapBtnContainer);
+                    buttonSensXMap.remove(mapBtnContainer);
+                    buttonSensYMap.remove(mapBtnContainer);
+                    buttonHzMap.remove(mapBtnContainer);
+                    buttonFlickMap.remove(mapBtnContainer);
+                    savePresetToCloud();
+                } catch (Exception ignored) {}
+            });
+            mapBtnContainer.addView(btnClose);
+
+            mapBtn.setOnTouchListener(new View.OnTouchListener() {
+                private int initialX, initialY;
+                private float initialTouchX, initialTouchY;
+                private boolean isMoved = false;
+                private boolean handledAsDouble = false;
+                private long lastTapTime = 0;
+
+                @Override
+                public boolean onTouch(View v, MotionEvent event) {
+                    if (!isEditModeActive()) return false;
+
+                    switch (event.getAction()) {
+                        case MotionEvent.ACTION_DOWN: {
+                            initialX = btnParams.x; initialY = btnParams.y;
+                            initialTouchX = event.getRawX(); initialTouchY = event.getRawY();
+                            isMoved = false;
+                            handledAsDouble = false;
+
+                            long downNow = android.os.SystemClock.uptimeMillis();
+                            if (lastTapTime != 0 && downNow - lastTapTime < DOUBLE_CLICK_TIME_DELTA) {
+                                lastTapTime = 0;
+                                handledAsDouble = true;
+                                if (isWaitingForKey) cancelKeyWait();
+                                openButtonSettings(mapBtnContainer);
+                            }
+                            return true;
+                        }
+
+                        case MotionEvent.ACTION_MOVE: {
+                            if (handledAsDouble) return true;
+                            int deltaX = (int) (event.getRawX() - initialTouchX);
+                            int deltaY = (int) (event.getRawY() - initialTouchY);
+                            if (Math.abs(deltaX) > dpToPx(5) || Math.abs(deltaY) > dpToPx(5)) {
+                                isMoved = true;
+                                btnParams.x = initialX + deltaX;
+                                btnParams.y = initialY + deltaY;
+                                windowManager.updateViewLayout(mapBtnContainer, btnParams);
+                            }
+                            return true;
+                        }
+
+                        case MotionEvent.ACTION_UP:
+                        case MotionEvent.ACTION_CANCEL: {
+                            if (handledAsDouble) { handledAsDouble = false; return true; }
+                            if (isMoved) {
+                                lastTapTime = 0;
+                                savePresetToCloud();
+                            } else {
+                                lastTapTime = android.os.SystemClock.uptimeMillis();
+                                if (!"DPAD".equals(mapBtnContainer.getTag())) startKeyWait(mapBtnContainer);
+                            }
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+            });
+
+            windowManager.addView(mapBtnContainer, btnParams);
+            bringCursorToFront();
+            mappingButtons.add(mapBtnContainer);
+            // [fix: buttons not appearing together] while a whole preset is loading, keep each new button hidden;
+            // loadPresetFromCloud() reveals all of them in a single pass afterwards.
+            if (batchLoading) mapBtnContainer.setVisibility(View.INVISIBLE);
+            else if (!isTargetInForeground) mapBtnContainer.setVisibility(View.GONE);
+
+            if ("FIRE".equals(type) && savedKey == -1) {
+                savedKey = makeKeyId(60001, 0);
+            }
+
+            if (savedKey != -1) {
+                buttonKeyMap.put(mapBtnContainer, savedKey);
+                restoreLabel(mapBtnContainer);
+            }
+            if (!batchLoading) updateEditModeUI();
+
+            if (askKey || useStagger) savePresetToCloud();
+        } catch (Exception e) {
+            Log.e("OVERLAY", "addNewMappingButton failed", e);
+        }
+    }
+
+    private void applyButtonSize(View container, int sizeDp) {
+        try {
+            int main = dpToPx(sizeDp);
+            int total = main + dpToPx(10) * 2;
+            WindowManager.LayoutParams lp = (WindowManager.LayoutParams) container.getLayoutParams();
+            if (lp != null) {
+                lp.x += (lp.width - total) / 2;
+                lp.y += (lp.height - total) / 2;
+                lp.width = total;
+                lp.height = total;
+                windowManager.updateViewLayout(container, lp);
+            }
+            TextView tv = buttonTextViewMap.get(container);
+            if (tv != null) {
+                android.view.ViewGroup.LayoutParams p = tv.getLayoutParams();
+                p.width = main;
+                p.height = main;
+                tv.setLayoutParams(p);
+            }
+            buttonSizeDpMap.put(container, sizeDp);
+        } catch (Exception ignored) {}
+    }
+
+    private void applyGlobalButtonSize(int dp) {
+        globalBtnSizeDp = dp;
+        for (View b : new ArrayList<>(mappingButtons)) {
+            if (b == null || "DPAD".equals(b.getTag())) continue;
+            applyButtonSize(b, dp);
+        }
+    }
+
+    private void applyButtonAlpha(View container, float a) {
+        try {
+            container.setAlpha(a);
+            buttonAlphaMap.put(container, a);
+        } catch (Exception ignored) {}
+    }
+
+    private void applyGlobalButtonAlpha(float a) {
+        globalBtnAlpha = Math.max(BTN_MIN_ALPHA, Math.min(1.0f, a));
+        for (View b : new ArrayList<>(mappingButtons)) {
+            if (b == null) continue;
+            applyButtonAlpha(b, globalBtnAlpha);
+        }
+    }
+
+    private android.widget.ScrollView makeCappedScrollView(final int reservePx) {
+        android.widget.ScrollView sv = new android.widget.ScrollView(ui()) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                int maxH = Math.max(dpToPx(120), realScreenSize()[1] - reservePx);
+                super.onMeasure(widthMeasureSpec,
+                        View.MeasureSpec.makeMeasureSpec(maxH, View.MeasureSpec.AT_MOST));
+            }
+        };
+        sv.setFillViewport(false);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        return sv;
+    }
+
+    private String buttonTypeName(String type) {
+        if ("DPAD".equals(type)) return Lang.tr("Joystick");
+        if ("HIDE_MOUSE".equals(type)) return Lang.tr("View");
+        if ("RAPID_FIRE".equals(type)) return Lang.tr("Rapid tap");
+        if ("MOUSE_LOCK".equals(type)) return Lang.tr("Mouse lock");
+        if ("SWIPE".equals(type)) return Lang.tr("Swipe");
+        if ("ZOOM".equals(type)) return Lang.tr("Zoom");
+        if ("FIRE".equals(type)) return Lang.tr("Fire");
+        return Lang.tr("Tap");
+    }
+
+    private void closeButtonSettings() {
+        if (dpadWaitSlot >= 0) {
+            if (cancelDpadWaitRunnable != null) handler.removeCallbacks(cancelDpadWaitRunnable);
+            cancelDpadWaitRunnable = null;
+            dpadWaitSlot = -1;
+        }
+        java.util.Arrays.fill(btnDpadKey, null);
+        try {
+            if (buttonSettingsView != null && buttonSettingsView.getParent() != null) {
+                windowManager.removeView(buttonSettingsView);
+            }
+        } catch (Exception ignored) {}
+        buttonSettingsView = null;
+        // [KB] closing the button settings while typing a number -> resume grabbing
+        if (settingsTextEditing) {
+            settingsTextEditing = false;
+            updateKbGrab();
+        }
+    }
+
+    private void openButtonSettings(final View container) {
+        if (destroyed || container == null) return;
+        closeButtonSettings();
+        try {
+            final boolean isDpad = "DPAD".equals(container.getTag());
+            final String type = container.getTag() != null ? container.getTag().toString() : "NORMAL";
+
+            final LinearLayout outer = new LinearLayout(ui());
+            outer.setOrientation(LinearLayout.VERTICAL);
+            outer.setPadding(dpToPx(24), dpToPx(14), dpToPx(24), dpToPx(20));
+
+            int bgRes = getDrawableId("bg_settings", 0);
+            if (bgRes != 0) {
+                outer.setBackgroundResource(bgRes);
+            } else {
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.parseColor("#1B1E2E"));
+                bg.setCornerRadius(dpToPx(16));
+                bg.setStroke(dpToPx(2), Color.parseColor("#44496B"));
+                outer.setBackground(bg);
+            }
+
+            TextView tvTitle = new TextView(ui());
+            tvTitle.setText(Lang.tr("Button Settings"));
+            tvTitle.setTextColor(Color.WHITE);
+            tvTitle.setTextSize(18f);
+            tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+            tvTitle.setGravity(Gravity.CENTER);
+            tvTitle.setPadding(0, 0, 0, dpToPx(4));
+            outer.addView(tvTitle);
+
+            Integer keyId = buttonKeyMap.get(container);
+            String keyText = isDpad ? dpadKeysLabel()
+                    : (keyId != null ? labelOfId(keyId) : Lang.tr("not assigned"));
+            TextView tvSub = new TextView(ui());
+            tvSub.setText(buttonTypeName(type) + Lang.tr("  |  Key: ") + keyText);
+            tvSub.setTextColor(Color.parseColor("#8BE9FD"));
+            tvSub.setTextSize(13f);
+            tvSub.setGravity(Gravity.CENTER);
+            tvSub.setPadding(0, 0, 0, dpToPx(6));
+            outer.addView(tvSub);
+
+            android.widget.ScrollView sv = makeCappedScrollView(dpToPx(190));
+            final LinearLayout layout = new LinearLayout(ui());
+            layout.setOrientation(LinearLayout.VERTICAL);
+            layout.setPadding(dpToPx(6), 0, dpToPx(6), 0);
+            sv.addView(layout, new android.widget.ScrollView.LayoutParams(
+                    android.widget.ScrollView.LayoutParams.MATCH_PARENT,
+                    android.widget.ScrollView.LayoutParams.WRAP_CONTENT));
+            outer.addView(sv, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+            if ("HIDE_MOUSE".equals(type)) {
+                addSensRow(layout, container, true);
+                addSensRow(layout, container, false);
+
+                // [removed] the "X axis boost" and "stickiness" rows were removed from the View settings.
+                // An empty group is kept only because addFlickSettings() needs it for the Constant/Bit switch.
+                final LinearLayout constExtra = new LinearLayout(ui());
+                constExtra.setOrientation(LinearLayout.VERTICAL);
+                layout.addView(constExtra);
+
+                addHzRow(layout, container);
+                addFlickSettings(layout, container, constExtra);
+                addStraightLineSettings(layout, container);
+            }
+
+            if (isDpad) {
+                addDpadKeySettings(layout);
+            }
+
+            if ("RAPID_FIRE".equals(type)) {
+                layout.addView(createSettingsLabel(Lang.tr("Rapid tap mode")));
+                LinearLayout rapidModeRow = new LinearLayout(ui());
+                rapidModeRow.setOrientation(LinearLayout.HORIZONTAL);
+                rapidModeRow.setGravity(Gravity.CENTER);
+                final Button btnRapidHold = createSubMenuOption(Lang.tr("Hold to repeat"), "#2E3447", null);
+                final Button btnRapidToggle = createSubMenuOption(Lang.tr("Press start/stop"), "#2E3447", null);
+                rapidModeRow.addView(btnRapidHold);
+                rapidModeRow.addView(btnRapidToggle);
+                layout.addView(rapidModeRow);
+                final Runnable refreshRapidMode = () -> {
+                    boolean tg = isRapidToggle(container);
+                    styleModeButton(btnRapidHold, !tg);
+                    styleModeButton(btnRapidToggle, tg);
+                };
+                btnRapidHold.setOnClickListener(v -> {
+                    buttonRapidToggleMap.put(container, false);
+                    rapidStop(container);
+                    refreshRapidMode.run();
+                    savePresetToCloud();
+                });
+                btnRapidToggle.setOnClickListener(v -> {
+                    buttonRapidToggleMap.put(container, true);
+                    refreshRapidMode.run();
+                    savePresetToCloud();
+                });
+                refreshRapidMode.run();
+
+                Integer r = buttonIntervalMap.get(container);
+                addIntRow(layout, Lang.tr("Interval between taps (ms): "), 2, 500, r != null ? r : 100,
+                        v -> buttonIntervalMap.put(container, v));
+                Integer p = buttonPressMsMap.get(container);
+                addIntRow(layout, Lang.tr("Click duration (ms): "), 2, 100, p != null ? p : 25,
+                        v -> buttonPressMsMap.put(container, v));
+            }
+
+            Button btnClose = new Button(ui());
+            btnClose.setText(Lang.tr("CLOSE"));
+            btnClose.setTextColor(Color.parseColor("#1B1E2E"));
+            btnClose.setBackgroundColor(Color.WHITE);
+            btnClose.setTextSize(12f);
+            LinearLayout.LayoutParams btnP = new LinearLayout.LayoutParams(dpToPx(100), dpToPx(40));
+            btnP.gravity = Gravity.END;
+            btnP.topMargin = dpToPx(18);
+            btnClose.setLayoutParams(btnP);
+            btnClose.setOnClickListener(v -> {
+                savePresetToCloud();
+                closeButtonSettings();
+                updateEditModeUI();
+            });
+            outer.addView(btnClose);
+
+            buttonSettingsParams = new WindowManager.LayoutParams(
+                    dpToPx(360), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+            buttonSettingsParams.gravity = Gravity.CENTER;
+
+            buttonSettingsView = outer;
+            windowManager.addView(buttonSettingsView, buttonSettingsParams);
+            bringCursorToFront();
+            updateEditModeUI();
+        } catch (Exception e) {
+            Log.e("OVERLAY", "openButtonSettings failed", e);
+        }
+    }
+
+    private void savePresetToCloud() {
+        if (batchLoading) return;
+        final String key = presetKey(onExternalDisplay());
+        final String json;
+        try {
+            JSONArray jsonArray = new JSONArray();
+            for (View btn : new ArrayList<>(mappingButtons)) {
+                if (btn == null) continue;
+                WindowManager.LayoutParams p = (WindowManager.LayoutParams) btn.getLayoutParams();
+                if (p == null) continue;
+
+                JSONObject obj = new JSONObject();
+                obj.put("x", p.x);
+                obj.put("y", p.y);
+                obj.put("type", btn.getTag() != null ? btn.getTag().toString() : "NORMAL");
+                Integer kc = buttonKeyMap.get(btn);
+                obj.put("key", kc != null ? kc : -1);
+                Integer sz = buttonSizeDpMap.get(btn);
+                if (sz != null) obj.put("size", sz);
+                Float sxv = buttonSensXMap.get(btn);
+                if (sxv != null) obj.put("sx", (double) sxv);
+                Float syv = buttonSensYMap.get(btn);
+                if (syv != null) obj.put("sy", (double) syv);
+                Integer hzv = buttonHzMap.get(btn);
+                if (hzv != null) obj.put("hz", (int) hzv);
+                float[] fc = buttonFlickMap.get(btn);
+                if (fc != null) {
+                    obj.put("fm", (int) fc[0]);
+                    obj.put("lm", (double) fc[1]);
+                    obj.put("br", (double) fc[2]);
+                    obj.put("bg", (double) fc[3]);
+                    obj.put("bm", (double) fc[4]);
+                    obj.put("ty", (double) (fc.length > 5 ? fc[5] : 9.0));
+                    obj.put("sl", fc.length > 6 ? (int) fc[6] : 0);
+                    obj.put("sa", (double) (fc.length > 7 ? fc[7] : 10.0));
+                    obj.put("ss", (double) (fc.length > 8 ? fc[8] : 0.8));
+                    obj.put("yl", fc.length > 9 ? (int) fc[9] : (fc.length > 6 ? (int) fc[6] : 0));
+                    obj.put("ya", (double) (fc.length > 10 ? fc[10] : (fc.length > 7 ? fc[7] : 10.0)));
+                    obj.put("ys", (double) (fc.length > 11 ? fc[11] : (fc.length > 8 ? fc[8] : 0.8)));
+                }
+                Integer rr = buttonIntervalMap.get(btn);
+                if (rr != null) obj.put("ims", (int) rr);
+                Boolean tgv = buttonRapidToggleMap.get(btn);
+                if (tgv != null) obj.put("tg", tgv ? 1 : 0);
+                Integer pp = buttonPressMsMap.get(btn);
+                if (pp != null) obj.put("pms", (int) pp);
+                jsonArray.put(obj);
+            }
+            json = jsonArray.toString();
+        } catch (Exception e) {
+            return;
+        }
+        try {
+            SharedPreferences prefs = getSharedPreferences(mappingPrefsName(), MODE_PRIVATE);
+            prefs.edit()
+                    .putString(key, json)
+                    .putString(key + "_size", (int) maxScreenWidth + "," + (int) maxScreenHeight)
+                    .apply();
+        } catch (Exception ignored) {}
+    }
+
+    private void loadPresetFromCloud() {
+        handler.post(() -> {
+            if (destroyed) return;
+            batchLoading = true;
+            try {
+                stopAllRapidTaps();
+                for (View btn : mappingButtons) {
+                    try { windowManager.removeView(btn); } catch (Exception ignored) {}
+                }
+                mappingButtons.clear();
+                buttonKeyMap.clear();
+                buttonTextViewMap.clear();
+                buttonSizeDpMap.clear();
+                buttonAlphaMap.clear();
+                buttonSensXMap.clear();
+                buttonSensYMap.clear();
+                buttonHzMap.clear();
+                buttonFlickMap.clear();
+                clearAllRapidData();
+                if (dPadController != null) dPadController.release();
+                dPadController = null;
+
+                SharedPreferences prefs = getSharedPreferences(mappingPrefsName(), MODE_PRIVATE);
+                String jsonStr = prefs.getString(presetKey(onExternalDisplay()), "");
+
+                if (!jsonStr.isEmpty()) {
+                    JSONArray jsonArray = new JSONArray(jsonStr);
+                    for (int i = 0; i < jsonArray.length(); i++) {
+                        JSONObject obj = jsonArray.getJSONObject(i);
+                        int x = obj.getInt("x");
+                        int y = obj.getInt("y");
+                        String type = obj.has("type") ? obj.getString("type") : "NORMAL";
+                        // skip the "hide buttons" button left over in old presets (that feature was removed)
+                        if ("HIDE_BTNS".equals(type)) continue;
+                        int key = obj.has("key") ? obj.getInt("key") : -1;
+                        if ("FIRE".equals(type) && key == -1) {
+                            key = makeKeyId(60001, 0);
+                        }
+                        int before = mappingButtons.size();
+                        addNewMappingButton(type, x, y, false, key, false);
+                        if (mappingButtons.size() > before) {
+                            View added = mappingButtons.get(mappingButtons.size() - 1);
+                            if (obj.has("sx")) buttonSensXMap.put(added, (float) obj.getDouble("sx"));
+                            if (obj.has("sy")) buttonSensYMap.put(added, (float) obj.getDouble("sy"));
+                            if (obj.has("hz")) buttonHzMap.put(added, obj.getInt("hz"));
+                            if (obj.has("fm")) {
+                                final float sl0 = (float) obj.optDouble("sl", 0.0);
+                                final float sa0 = (float) obj.optDouble("sa", 10.0);
+                                final float ss0 = (float) obj.optDouble("ss", 0.8);
+                                buttonFlickMap.put(added, new float[]{
+                                        obj.getInt("fm"),
+                                        (float) obj.optDouble("lm", 0.8),
+                                        (float) obj.optDouble("br", 0.8),
+                                        (float) obj.optDouble("bg", 0.0),
+                                        (float) obj.optDouble("bm", 4.0),
+                                        (float) obj.optDouble("ty", 9.0),
+                                        sl0, sa0, ss0,
+                                        (float) obj.optDouble("yl", sl0),
+                                        (float) obj.optDouble("ya", sa0),
+                                        (float) obj.optDouble("ys", ss0)});
+                            }
+                            if (obj.has("ims")) {
+                                buttonIntervalMap.put(added, obj.getInt("ims"));
+                            } else if (obj.has("rate")) {
+                                // old presets stored taps/sec, convert to ms
+                                int oldRate = Math.max(1, obj.getInt("rate"));
+                                buttonIntervalMap.put(added, Math.max(2, Math.round(1000f / oldRate)));
+                            }
+                            if (obj.has("tg")) buttonRapidToggleMap.put(added, obj.getInt("tg") == 1);
+                            if (obj.has("pms")) buttonPressMsMap.put(added, obj.getInt("pms"));
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                batchLoading = false;
+            }
+            // [fix: buttons not appearing together] reveal every loaded button at once
+            syncButtonsVisibility();
+            bringCursorToFront();
+            updateEditModeUI();
+        });
+    }
+
+    // ===== [VIP] Check the VIP status and unlock/lock the MouseController features =====
+    // Reads vip/{uid}.expiresAt from Firestore (server only). Not VIP / not signed in -> locked.
+    private long vipExpiresAt = 0;
+    private int vipTickCount = 0;
+    private final Runnable vipTick = new Runnable() {
+        @Override public void run() {
+            if (destroyed) return;
+            // check the expiry time locally every 30 s (locks right away when it runs out)
+            if (vipExpiresAt > 0 && System.currentTimeMillis() > vipExpiresAt) applyVip(false, 0);
+            // ask the server about every 3 minutes
+            if (vipTickCount++ % 6 == 0) refreshVipStatus();
+            handler.postDelayed(this, 30000);
+        }
+    };
+
+    private void startVipCheck() {
+        handler.removeCallbacks(vipTick);
+        vipTickCount = 0;
+        // a new MouseController starts locked: if we already know the user is VIP, unlock it right away
+        if (vipExpiresAt > System.currentTimeMillis()) applyVip(true, vipExpiresAt);
+        handler.post(vipTick);
+    }
+
+    private void refreshVipStatus() {
+        try {
+            com.google.firebase.auth.FirebaseUser u =
+                    com.google.firebase.auth.FirebaseAuth.getInstance().getCurrentUser();
+            if (u == null) { applyVip(false, 0); return; }
+            com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                    .collection("vip").document(u.getUid())
+                    .get(com.google.firebase.firestore.Source.SERVER)
+                    .addOnCompleteListener(task -> {
+                        if (destroyed) return;
+                        if (!task.isSuccessful() || task.getResult() == null) return; // offline: keep the current state
+                        com.google.firebase.Timestamp ts = task.getResult().getTimestamp("expiresAt");
+                        long exp = ts != null ? ts.toDate().getTime() : 0;
+                        applyVip(exp > System.currentTimeMillis(), exp);
+                    });
+        } catch (Throwable ignored) {}
+    }
+
+    // [VIP] Always force the lock when the user is not VIP (even if the state looks the same), stop Recoil,
+    // and refresh the Recoil panel so the screen matches the real state.
+    private void applyVip(boolean vip, long exp) {
+        vipExpiresAt = exp;
+        if (mouseController == null) return;
+        boolean was = mouseController.isVipUnlocked();
+        if (vip && was) return;
+        mouseController.setVipUnlocked(vip);
+        if (vip) applyViewSettingsFromButton(); // put the user's saved values back into the MouseController
+        else stopRecoil();
+        refreshRecoilUi();
+        if (vip != was) {
+            Toast.makeText(this, vip ? "VIP: ปลดล็อคฟีเจอร์แล้ว" : "ฟีเจอร์นี้ใช้ได้เฉพาะ VIP",
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void startAppMonitor() {
+        if (isChecking || monitorHandler == null) return;
+        isChecking = true;
+        monitorHandler.post(checkAppRunnable);
+        handler.removeCallbacks(focusGuardRunnable);
+        handler.post(focusGuardRunnable);
+    }
+
+    private Runnable checkAppRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (destroyed) return;
+            try {
+                String cur0 = getForegroundAppRobust();
+                if (probeActive && !targetPackage.isEmpty() && getPackageName().equals(cur0)) {
+                    cur0 = targetPackage;
+                }
+                final String currentApp = cur0;
+
+                // [changed] do not hide the buttons while we are still waiting for the game to come to the front
+                final boolean nowForeground =
+                        targetPackage.isEmpty() || targetPackage.equals(currentApp) || !targetSeen;
+
+                // [changed] check every time (previously only when gameDisplayId >= 0, which prevented moving back to the phone screen)
+                handler.post(() -> {
+                    if (destroyed || targetDisplay == null || pendingDisplaySwitch != null) return;
+                    android.view.Display want = findTargetDisplay();
+                    if (want != null && want.getDisplayId() != targetDisplay.getDisplayId()) {
+                        scheduleDisplayReevaluation();
+                    }
+                });
+
+                if (!targetPackage.isEmpty()) {
+                    if (targetPackage.equals(currentApp)) {
+                        targetSeen = true;
+                        ownAppCount = 0;
+                        awaySince = 0;
+                    } else if (pickerOpen) {
+                        // the file picker is open, do not assume the game was left and shut down
+                        awaySince = 0;
+                        ownAppCount = 0;
+                    } else if (targetSeen) {
+                        long nowMs = android.os.SystemClock.uptimeMillis();
+                        if (awaySince == 0) awaySince = nowMs;
+                        boolean inOwnApp = getPackageName().equals(currentApp);
+                        ownAppCount = inOwnApp ? ownAppCount + 1 : 0;
+                        boolean stopNow = false;
+                        if (inOwnApp && ownAppCount >= 2) {
+                            stopNow = true;
+                        } else if (!inOwnApp && nowMs - awaySince >= AWAY_STOP_MS) {
+                            killOnDestroy = true;
+                            stopNow = true;
+                        }
+                        if (stopNow) {
+                            isChecking = false;
+                            handler.post(() -> { if (!destroyed) stopSelf(); });
+                            return;
+                        }
+                    }
+                }
+
+                if (nowForeground != isTargetInForeground) {
+                    handler.post(() -> {
+                        if (!destroyed) applyForegroundChange(nowForeground);
+                    });
+                }
+            } catch (Exception e) {}
+            if (isChecking && !destroyed && monitorHandler != null) monitorHandler.postDelayed(this, 250);
+        }
+    };
+
+    private void applyForegroundChange(boolean nowForeground) {
+        releaseAllTapHolds();
+        boolean prevForeground = isTargetInForeground;
+        isTargetInForeground = nowForeground;
+        blockMetaKey = nowForeground;
+
+        if (!prevForeground && nowForeground) {
+            activeTouchPointers.clear();
+            TouchSimulator.releaseTouch();
+            mouseLeftToken = 0;
+            kbEscaped = false; // [KB] back in the game, grab the keyboard again
+        }
+        updateKbGrab(); // [KB] leaving the game = release the keyboard to the system
+
+        if (floatingView == null) return;
+
+        if (nowForeground) {
+            if (!isEditModeActive() && floatingView.getVisibility() != View.VISIBLE) {
+                floatingView.setVisibility(View.VISIBLE);
+            }
+            // [fix: buttons not appearing together] show all buttons in one pass
+            syncButtonsVisibility();
+            if (mouseController != null) mouseController.resume();
+            // [logo fix] make sure the logo sits on top once the game is in front
+            handler.post(this::bringLogoToFront);
+        } else {
+            stopRecoil(); // [RECOIL] left the game
+            if (dPadController != null) dPadController.release();
+            stopAllRapidTaps();
+            TouchSimulator.releaseTouch();
+            mouseLeftToken = 0;
+            for (Runnable r : rapidFireRunnables.values()) handler.removeCallbacks(r);
+            rapidFireRunnables.clear();
+            activeTouchPointers.clear();
+
+            if (isTypingMode) setTypingMode(false);
+
+            if (mouseController != null) {
+                mouseController.pause();
+                isMouseMode = false;
+            }
+
+            if (menuView != null) menuView.setVisibility(View.GONE);
+            closeSubWindows();
+            updateEditModeUI();
+            // hide all buttons in one pass (isTargetInForeground is already false -> GONE)
+            syncButtonsVisibility();
+            // [logo fix] do NOT hide the logo here: if the game is only momentarily detected as "not in front"
+            // the logo used to disappear and only came back after opening another window.
+            // The service stops itself when the game is really closed.
+        }
+    }
+
+    private Runnable focusGuardRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (destroyed) return;
+            try {
+                if (isTargetInForeground && !isEditModeActive() && mouseController != null) {
+                    mouseController.checkAndRegainFocus();
+                }
+                // [KB] a grab is wanted but InputServer is not connected yet (e.g. activate.sh run later) -> try reconnecting
+                // [lag fix] previously retried every 400 ms constantly, now every 3 seconds
+                if (kbGrabRequested && !ShellServerClient.isConnected()) {
+                    long nowMs = android.os.SystemClock.uptimeMillis();
+                    if (nowMs - lastKbReconnectAt >= 3000) {
+                        lastKbReconnectAt = nowMs;
+                        ShellServerClient.ensureConnectedAsync();
+                        refreshKbGrabButton();
+                    }
+                }
+            } catch (Exception ignored) {}
+            if (isChecking && !destroyed) handler.postDelayed(this, 400);
+        }
+    };
+
+    private java.lang.reflect.Method shizukuNewProcess = null;
+    private long lastShizukuCheck = 0;
+    private String fgSource = "usage";
+
+    // [changed] which display the game is really running on -> the final decision (no longer locked to GAME_DISPLAY)
+    // must be seen identically two rounds in a row before switching displays, to avoid flicker
+    private void applyObservedGameDisplay(int observed) {
+        lastObservedReal = observed;
+        int real = mapDisplay(observed);
+        int desired = gameDisplayId > 0 ? gameDisplayId : 0;
+        if (real == desired) {
+            pendingExtId = -1;
+            pendingExtCount = 0;
+            return;
+        }
+        if (pendingExtId == real) pendingExtCount++;
+        else { pendingExtId = real; pendingExtCount = 1; }
+
+        if (pendingExtCount >= 2) {
+            pendingExtId = -1;
+            pendingExtCount = 0;
+            if (real > 0) ensureDisplayAccessible(real);
+            gameDisplayId = (real > 0) ? real : -1;
+            displayConfirmed = true;
+        }
+    }
+
+    private String getTopAppViaShizuku() {
+        try {
+            if (!Shizuku.pingBinder()) return null;
+            if (shizukuNewProcess == null) {
+                shizukuNewProcess = Shizuku.class.getDeclaredMethod("newProcess", String[].class, String[].class, String.class);
+                shizukuNewProcess.setAccessible(true);
+            }
+            Process proc = (Process) shizukuNewProcess.invoke(null, new Object[]{
+                    new String[]{"sh", "-c", "dumpsys activity activities | grep -E 'Display #|ResumedActivity'"}, null, null});
+            java.util.regex.Pattern pat = java.util.regex.Pattern.compile("u\\d+\\s+([A-Za-z0-9_.]+)/");
+            java.util.regex.Pattern dispPat = java.util.regex.Pattern.compile("Display #(\\d+)");
+            String top = null, fallback = null;
+            boolean targetResumed = false;
+            boolean onDefault = false;
+            int otherId = -1;
+            int curDisplay = -1;
+            java.io.BufferedReader reader = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(proc.getInputStream()));
+            String line;
+            while ((line = reader.readLine()) != null) {
+                java.util.regex.Matcher dm2 = dispPat.matcher(line);
+                if (dm2.find()) {
+                    curDisplay = Integer.parseInt(dm2.group(1));
+                    continue;
+                }
+                java.util.regex.Matcher m = pat.matcher(line);
+                if (!m.find()) continue;
+
+                boolean isGlobalLine = line.contains("topResumedActivity") || line.contains("mLastResumed");
+
+                if (!targetPackage.isEmpty() && targetPackage.equals(m.group(1))) {
+                    targetResumed = true;
+                    if (!isGlobalLine && curDisplay >= 0) {
+                        if (curDisplay == android.view.Display.DEFAULT_DISPLAY) onDefault = true;
+                        else otherId = curDisplay;
+                    }
+                }
+                if (line.contains("topResumedActivity")) { if (top == null) top = m.group(1); }
+                else if (fallback == null) fallback = m.group(1);
+            }
+            try { reader.close(); } catch (Exception ignored) {}
+            try { proc.waitFor(); } catch (Exception ignored) {}
+
+            if (targetResumed) {
+                // [lag fix] the activities result is clear and matches the current display -> no need to run
+                // "dumpsys window displays" again (very heavy); use it only when ambiguous or the display changed
+                int quick = -1;
+                if (onDefault && otherId <= 0) quick = 0;
+                else if (!onDefault && otherId > 0) quick = otherId;
+                int desired = gameDisplayId > 0 ? gameDisplayId : 0;
+
+                int real;
+                if (displayConfirmed && quick >= 0 && quick == desired) {
+                    real = quick;
+                } else {
+                    real = queryDisplayViaWindow(targetPackage);
+                    if (real < 0) real = quick;
+                }
+                if (real >= 0) applyObservedGameDisplay(real);
+                return targetPackage;
+            }
+            return top != null ? top : fallback;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private volatile String shizukuTopApp = null;
+    private volatile long shizukuAt = 0;
+    private volatile boolean shizukuBusy = false;
+    private long usageChangedAt = 0;
+    private String prevUsage = "";
+
+    private String getForegroundAppRobust() {
+        String usage = getForegroundApp();
+        long now = android.os.SystemClock.uptimeMillis();
+        if (!usage.equals(prevUsage)) { prevUsage = usage; usageChangedAt = now; }
+
+        // [lag fix] previously ran dumpsys via Shizuku every 1 second all the time (very heavy, made the game/system stutter)
+        // now: if UsageStats says the game has been steady in the foreground, check less often (every 2.5 s)
+        // if the app changed recently, or it is not the game, check every 1 second as before
+        boolean stableOnTarget = !targetPackage.isEmpty()
+                && targetPackage.equals(usage)
+                && now - usageChangedAt > 3000
+                && displayConfirmed;
+        long shizukuInterval = stableOnTarget ? 2500 : 1000;
+
+        if (!shizukuBusy && now - lastShizukuCheck >= shizukuInterval) {
+            lastShizukuCheck = now;
+            shizukuBusy = true;
+            new Thread(() -> {
+                try {
+                    String r = getTopAppViaShizuku();
+                    if (r != null) { shizukuTopApp = r; shizukuAt = android.os.SystemClock.uptimeMillis(); }
+                } finally { shizukuBusy = false; }
+            }).start();
+        }
+        String sz = shizukuTopApp;
+        // [lag fix] extend the lifetime of the Shizuku result to match the longer check interval
+        if (sz != null && shizukuAt > usageChangedAt && now - shizukuAt < 6000) {
+            fgSource = "shizuku";
+            return sz;
+        }
+        fgSource = "usage";
+        return usage;
+    }
+
+    private String lastForegroundApp = "None";
+    private long lastUsageQueryTime = 0;
+    private final java.util.LinkedHashMap<String, String> openActivities = new java.util.LinkedHashMap<>();
+
+    private String getForegroundApp() {
+        try {
+            UsageStatsManager usm = (UsageStatsManager) getSystemService(Context.USAGE_STATS_SERVICE);
+            long now = System.currentTimeMillis();
+            long from = (lastUsageQueryTime == 0) ? now - 1000L * 3600 : lastUsageQueryTime - 1000L;
+            UsageEvents usageEvents = usm.queryEvents(from, now);
+            UsageEvents.Event event = new UsageEvents.Event();
+            while (usageEvents.hasNextEvent()) {
+                usageEvents.getNextEvent(event);
+                int type = event.getEventType();
+                String pkg = event.getPackageName();
+                String cls = event.getClassName();
+                if (pkg == null) continue;
+                String key = pkg + "/" + (cls != null ? cls : "");
+                if (type == UsageEvents.Event.ACTIVITY_RESUMED) {
+                    openActivities.remove(key);
+                    openActivities.put(key, pkg);
+                } else if (type == 23 || type == 24) {
+                    openActivities.remove(key);
+                }
+            }
+            lastUsageQueryTime = now;
+
+            String top = "None";
+            for (String p : openActivities.values()) top = p;
+            if (!targetPackage.isEmpty() && openActivities.containsValue(targetPackage)) top = targetPackage;
+            lastForegroundApp = top;
+            return top;
+        } catch (Exception e) { return lastForegroundApp; }
+    }
+
+    @Override
+    public void onDestroy() {
+        destroyed = true;
+        blockMetaKey = false;
+        pickerOpen = false;
+        instance = null;
+        isChecking = false;
+        probeActive = false;
+        stopRecoil(); // [RECOIL]
+
+        // [KB] release the keyboard to the system and stop receiving key frames
+        try {
+            kbGrabRequested = false;
+            ShellServerClient.setKeyListener(null);
+            ShellServerClient.requestKbGrab(false);
+        } catch (Throwable ignored) {}
+
+        // [FPS] stop the monitor and hide the overlay
+        try {
+            if (realFpsMonitor != null) { realFpsMonitor.stop(); realFpsMonitor = null; }
+            if (fpsOverlay != null) { fpsOverlay.hide(); fpsOverlay = null; }
+        } catch (Throwable ignored) {}
+
+        try {
+            final DisplayProbeActivity probe = DisplayProbeActivity.instance;
+            if (probe != null) probe.runOnUiThread(probe::finish);
+        } catch (Exception ignored) {}
+
+        try {
+            if (pendingDisplaySwitch != null) handler.removeCallbacks(pendingDisplaySwitch);
+            if (displayListener != null) {
+                android.hardware.display.DisplayManager dm =
+                        (android.hardware.display.DisplayManager) getSystemService(DISPLAY_SERVICE);
+                if (dm != null) dm.unregisterDisplayListener(displayListener);
+            }
+        } catch (Exception ignored) {}
+
+        if (killOnDestroy) {
+            final int pid = android.os.Process.myPid();
+            new Thread(() -> {
+                try { TouchSimulator.releaseTouch(); } catch (Exception ignored) {}
+                try { restoreNavBlocking(); } catch (Exception ignored) {}
+                try { Thread.sleep(150); } catch (Exception ignored) {}
+                android.os.Process.killProcess(pid);
+            }).start();
+        }
+
+        try { handler.removeCallbacksAndMessages(null); } catch (Exception ignored) {}
+        try {
+            if (monitorHandler != null) monitorHandler.removeCallbacksAndMessages(null);
+            if (overlayBuilt) monitorThread.quitSafely();
+        } catch (Exception ignored) {}
+
+        try { closeWarningDialog(); } catch (Exception ignored) {}
+        try { closeButtonSettings(); } catch (Exception ignored) {}
+
+        try {
+            if (mouseController != null) {
+                mouseController.destroy();
+                mouseController = null;
+            }
+        } catch (Exception ignored) {}
+
+        try { stopAllRapidTaps(); } catch (Exception ignored) {}
+
+        for (View btn : mappingButtons) { try { windowManager.removeView(btn); } catch (Exception ignored) {} }
+        mappingButtons.clear();
+        buttonKeyMap.clear();
+        buttonTextViewMap.clear();
+        buttonHzMap.clear();
+        buttonFlickMap.clear();
+        try { clearAllRapidData(); } catch (Exception ignored) {}
+        rapidFireRunnables.clear();
+        activeTouchPointers.clear();
+        dPadController = null;
+        isMouseMode = false;
+        mouseLeftToken = 0;
+
+        try { if (editModeBackgroundView != null) windowManager.removeView(editModeBackgroundView); } catch (Exception ignored) {}
+        try { if (floatingView != null) windowManager.removeView(floatingView); } catch (Exception ignored) {}
+        try { if (menuView != null) windowManager.removeView(menuView); } catch (Exception ignored) {}
+        try { if (addMenuView != null) windowManager.removeView(addMenuView); } catch (Exception ignored) {}
+        try { if (iconSettingsView != null) windowManager.removeView(iconSettingsView); } catch (Exception ignored) {}
+        try { if (cloudView != null) windowManager.removeView(cloudView); } catch (Exception ignored) {}
+
+        try { if (overlayBuilt) saveSettings(); } catch (Exception ignored) {}
+        try { stopForeground(true); } catch (Exception ignored) {}
+
+        if (!killOnDestroy) {
+            new Thread(() -> {
+                try { TouchSimulator.releaseTouch(); } catch (Exception ignored) {}
+                try { restoreNavBlocking(); } catch (Exception ignored) {}
+            }).start();
+        }
+
+        super.onDestroy();
+    }
+}
