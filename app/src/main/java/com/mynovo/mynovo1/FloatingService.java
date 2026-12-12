@@ -155,8 +155,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private volatile boolean isTargetInForeground = true;
 
-    // [reveal together] false while a preset is loading / pre-rendering: every button window stays at alpha 0,
-    // then they are all revealed in one tight pass so they appear at the same moment
+    // (kept so other code does not break; the "reveal together" system itself was removed)
     private boolean buttonsPrepared = true;
     private int revealGen = 0;
 
@@ -1726,81 +1725,25 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 || isWaitingForKey;
     }
 
-    // [fix: buttons not appearing together] Wait until EVERY button has drawn its first frame
-    // (while nearly transparent), then reveal them all at the same moment (max 1.5 s).
+    // [simplified] The old "reveal together" system (alpha 0.01 + draw listener + timeout) was removed because it could
+    // leave buttons stuck almost invisible. Visibility is now applied directly to every button in one tight pass:
     //   not in the game -> GONE, hidden by hotkey -> INVISIBLE, otherwise VISIBLE
-    private static final float PRE_REVEAL_ALPHA = 0.01f;
-    private static final long REVEAL_TIMEOUT_MS = 1500;
-    private boolean revealPending = false;
-    private int revealToken = 0;
+    // drawnButtons is kept (always empty / unused) so the places that call drawnButtons.clear() still compile.
     private final java.util.Set<View> drawnButtons = new java.util.HashSet<>();
-
-    private void revealNow() {
-        revealPending = false;
-        float a = isEditModeActive() ? 1.0f : globalBtnAlpha;
-        for (View b : mappingButtons) if (b != null) b.setAlpha(a);
-    }
-
-    // wait until every button has "drawn its first frame", then open them all at once (max 1.5 s)
-    private void scheduleReveal(final List<View> pending) {
-        revealPending = true;
-        final int token = ++revealToken;
-        final long start = android.os.SystemClock.uptimeMillis();
-        handler.post(new Runnable() {
-            int stable = 0;
-            @Override public void run() {
-                if (destroyed) return;
-                // [FIX] if this reveal round was superseded (token changed) we must NOT just return:
-                // buttons could stay stuck at PRE_REVEAL_ALPHA (almost invisible) forever.
-                // ensureUiVisible() (focus guard) also rescues them, and here we reveal right away if
-                // nobody else owns a newer reveal round.
-                if (token != revealToken) {
-                    if (!revealPending) rescueFaintButtons();
-                    return;
-                }
-                boolean ready = true;
-                for (View b : pending) {
-                    if (!mappingButtons.contains(b)) continue;
-                    if (!drawnButtons.contains(b)) { ready = false; break; }
-                }
-                stable = ready ? stable + 1 : 0;
-                boolean timeout = android.os.SystemClock.uptimeMillis() - start > REVEAL_TIMEOUT_MS;
-                if (stable >= 2 || timeout) { revealNow(); return; }
-                handler.postDelayed(this, 16);
-            }
-        });
-    }
-
-    // [FIX] any visible button that is still at the pre-reveal (almost transparent) alpha gets its real alpha back
-    private void rescueFaintButtons() {
-        if (destroyed) return;
-        float a = isEditModeActive() ? 1.0f : globalBtnAlpha;
-        for (View b : mappingButtons) {
-            if (b != null && b.getVisibility() == View.VISIBLE
-                    && b.getAlpha() <= PRE_REVEAL_ALPHA + 0.001f) {
-                b.setAlpha(a);
-            }
-        }
-    }
 
     private void syncButtonsVisibility() {
         int want;
-        if (!isTargetInForeground) want = View.GONE;
-        else if (buttonsHidden && !isEditModeActive() && toggleBtnsKeyId != -1) want = View.INVISIBLE;
-        else want = View.VISIBLE;
-
-        List<View> toShow = new ArrayList<>();
-        for (View b : mappingButtons) {
-            if (b == null || b.getVisibility() == want) continue;
-            if (want == View.VISIBLE) {
-                drawnButtons.remove(b);
-                b.setAlpha(PRE_REVEAL_ALPHA); // almost transparent but still rendered ahead of time
-                toShow.add(b);
-            }
-            b.setVisibility(want);
+        if (!isTargetInForeground) {
+            want = View.GONE;
+        } else if (buttonsHidden && !isEditModeActive() && toggleBtnsKeyId != -1) {
+            want = View.INVISIBLE;
+        } else {
+            want = View.VISIBLE;
         }
-        if (want != View.VISIBLE) { revealToken++; revealPending = false; }
-        else if (!toShow.isEmpty()) scheduleReveal(toShow);
+        for (View b : mappingButtons) {
+            if (b == null) continue;
+            if (b.getVisibility() != want) b.setVisibility(want);
+        }
     }
 
     // [changed] buttons can be hidden only when a hotkey is set in system settings (the on-screen "hide buttons" button was removed)
@@ -2259,9 +2202,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         for (View container : mappingButtons) {
             if (container == null) continue;
-            float ta = editMode ? 1.0f : globalBtnAlpha;
-            if (revealPending && container.getAlpha() <= PRE_REVEAL_ALPHA + 0.001f) ta = PRE_REVEAL_ALPHA;
-            container.setAlpha(ta);
+            container.setAlpha(editMode ? 1.0f : globalBtnAlpha);
 
             if ("MOUSE_LOCK".equals(String.valueOf(container.getTag()))) {
                 TextView mtv = buttonTextViewMap.get(container);
@@ -2373,7 +2314,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // [FIX] safety net, called by the focus guard every 400 ms:
     //  - floating icon got detached  -> attach it again
     //  - floating icon hidden although no menu is open -> show it
-    //  - buttons that stayed almost transparent / in the wrong visibility -> repair them
+    //  - buttons in the wrong visibility -> repair them
     private void ensureUiVisible() {
         if (destroyed || !overlayBuilt || windowManager == null) return;
         try {
@@ -2385,7 +2326,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             }
             if (batchLoading || !isTargetInForeground) return;
             syncButtonsVisibility();
-            if (!revealPending) rescueFaintButtons();
         } catch (Exception ignored) {}
     }
 
@@ -4815,8 +4755,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         try {
             final FrameLayout mapBtnContainer = new FrameLayout(ui());
             mapBtnContainer.setTag(type);
-            // [perf] cache each button as a hardware layer: changing alpha just re-composites the cached bitmap
-            mapBtnContainer.setLayerType(View.LAYER_TYPE_HARDWARE, null);
 
             final int mainSize = type.equals("DPAD") ? dpadSize : dpToPx(globalBtnSizeDp);
             int subSize = dpToPx(20);
@@ -5036,11 +4974,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
             });
 
             windowManager.addView(mapBtnContainer, btnParams);
-            mapBtnContainer.getViewTreeObserver().addOnDrawListener(() -> drawnButtons.add(mapBtnContainer));
             bringCursorToFront();
             mappingButtons.add(mapBtnContainer);
-            // [fix: buttons not appearing together] while a whole preset is loading, keep each new button hidden;
-            // loadPresetFromCloud() reveals all of them in a single pass afterwards.
+            // while a whole preset is loading, keep each new button hidden;
+            // loadPresetFromCloud() shows all of them in a single pass afterwards (syncButtonsVisibility).
             if (batchLoading) mapBtnContainer.setVisibility(View.INVISIBLE);
             else if (!isTargetInForeground) mapBtnContainer.setVisibility(View.GONE);
 
@@ -5427,7 +5364,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             } finally {
                 batchLoading = false;
             }
-            // [fix: buttons not appearing together] reveal every loaded button at once
+            // show every loaded button in one pass
             syncButtonsVisibility();
             bringCursorToFront();
             updateEditModeUI();
@@ -5511,9 +5448,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 }
                 final String currentApp = cur0;
 
-                // [changed] do not hide the buttons while we are still waiting for the game to come to the front
                 final boolean nowForeground =
-                        targetPackage.isEmpty() || targetPackage.equals(currentApp) || !targetSeen;
+                        targetPackage.isEmpty() || targetPackage.equals(currentApp);
 
                 // [changed] check every time (previously only when gameDisplayId >= 0, which prevented moving back to the phone screen)
                 handler.post(() -> {
@@ -5583,7 +5519,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (!isEditModeActive() && floatingView.getVisibility() != View.VISIBLE) {
                 floatingView.setVisibility(View.VISIBLE);
             }
-            // [fix: buttons not appearing together] show all buttons in one pass
+            // show all buttons in one pass
             syncButtonsVisibility();
             if (mouseController != null) mouseController.resume();
             // [logo fix] make sure the logo sits on top once the game is in front
@@ -5804,6 +5740,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
             String top = "None";
             for (String p : openActivities.values()) top = p;
+            if (!targetPackage.isEmpty() && openActivities.containsValue(targetPackage)) top = targetPackage;
             lastForegroundApp = top;
             return top;
         } catch (Exception e) { return lastForegroundApp; }
