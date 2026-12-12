@@ -1749,7 +1749,15 @@ public class FloatingService extends Service implements MouseController.MouseEve
         handler.post(new Runnable() {
             int stable = 0;
             @Override public void run() {
-                if (destroyed || token != revealToken) return;
+                if (destroyed) return;
+                // [FIX] if this reveal round was superseded (token changed) we must NOT just return:
+                // buttons could stay stuck at PRE_REVEAL_ALPHA (almost invisible) forever.
+                // ensureUiVisible() (focus guard) also rescues them, and here we reveal right away if
+                // nobody else owns a newer reveal round.
+                if (token != revealToken) {
+                    if (!revealPending) rescueFaintButtons();
+                    return;
+                }
                 boolean ready = true;
                 for (View b : pending) {
                     if (!mappingButtons.contains(b)) continue;
@@ -1761,6 +1769,18 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 handler.postDelayed(this, 16);
             }
         });
+    }
+
+    // [FIX] any visible button that is still at the pre-reveal (almost transparent) alpha gets its real alpha back
+    private void rescueFaintButtons() {
+        if (destroyed) return;
+        float a = isEditModeActive() ? 1.0f : globalBtnAlpha;
+        for (View b : mappingButtons) {
+            if (b != null && b.getVisibility() == View.VISIBLE
+                    && b.getAlpha() <= PRE_REVEAL_ALPHA + 0.001f) {
+                b.setAlpha(a);
+            }
+        }
     }
 
     private void syncButtonsVisibility() {
@@ -2329,12 +2349,43 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
     }
 
-    // [logo fix] re-attach the floating logo on top of the window stack
+    // [logo fix] re-attach the floating logo on top of the window stack.
+    // [FIX] previously: removeViewImmediate() then addView() inside ONE try. If addView threw, the icon stayed removed
+    // and never came back (= "settings icon does not show"). Now the add is separate and is retried.
     private void bringLogoToFront() {
         if (destroyed || floatingView == null || floatingParams == null || windowManager == null) return;
         try {
             if (floatingView.getParent() != null) windowManager.removeViewImmediate(floatingView);
-            windowManager.addView(floatingView, floatingParams);
+        } catch (Exception ignored) {}
+        attachFloatingIcon(0);
+    }
+
+    private void attachFloatingIcon(final int attempt) {
+        if (destroyed || floatingView == null || floatingParams == null || windowManager == null) return;
+        try {
+            if (floatingView.getParent() == null) windowManager.addView(floatingView, floatingParams);
+        } catch (Exception e) {
+            Log.e("OVERLAY", "attachFloatingIcon failed (attempt " + attempt + ")", e);
+            if (attempt < 10) handler.postDelayed(() -> attachFloatingIcon(attempt + 1), 300);
+        }
+    }
+
+    // [FIX] safety net, called by the focus guard every 400 ms:
+    //  - floating icon got detached  -> attach it again
+    //  - floating icon hidden although no menu is open -> show it
+    //  - buttons that stayed almost transparent / in the wrong visibility -> repair them
+    private void ensureUiVisible() {
+        if (destroyed || !overlayBuilt || windowManager == null) return;
+        try {
+            if (floatingView != null && floatingView.getParent() == null) {
+                attachFloatingIcon(0);
+            } else if (floatingView != null && isTargetInForeground && !isEditModeActive()
+                    && floatingView.getVisibility() != View.VISIBLE) {
+                floatingView.setVisibility(View.VISIBLE);
+            }
+            if (batchLoading || !isTargetInForeground) return;
+            syncButtonsVisibility();
+            if (!revealPending) rescueFaintButtons();
         } catch (Exception ignored) {}
     }
 
@@ -5573,6 +5624,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (isTargetInForeground && !isEditModeActive() && mouseController != null) {
                     mouseController.checkAndRegainFocus();
                 }
+                // [FIX] make sure the floating icon and the buttons are really on screen
+                ensureUiVisible();
                 // [KB] a grab is wanted but InputServer is not connected yet (e.g. activate.sh run later) -> try reconnecting
                 // [lag fix] previously retried every 400 ms constantly, now every 3 seconds
                 if (kbGrabRequested && !ShellServerClient.isConnected()) {
