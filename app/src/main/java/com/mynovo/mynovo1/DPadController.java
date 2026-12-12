@@ -10,6 +10,9 @@ import android.widget.ImageView;
 /**
  * ควบคุม D-pad (W/A/S/D) โดยแปลงเป็นการแตะ+ลากบนจอผ่าน TouchSimulator
  * ใช้ pointer logical id = 1 (ปุ่มแตะธรรมดาใช้ 0)
+ *
+ * รองรับโหมด Flash Tap (Snap Tap): กดปุ่มสวนทางกัน (A+D หรือ W+S)
+ * ปุ่มที่กดทีหลังจะชนะทันที และเมื่อปล่อยปุ่มนั้น ถ้าปุ่มเดิมยังค้างอยู่จะกลับไปทางเดิม
  */
 public class DPadController {
 
@@ -53,10 +56,19 @@ public class DPadController {
     private int generation = 0;
     private long downTime = 0;
 
+    // ---- Flash Tap ----
+    private boolean flashTap = true;   // เปิด/ปิดโหมดได้
+    private int lastH = 0;  // -1 = A, +1 = D (ปุ่มที่กดล่าสุดในแกนนอน)
+    private int lastV = 0;  // -1 = W, +1 = S (ปุ่มที่กดล่าสุดในแกนตั้ง)
+
     public DPadController(View containerView, Handler handler, Host host) {
         this.containerView = containerView;
         this.handler = handler;
         this.host = host;
+    }
+
+    public void setFlashTap(boolean on) {
+        flashTap = on;
     }
 
     private void setActiveVisual(boolean active) {
@@ -110,14 +122,23 @@ public class DPadController {
             doUp(cr[0], cr[1]);
         }
         isW = isA = isS = isD = false;
+        lastH = lastV = 0;
         setActiveVisual(false);
     }
 
     public void onKeyEvent(int keyCode, boolean isDown) {
+        boolean wasW = isW, wasA = isA, wasS = isS, wasD = isD;
+
         if (keyCode == KeyEvent.KEYCODE_W) isW = isDown;
         else if (keyCode == KeyEvent.KEYCODE_A) isA = isDown;
         else if (keyCode == KeyEvent.KEYCODE_S) isS = isDown;
         else if (keyCode == KeyEvent.KEYCODE_D) isD = isDown;
+
+        // จดปุ่มที่ "เพิ่งกดใหม่" เท่านั้น (กัน key repeat ตอนถือค้างมาตีกลับ)
+        if (isW && !wasW) lastV = -1;
+        if (isS && !wasS) lastV = +1;
+        if (isA && !wasA) lastH = -1;
+        if (isD && !wasD) lastH = +1;
 
         boolean active = (isW || isA || isS || isD);
         setActiveVisual(active);
@@ -127,11 +148,13 @@ public class DPadController {
         final int cx = cr[0], cy = cr[1], r = cr[2];
 
         if (active) {
-            int dx = 0, dy = 0;
-            if (isW) dy -= 1;
-            if (isS) dy += 1;
-            if (isA) dx -= 1;
-            if (isD) dx += 1;
+            // Flash Tap: ถ้ากดสวนทางพร้อมกัน ให้ปุ่มที่กดทีหลังชนะ (ปิดโหมด = หักล้างเป็น 0)
+            int dx, dy;
+            if (isA && isD) dx = flashTap ? lastH : 0;
+            else dx = isD ? 1 : (isA ? -1 : 0);
+
+            if (isW && isS) dy = flashTap ? lastV : 0;
+            else dy = isS ? 1 : (isW ? -1 : 0);
 
             int targetX = cx;
             int targetY = cy;
