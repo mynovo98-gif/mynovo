@@ -825,6 +825,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             for (View btn : new ArrayList<>(mappingButtons)) removeViewSafely(btn);
 
             mappingButtons.clear();
+            drawnButtons.clear();
             buttonKeyMap.clear();
             buttonTextViewMap.clear();
             buttonSizeDpMap.clear();
@@ -1725,37 +1726,61 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 || isWaitingForKey;
     }
 
-    // [fix: buttons not appearing together] Work out the visibility every button should have, then apply it to
-    // ALL buttons in one tight pass on the main thread, so they show/hide in the same frame.
+    // [fix: buttons not appearing together] Wait until EVERY button has drawn its first frame
+    // (while nearly transparent), then reveal them all at the same moment (max 1.5 s).
     //   not in the game -> GONE, hidden by hotkey -> INVISIBLE, otherwise VISIBLE
+    private static final float PRE_REVEAL_ALPHA = 0.01f;
+    private static final long REVEAL_TIMEOUT_MS = 1500;
     private boolean revealPending = false;
-    private final Runnable revealButtons = () -> {
+    private int revealToken = 0;
+    private final java.util.Set<View> drawnButtons = new java.util.HashSet<>();
+
+    private void revealNow() {
         revealPending = false;
         float a = isEditModeActive() ? 1.0f : globalBtnAlpha;
         for (View b : mappingButtons) if (b != null) b.setAlpha(a);
-    };
+    }
+
+    // wait until every button has "drawn its first frame", then open them all at once (max 1.5 s)
+    private void scheduleReveal(final List<View> pending) {
+        revealPending = true;
+        final int token = ++revealToken;
+        final long start = android.os.SystemClock.uptimeMillis();
+        handler.post(new Runnable() {
+            int stable = 0;
+            @Override public void run() {
+                if (destroyed || token != revealToken) return;
+                boolean ready = true;
+                for (View b : pending) {
+                    if (!mappingButtons.contains(b)) continue;
+                    if (!drawnButtons.contains(b)) { ready = false; break; }
+                }
+                stable = ready ? stable + 1 : 0;
+                boolean timeout = android.os.SystemClock.uptimeMillis() - start > REVEAL_TIMEOUT_MS;
+                if (stable >= 2 || timeout) { revealNow(); return; }
+                handler.postDelayed(this, 16);
+            }
+        });
+    }
 
     private void syncButtonsVisibility() {
         int want;
-        if (!isTargetInForeground) {
-            want = View.GONE;
-        } else if (buttonsHidden && !isEditModeActive() && toggleBtnsKeyId != -1) {
-            want = View.INVISIBLE;
-        } else {
-            want = View.VISIBLE;
-        }
+        if (!isTargetInForeground) want = View.GONE;
+        else if (buttonsHidden && !isEditModeActive() && toggleBtnsKeyId != -1) want = View.INVISIBLE;
+        else want = View.VISIBLE;
 
-        boolean showing = false;
+        List<View> toShow = new ArrayList<>();
         for (View b : mappingButtons) {
             if (b == null || b.getVisibility() == want) continue;
-            if (want == View.VISIBLE) { b.setAlpha(0f); showing = true; }
+            if (want == View.VISIBLE) {
+                drawnButtons.remove(b);
+                b.setAlpha(PRE_REVEAL_ALPHA); // almost transparent but still rendered ahead of time
+                toShow.add(b);
+            }
             b.setVisibility(want);
         }
-        if (showing) {
-            revealPending = true;
-            handler.removeCallbacks(revealButtons);
-            handler.postDelayed(revealButtons, 150); // wait for all buttons to finish drawing
-        }
+        if (want != View.VISIBLE) { revealToken++; revealPending = false; }
+        else if (!toShow.isEmpty()) scheduleReveal(toShow);
     }
 
     // [changed] buttons can be hidden only when a hotkey is set in system settings (the on-screen "hide buttons" button was removed)
@@ -2214,7 +2239,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         for (View container : mappingButtons) {
             if (container == null) continue;
-            container.setAlpha(revealPending ? 0f : editMode ? 1.0f : globalBtnAlpha);
+            float ta = editMode ? 1.0f : globalBtnAlpha;
+            if (revealPending && container.getAlpha() <= PRE_REVEAL_ALPHA + 0.001f) ta = PRE_REVEAL_ALPHA;
+            container.setAlpha(ta);
 
             if ("MOUSE_LOCK".equals(String.valueOf(container.getTag()))) {
                 TextView mtv = buttonTextViewMap.get(container);
@@ -2874,20 +2901,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
         Toast.makeText(this, Lang.tr("Walk key changed"), Toast.LENGTH_SHORT).show();
     }
 
-    private void resetDpadKeys() {
-        if (dPadController != null) dPadController.release();
-        for (int i = 0; i < 4; i++) dpadKeyIds[i] = makeKeyId(DPAD_CANON[i], DPAD_DEFAULT_SC[i]);
-        saveDpadKeys();
-        cancelDpadWait();
-        Toast.makeText(this, Lang.tr("Walk keys reset to W A S D"), Toast.LENGTH_SHORT).show();
-    }
-
     // Walk-key section of the D-Pad button settings
     private void addDpadKeySettings(LinearLayout layout) {
         layout.addView(createSettingsLabel(Lang.tr("Walk keys (D-Pad)")));
         LinearLayout row1 = cloudRow();
         LinearLayout row2 = cloudRow();
-        int[] order = {0, 2, 1, 3}; // up, down / left, right
+        int[] order = {0, 2, 1, 3};
         for (int k = 0; k < 4; k++) {
             final int slot = order[k];
             Button b = createSubMenuOption("", "#2E3447", v -> startDpadWait(slot));
@@ -2899,15 +2918,35 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
         layout.addView(row1);
         layout.addView(row2);
-        Button reset = createSubMenuOption(Lang.tr("Reset to W A S D"), "#2E3447", v -> {
-            resetDpadKeys();
-        });
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(44));
-        rlp.setMargins(dpToPx(4), dpToPx(6), dpToPx(4), dpToPx(3));
-        reset.setLayoutParams(rlp);
-        layout.addView(reset);
         refreshDpadKeyButtons();
+        addDpadTuneSettings(layout);
+    }
+
+    private void addDpadTuneSettings(LinearLayout layout) {
+        layout.addView(createSettingsLabel(Lang.tr("Flash Tap (กดทิศตรงข้าม ปุ่มที่กดทีหลังชนะ)")));
+        LinearLayout ftRow = cloudRow();
+        final Button btnOff = createSubMenuOption(Lang.tr("Off"), "#2E3447", null);
+        final Button btnOn = createSubMenuOption(Lang.tr("On"), "#2E3447", null);
+        ftRow.addView(btnOff);
+        ftRow.addView(btnOn);
+        layout.addView(ftRow);
+        final Runnable refresh = () -> {
+            boolean on = DPadController.flashTap;
+            styleModeButton(btnOff, !on);
+            styleModeButton(btnOn, on);
+        };
+        btnOff.setOnClickListener(v -> {
+            DPadController.flashTap = false; DPadController.save(this); refresh.run();
+        });
+        btnOn.setOnClickListener(v -> {
+            DPadController.flashTap = true; DPadController.save(this); refresh.run();
+        });
+        refresh.run();
+
+        addIntRow(layout, Lang.tr("ความเร็วลากจากกลางไปขอบ (ms, น้อย=เร็ว): "), 1, 300,
+                DPadController.rampMs, v -> { DPadController.rampMs = v; DPadController.save(this); });
+        addIntRow(layout, Lang.tr("รัศมีลาก (% ของขนาดปุ่มเดิน): "), 10, 80,
+                DPadController.radiusPct, v -> { DPadController.radiusPct = v; DPadController.save(this); });
     }
 
     private boolean isKeyMapped(KeyEvent e) {
@@ -4051,6 +4090,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             try { windowManager.removeView(btn); } catch (Exception ignored) {}
         }
         mappingButtons.clear();
+        drawnButtons.clear();
         buttonKeyMap.clear();
         buttonTextViewMap.clear();
         buttonSizeDpMap.clear();
@@ -4945,6 +4985,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             });
 
             windowManager.addView(mapBtnContainer, btnParams);
+            mapBtnContainer.getViewTreeObserver().addOnDrawListener(() -> drawnButtons.add(mapBtnContainer));
             bringCursorToFront();
             mappingButtons.add(mapBtnContainer);
             // [fix: buttons not appearing together] while a whole preset is loading, keep each new button hidden;
@@ -5267,6 +5308,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     try { windowManager.removeView(btn); } catch (Exception ignored) {}
                 }
                 mappingButtons.clear();
+                drawnButtons.clear();
                 buttonKeyMap.clear();
                 buttonTextViewMap.clear();
                 buttonSizeDpMap.clear();
@@ -5709,7 +5751,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
             String top = "None";
             for (String p : openActivities.values()) top = p;
-            if (!targetPackage.isEmpty() && openActivities.containsValue(targetPackage)) top = targetPackage;
             lastForegroundApp = top;
             return top;
         } catch (Exception e) { return lastForegroundApp; }
@@ -5782,6 +5823,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         for (View btn : mappingButtons) { try { windowManager.removeView(btn); } catch (Exception ignored) {} }
         mappingButtons.clear();
+        drawnButtons.clear();
         buttonKeyMap.clear();
         buttonTextViewMap.clear();
         buttonHzMap.clear();
