@@ -1728,6 +1728,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // [fix: buttons not appearing together] Work out the visibility every button should have, then apply it to
     // ALL buttons in one tight pass on the main thread, so they show/hide in the same frame.
     //   not in the game -> GONE, hidden by hotkey -> INVISIBLE, otherwise VISIBLE
+    private boolean revealPending = false;
+    private final Runnable revealButtons = () -> {
+        revealPending = false;
+        float a = isEditModeActive() ? 1.0f : globalBtnAlpha;
+        for (View b : mappingButtons) if (b != null) b.setAlpha(a);
+    };
+
     private void syncButtonsVisibility() {
         int want;
         if (!isTargetInForeground) {
@@ -1737,9 +1744,17 @@ public class FloatingService extends Service implements MouseController.MouseEve
         } else {
             want = View.VISIBLE;
         }
+
+        boolean showing = false;
         for (View b : mappingButtons) {
-            if (b == null) continue;
-            if (b.getVisibility() != want) b.setVisibility(want);
+            if (b == null || b.getVisibility() == want) continue;
+            if (want == View.VISIBLE) { b.setAlpha(0f); showing = true; }
+            b.setVisibility(want);
+        }
+        if (showing) {
+            revealPending = true;
+            handler.removeCallbacks(revealButtons);
+            handler.postDelayed(revealButtons, 150); // wait for all buttons to finish drawing
         }
     }
 
@@ -2199,7 +2214,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         for (View container : mappingButtons) {
             if (container == null) continue;
-            container.setAlpha(editMode ? 1.0f : globalBtnAlpha);
+            container.setAlpha(revealPending ? 0f : editMode ? 1.0f : globalBtnAlpha);
 
             if ("MOUSE_LOCK".equals(String.valueOf(container.getTag()))) {
                 TextView mtv = buttonTextViewMap.get(container);
