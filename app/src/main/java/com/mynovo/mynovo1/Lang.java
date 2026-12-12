@@ -213,6 +213,7 @@ public final class Lang {
         e("Right", "เดินขวา", "Direita");
         e("Reset to W A S D", "รีเซ็ตเป็น W A S D", "Redefinir para W A S D");
         e("Press a key... (BACK = cancel)", "กดปุ่ม... (BACK = ยกเลิก)", "Pressione uma tecla... (BACK = cancelar)");
+        e("Joystick radius (%): ", "รัศมีจอยสติ๊ก (%): ", "Raio do joystick (%): ");
 
         // ---------- แจ้งเตือนของแอป ----------
         e("Close app", "ปิดแอป", "Fechar app");
