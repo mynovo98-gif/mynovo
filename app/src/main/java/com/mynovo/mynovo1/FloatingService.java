@@ -155,6 +155,16 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private volatile boolean isTargetInForeground = true;
 
+    // [reveal together] false while a preset is loading / pre-rendering: every button window stays at alpha 0,
+    // then they are all revealed in one tight pass so they appear at the same moment
+    private boolean buttonsPrepared = true;
+    private int revealGen = 0;
+
+    // ===== [DPAD TUNE] walk button settings (saved in MynovoCore) =====
+    private int dpadRadiusPct = 38;      // drag radius as % of the D-pad size
+    private int dpadRampMs = 15;         // time to drag from the centre to the edge (ms), smaller = faster
+    private boolean dpadFlashTap = true; // Flash Tap (Snap Tap)
+
     private boolean isTypingMode = false;
     private boolean batchLoading = false;
 
