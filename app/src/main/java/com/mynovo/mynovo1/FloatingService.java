@@ -155,15 +155,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private volatile boolean isTargetInForeground = true;
 
-    // (kept so other code does not break; the "reveal together" system itself was removed)
-    private boolean buttonsPrepared = true;
-    private int revealGen = 0;
-
-    // ===== [DPAD TUNE] walk button settings (saved in MynovoCore) =====
-    private int dpadRadiusPct = 38;      // drag radius as % of the D-pad size
-    private int dpadRampMs = 15;         // time to drag from the centre to the edge (ms), smaller = faster
-    private boolean dpadFlashTap = true; // Flash Tap (Snap Tap)
-
     private boolean isTypingMode = false;
     private boolean batchLoading = false;
 
@@ -501,22 +492,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
     }
 
-    // [preload] decode the button icons on a background thread before the buttons are created,
-    // so the main thread does not have to decode them while the game is opening
-    private void preloadButtonDrawables() {
-        final Context c = ui();
-        new Thread(() -> {
-            String[] names = {"ic_dpad_blue", "btn_fps_eye", "btn_fire",
-                    "btn_circle_outline", "ic_close", "ic_circle"};
-            for (String n : names) {
-                try {
-                    int id = c.getResources().getIdentifier(n, "drawable", getPackageName());
-                    if (id != 0) c.getResources().getDrawable(id, null);
-                } catch (Throwable ignored) {}
-            }
-        }, "PreloadDrawables").start();
-    }
-
     private int overlayType() {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ?
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : WindowManager.LayoutParams.TYPE_PHONE;
@@ -824,7 +799,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             for (View btn : new ArrayList<>(mappingButtons)) removeViewSafely(btn);
 
             mappingButtons.clear();
-            drawnButtons.clear();
             buttonKeyMap.clear();
             buttonTextViewMap.clear();
             buttonSizeDpMap.clear();
@@ -1659,7 +1633,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             pendingDefaultCount = 0;
 
             unblockUntrustedTouches();
-            preloadButtonDrawables();
 
             if (!overlayInitialized) {
                 overlayInitialized = true;
@@ -1725,12 +1698,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 || isWaitingForKey;
     }
 
-    // [simplified] The old "reveal together" system (alpha 0.01 + draw listener + timeout) was removed because it could
-    // leave buttons stuck almost invisible. Visibility is now applied directly to every button in one tight pass:
+    // [fix: buttons not appearing together] Work out the visibility every button should have, then apply it to
+    // ALL buttons in one tight pass on the main thread, so they show/hide in the same frame.
     //   not in the game -> GONE, hidden by hotkey -> INVISIBLE, otherwise VISIBLE
-    // drawnButtons is kept (always empty / unused) so the places that call drawnButtons.clear() still compile.
-    private final java.util.Set<View> drawnButtons = new java.util.HashSet<>();
-
     private void syncButtonsVisibility() {
         int want;
         if (!isTargetInForeground) {
@@ -2290,42 +2260,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
     }
 
-    // [logo fix] re-attach the floating logo on top of the window stack.
-    // [FIX] previously: removeViewImmediate() then addView() inside ONE try. If addView threw, the icon stayed removed
-    // and never came back (= "settings icon does not show"). Now the add is separate and is retried.
+    // [logo fix] re-attach the floating logo on top of the window stack
     private void bringLogoToFront() {
         if (destroyed || floatingView == null || floatingParams == null || windowManager == null) return;
         try {
             if (floatingView.getParent() != null) windowManager.removeViewImmediate(floatingView);
-        } catch (Exception ignored) {}
-        attachFloatingIcon(0);
-    }
-
-    private void attachFloatingIcon(final int attempt) {
-        if (destroyed || floatingView == null || floatingParams == null || windowManager == null) return;
-        try {
-            if (floatingView.getParent() == null) windowManager.addView(floatingView, floatingParams);
-        } catch (Exception e) {
-            Log.e("OVERLAY", "attachFloatingIcon failed (attempt " + attempt + ")", e);
-            if (attempt < 10) handler.postDelayed(() -> attachFloatingIcon(attempt + 1), 300);
-        }
-    }
-
-    // [FIX] safety net, called by the focus guard every 400 ms:
-    //  - floating icon got detached  -> attach it again
-    //  - floating icon hidden although no menu is open -> show it
-    //  - buttons in the wrong visibility -> repair them
-    private void ensureUiVisible() {
-        if (destroyed || !overlayBuilt || windowManager == null) return;
-        try {
-            if (floatingView != null && floatingView.getParent() == null) {
-                attachFloatingIcon(0);
-            } else if (floatingView != null && isTargetInForeground && !isEditModeActive()
-                    && floatingView.getVisibility() != View.VISIBLE) {
-                floatingView.setVisibility(View.VISIBLE);
-            }
-            if (batchLoading || !isTargetInForeground) return;
-            syncButtonsVisibility();
+            windowManager.addView(floatingView, floatingParams);
         } catch (Exception ignored) {}
     }
 
@@ -2892,12 +2832,20 @@ public class FloatingService extends Service implements MouseController.MouseEve
         Toast.makeText(this, Lang.tr("Walk key changed"), Toast.LENGTH_SHORT).show();
     }
 
+    private void resetDpadKeys() {
+        if (dPadController != null) dPadController.release();
+        for (int i = 0; i < 4; i++) dpadKeyIds[i] = makeKeyId(DPAD_CANON[i], DPAD_DEFAULT_SC[i]);
+        saveDpadKeys();
+        cancelDpadWait();
+        Toast.makeText(this, Lang.tr("Walk keys reset to W A S D"), Toast.LENGTH_SHORT).show();
+    }
+
     // Walk-key section of the D-Pad button settings
     private void addDpadKeySettings(LinearLayout layout) {
         layout.addView(createSettingsLabel(Lang.tr("Walk keys (D-Pad)")));
         LinearLayout row1 = cloudRow();
         LinearLayout row2 = cloudRow();
-        int[] order = {0, 2, 1, 3};
+        int[] order = {0, 2, 1, 3}; // up, down / left, right
         for (int k = 0; k < 4; k++) {
             final int slot = order[k];
             Button b = createSubMenuOption("", "#2E3447", v -> startDpadWait(slot));
@@ -2909,35 +2857,15 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
         layout.addView(row1);
         layout.addView(row2);
+        Button reset = createSubMenuOption(Lang.tr("Reset to W A S D"), "#2E3447", v -> {
+            resetDpadKeys();
+        });
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(44));
+        rlp.setMargins(dpToPx(4), dpToPx(6), dpToPx(4), dpToPx(3));
+        reset.setLayoutParams(rlp);
+        layout.addView(reset);
         refreshDpadKeyButtons();
-        addDpadTuneSettings(layout);
-    }
-
-    private void addDpadTuneSettings(LinearLayout layout) {
-        layout.addView(createSettingsLabel(Lang.tr("Flash Tap (กดทิศตรงข้าม ปุ่มที่กดทีหลังชนะ)")));
-        LinearLayout ftRow = cloudRow();
-        final Button btnOff = createSubMenuOption(Lang.tr("Off"), "#2E3447", null);
-        final Button btnOn = createSubMenuOption(Lang.tr("On"), "#2E3447", null);
-        ftRow.addView(btnOff);
-        ftRow.addView(btnOn);
-        layout.addView(ftRow);
-        final Runnable refresh = () -> {
-            boolean on = DPadController.flashTap;
-            styleModeButton(btnOff, !on);
-            styleModeButton(btnOn, on);
-        };
-        btnOff.setOnClickListener(v -> {
-            DPadController.flashTap = false; DPadController.save(this); refresh.run();
-        });
-        btnOn.setOnClickListener(v -> {
-            DPadController.flashTap = true; DPadController.save(this); refresh.run();
-        });
-        refresh.run();
-
-        addIntRow(layout, Lang.tr("ความเร็วลากจากกลางไปขอบ (ms, น้อย=เร็ว): "), 1, 300,
-                DPadController.rampMs, v -> { DPadController.rampMs = v; DPadController.save(this); });
-        addIntRow(layout, Lang.tr("รัศมีลาก (% ของขนาดปุ่มเดิน): "), 10, 80,
-                DPadController.radiusPct, v -> { DPadController.radiusPct = v; DPadController.save(this); });
     }
 
     private boolean isKeyMapped(KeyEvent e) {
@@ -4081,7 +4009,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             try { windowManager.removeView(btn); } catch (Exception ignored) {}
         }
         mappingButtons.clear();
-        drawnButtons.clear();
         buttonKeyMap.clear();
         buttonTextViewMap.clear();
         buttonSizeDpMap.clear();
@@ -4976,8 +4903,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             windowManager.addView(mapBtnContainer, btnParams);
             bringCursorToFront();
             mappingButtons.add(mapBtnContainer);
-            // while a whole preset is loading, keep each new button hidden;
-            // loadPresetFromCloud() shows all of them in a single pass afterwards (syncButtonsVisibility).
+            // [fix: buttons not appearing together] while a whole preset is loading, keep each new button hidden;
+            // loadPresetFromCloud() reveals all of them in a single pass afterwards.
             if (batchLoading) mapBtnContainer.setVisibility(View.INVISIBLE);
             else if (!isTargetInForeground) mapBtnContainer.setVisibility(View.GONE);
 
@@ -5296,7 +5223,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     try { windowManager.removeView(btn); } catch (Exception ignored) {}
                 }
                 mappingButtons.clear();
-                drawnButtons.clear();
                 buttonKeyMap.clear();
                 buttonTextViewMap.clear();
                 buttonSizeDpMap.clear();
@@ -5364,7 +5290,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             } finally {
                 batchLoading = false;
             }
-            // show every loaded button in one pass
+            // [fix: buttons not appearing together] reveal every loaded button at once
             syncButtonsVisibility();
             bringCursorToFront();
             updateEditModeUI();
@@ -5519,7 +5445,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (!isEditModeActive() && floatingView.getVisibility() != View.VISIBLE) {
                 floatingView.setVisibility(View.VISIBLE);
             }
-            // show all buttons in one pass
+            // [fix: buttons not appearing together] show all buttons in one pass
             syncButtonsVisibility();
             if (mouseController != null) mouseController.resume();
             // [logo fix] make sure the logo sits on top once the game is in front
@@ -5560,8 +5486,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (isTargetInForeground && !isEditModeActive() && mouseController != null) {
                     mouseController.checkAndRegainFocus();
                 }
-                // [FIX] make sure the floating icon and the buttons are really on screen
-                ensureUiVisible();
                 // [KB] a grab is wanted but InputServer is not connected yet (e.g. activate.sh run later) -> try reconnecting
                 // [lag fix] previously retried every 400 ms constantly, now every 3 seconds
                 if (kbGrabRequested && !ShellServerClient.isConnected()) {
@@ -5813,7 +5737,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         for (View btn : mappingButtons) { try { windowManager.removeView(btn); } catch (Exception ignored) {} }
         mappingButtons.clear();
-        drawnButtons.clear();
         buttonKeyMap.clear();
         buttonTextViewMap.clear();
         buttonHzMap.clear();
