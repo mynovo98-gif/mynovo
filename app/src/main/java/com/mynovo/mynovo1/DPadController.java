@@ -28,21 +28,18 @@ public class DPadController {
      * ระยะลากจากกึ่งกลาง เป็นสัดส่วนของขนาด D-pad
      * ยิ่งน้อยยิ่งลากสั้น (เดิม 0.38) — ถ้าเกมไม่ยอมวิ่งเต็มสปีดให้ปรับขึ้น
      */
-    private static final float RADIUS_RATIO = 0.38f;
+    private static final float DEFAULT_RADIUS_RATIO = 0.38f;
 
     /** ระยะลากขั้นต่ำ (px) กันเล็กจนเกมมองว่าไม่ได้ขยับ (deadzone) */
     private static final int MIN_RADIUS_PX = 14;
 
     /** ความไวตอนลากจากกลางไปขอบ: ยิ่งสเต็ปน้อย/หน่วงน้อย ยิ่งไว (เดิม 4 สเต็ป, 50+25*i ms) */
-    private static final int RAMP_STEPS = 1;
-    private static final long RAMP_START_MS = 5L;
-    private static final long RAMP_STEP_MS = 10L;
+    private static final int DEFAULT_RAMP_STEPS = 1;
+    private static final long DEFAULT_RAMP_START_MS = 5L;
+    private static final long DEFAULT_RAMP_STEP_MS = 10L;
 
-    /**
-     * เวลาถือนิ้วขั้นต่ำก่อนปล่อย — กันกดสั้น ๆ แล้วปล่อยก่อนลากถึงขอบ
-     * (ถ้ายังไม่ถึงขอบ จะกระโดดไปขอบทันทีแล้วค้างไว้จนครบเวลานี้)
-     */
-    private static final long MIN_HOLD_MS = RAMP_START_MS + RAMP_STEP_MS * RAMP_STEPS + 25L;
+    /** บัฟเฟอร์เพิ่มจากเวลาลากทั้งหมด ก่อนยอมให้ปล่อยนิ้ว */
+    private static final long HOLD_BUFFER_MS = 25L;
 
     private final View containerView;
     private final Handler handler;
@@ -67,8 +64,57 @@ public class DPadController {
         this.host = host;
     }
 
+    // ---- ความเร็วในการลากจากกลางไปขอบ (กำหนดได้) ----
+    private int rampSteps = DEFAULT_RAMP_STEPS;
+    private long rampStartMs = DEFAULT_RAMP_START_MS;
+    private long rampStepMs = DEFAULT_RAMP_STEP_MS;
+
+    /**
+     * กำหนดความเร็วแบบละเอียด
+     * @param steps   จำนวนสเต็ปที่ลากจากกลางไปขอบ (1 = กระโดดไปขอบเลย, มาก = ค่อย ๆ ไหล)
+     * @param startMs หน่วงก่อนเริ่มลาก (ms)
+     * @param stepMs  เวลาต่อสเต็ป (ms)
+     */
+    public void setRamp(int steps, long startMs, long stepMs) {
+        rampSteps = Math.max(1, steps);
+        rampStartMs = Math.max(0L, startMs);
+        rampStepMs = Math.max(0L, stepMs);
+    }
+
+    /**
+     * กำหนดความเร็วแบบง่าย: เวลารวมที่ใช้ลากจากกลางไปขอบ (ms)
+     * 0 = ไปขอบทันที, ค่ามาก = ช้าและนุ่ม (ใช้ 4 สเต็ป)
+     */
+    public void setRampTotalMs(long totalMs) {
+        if (totalMs <= 0) {
+            setRamp(1, 0L, 0L);
+        } else {
+            setRamp(4, 0L, Math.max(1L, totalMs / 4));
+        }
+    }
+
+    /** เวลาถือนิ้วขั้นต่ำก่อนปล่อย — กันกดสั้น ๆ แล้วปล่อยก่อนลากถึงขอบ */
+    private long getMinHoldMs() {
+        return rampStartMs + rampStepMs * rampSteps + HOLD_BUFFER_MS;
+    }
+
+    // ---- รัศมีที่กำหนดได้ ----
+    private float radiusRatio = DEFAULT_RADIUS_RATIO; // สัดส่วนของขนาด D-pad
+    private int radiusPx = 0;                          // ถ้า > 0 จะใช้ค่านี้แทนสัดส่วน
+
     public void setFlashTap(boolean on) {
         flashTap = on;
+    }
+
+    /** กำหนดรัศมีเป็นสัดส่วนของขนาด D-pad (0.1 – 1.0) และเลิกใช้ค่า px */
+    public void setRadiusRatio(float ratio) {
+        radiusRatio = Math.max(0.1f, Math.min(1.0f, ratio));
+        radiusPx = 0;
+    }
+
+    /** กำหนดรัศมีเป็นพิกเซลตรง ๆ (ส่ง 0 เพื่อกลับไปใช้สัดส่วน) */
+    public void setRadiusPx(int px) {
+        radiusPx = Math.max(0, px);
     }
 
     private void setActiveVisual(boolean active) {
@@ -98,7 +144,8 @@ public class DPadController {
         target.getLocationOnScreen(loc);
         int centerX = loc[0] + (target.getWidth() / 2);
         int centerY = loc[1] + (target.getHeight() / 2);
-        int radius = Math.max(MIN_RADIUS_PX, (int) (host.getDpadSize() * RADIUS_RATIO));
+        int base = (radiusPx > 0) ? radiusPx : (int) (host.getDpadSize() * radiusRatio);
+        int radius = Math.max(MIN_RADIUS_PX, base);
         return new int[]{centerX, centerY, radius};
     }
 
@@ -174,9 +221,10 @@ public class DPadController {
                 isTouching = dpadToken != 0;
                 downTime = SystemClock.uptimeMillis();
                 if (isTouching) {
-                    for (int i = 1; i <= RAMP_STEPS; i++) {
-                        final float t = i / (float) RAMP_STEPS;
-                        final long delayMs = RAMP_START_MS + RAMP_STEP_MS * i;
+                    final int steps = rampSteps;
+                    for (int i = 1; i <= steps; i++) {
+                        final float t = i / (float) steps;
+                        final long delayMs = rampStartMs + rampStepMs * i;
                         handler.postDelayed(() -> {
                             if (host.isDestroyed() || gen != generation) return;
                             if (isTouching && TouchSimulator.isPointerDown(POINTER_ID)) {
@@ -196,7 +244,8 @@ public class DPadController {
             generation++; // ปล่อยปุ่มแล้ว ยกเลิก MOVE ที่ค้าง
             if (isTouching) {
                 long elapsed = SystemClock.uptimeMillis() - downTime;
-                if (elapsed < MIN_HOLD_MS && dpadToken != 0
+                final long minHold = getMinHoldMs();
+                if (elapsed < minHold && dpadToken != 0
                         && (lastTx != 0 || lastTy != 0)) {
                     // ยังลากไม่ถึงขอบ: กระโดดไปขอบทันที แล้วค้างไว้ให้เกมเห็นก่อนปล่อย
                     TouchSimulator.simulateMove(dpadToken, POINTER_ID, lastTx, lastTy);
@@ -204,7 +253,7 @@ public class DPadController {
                     handler.postDelayed(() -> {
                         if (host.isDestroyed() || gen != generation) return;
                         doUp(cx, cy);
-                    }, MIN_HOLD_MS - elapsed);
+                    }, minHold - elapsed);
                 } else {
                     doUp(cx, cy);
                 }
