@@ -143,19 +143,23 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // [LOGO FIX] throttle for the logo watchdog
     private long lastLogoGuardAt = 0;
 
-    // [LOGO HIDE] while buttons are hidden by the hotkey, holding the logo for 3 s hides the logo too.
-    // It comes back by itself when the hotkey shows the buttons again (or edit mode opens).
+    // [LOGO HIDE] holding the logo for 3 s hides the logo (needs the show/hide hotkey to be set,
+    // because the hotkey is the way to bring it back). It also comes back when edit mode opens.
     private static final long LOGO_HIDE_HOLD_MS = 3000;
     private boolean logoHiddenByUser = false;
     private boolean logoLongPressFired = false;
     private final Runnable logoLongPressRunnable = new Runnable() {
         @Override public void run() {
-            if (destroyed || isEditModeActive() || !buttonsHidden || toggleBtnsKeyId == -1) return;
+            if (destroyed || isEditModeActive() || toggleBtnsKeyId == -1) return;
             logoLongPressFired = true;
             logoHiddenByUser = true;
             applyLogoHidden(true);
         }
     };
+
+    // [CURSOR ON ENTRY] when the game is entered the mouse must start as a normal cursor (not in view/lock mode).
+    // Set to true as soon as the user toggles the mode by hand so the auto-fix never overrides the user.
+    private volatile boolean userChangedMouseMode = false;
 
     // [FLASH TAP] on/off for the D-Pad (saved permanently)
     private boolean flashTapOn = true;
@@ -707,6 +711,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         try {
             mouseController = new MouseController(ui(), windowManager, maxScreenWidth, maxScreenHeight, cursorSize, mouseSensitivity, this);
             applyVsyncInject();
+            scheduleCursorModeOnEntry(); // [CURSOR ON ENTRY]
         } catch (Throwable t) {
             Log.e("OVERLAY", "MouseController init failed", t);
             mouseController = null;
@@ -889,6 +894,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             mouseController = new MouseController(ui(), windowManager, maxScreenWidth, maxScreenHeight,
                     cursorSize, mouseSensitivity, this);
             applyVsyncInject();
+            scheduleCursorModeOnEntry(); // [CURSOR ON ENTRY]
             startVipCheck(); // [VIP] the new MouseController starts locked, so check VIP status again
 
             if (!targetPackage.isEmpty()) {
@@ -912,6 +918,34 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 windowManager.removeView(v);
             }
         } catch (Exception ignored) {}
+    }
+
+    // ===== [CURSOR ON ENTRY] =====
+    // When the game is entered the mouse used to start in view (lock) mode. Now the normal mouse cursor
+    // is shown right away. The check is repeated a few times because the MouseController may switch itself
+    // on a moment after it is created / resumed. It never overrides a mode the user chose by hand
+    // (userChangedMouseMode is set in toggleMouseLock()).
+    private void ensureCursorModeOnEntry() {
+        if (destroyed || mouseController == null || userChangedMouseMode || isTypingMode) return;
+        try {
+            if (mouseController.isMouseActive()) {
+                releaseAllTapHolds();
+                TouchSimulator.releaseTouch();
+                mouseLeftToken = 0;
+                mouseController.toggleMouseMode(); // leave view mode -> normal cursor
+            }
+            isMouseMode = mouseController.isMouseActive();
+        } catch (Throwable t) {
+            Log.w("OVERLAY", "ensureCursorModeOnEntry failed: " + t);
+        }
+    }
+
+    private void scheduleCursorModeOnEntry() {
+        userChangedMouseMode = false;
+        final long[] delays = {100, 400, 900, 1600, 2600};
+        for (long d : delays) {
+            handler.postDelayed(this::ensureCursorModeOnEntry, d);
+        }
     }
 
     @Override
@@ -1789,8 +1823,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // [changed] buttons can be hidden only when a hotkey is set in system settings (the on-screen "hide buttons" button was removed)
     private void applyButtonsHiddenState() {
         if (destroyed) return;
-        // [LOGO HIDE] the logo comes back when the buttons are shown again, or when edit mode opens
-        if (logoHiddenByUser && (!buttonsHidden || isEditModeActive())) {
+        // [LOGO HIDE] the logo comes back when edit mode opens, or when the hotkey is cleared
+        // (the hotkey itself brings it back in toggleButtonsHidden())
+        if (logoHiddenByUser && (isEditModeActive() || toggleBtnsKeyId == -1)) {
             logoHiddenByUser = false;
             applyLogoHidden(false);
         }
@@ -1800,6 +1835,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void toggleButtonsHidden() {
         if (destroyed || isEditModeActive() || !isTargetInForeground) return;
+        // [LOGO HIDE] the hotkey also brings back a logo that was hidden by holding it for 3 s.
+        // If the buttons were visible the hotkey only restores the logo; if they were hidden it restores both.
+        if (logoHiddenByUser) {
+            logoHiddenByUser = false;
+            applyLogoHidden(false);
+            if (!buttonsHidden) return;
+        }
         buttonsHidden = !buttonsHidden;
         applyButtonsHiddenState();
     }
@@ -2448,9 +2490,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
                             initialTouchY = event.getRawY();
                             isMoved = false;
                             logoLongPressFired = false;
-                            // [LOGO HIDE] only while the buttons are hidden by the hotkey
+                            // [LOGO HIDE] hold for 3 s -> hide the logo (needs the show/hide hotkey to be set)
                             handler.removeCallbacks(logoLongPressRunnable);
-                            if (buttonsHidden && toggleBtnsKeyId != -1 && !isEditModeActive()) {
+                            if (toggleBtnsKeyId != -1 && !isEditModeActive()) {
                                 handler.postDelayed(logoLongPressRunnable, LOGO_HIDE_HOLD_MS);
                             }
                             floatingParams.y = fullY;
@@ -3662,6 +3704,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void toggleMouseLock() {
         if (isTypingMode) return;
+        userChangedMouseMode = true; // [CURSOR ON ENTRY] the user chose the mode, never auto-override it
         stopRecoil();
         releaseAllTapHolds();
         if (dPadController != null) dPadController.release();
@@ -5627,6 +5670,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             // [fix: buttons not appearing together] show all buttons in one pass
             syncButtonsVisibility();
             if (mouseController != null) mouseController.resume();
+            // [CURSOR ON ENTRY] coming back into the game -> normal mouse cursor again
+            if (!prevForeground) scheduleCursorModeOnEntry();
             // [logo fix] make sure the logo sits on top once the game is in front
             handler.post(this::bringLogoToFront);
         } else {
