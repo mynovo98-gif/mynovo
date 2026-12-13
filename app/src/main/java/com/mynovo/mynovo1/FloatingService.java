@@ -1878,16 +1878,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     // [LOGO HIDE] hide = alpha 0 + not touchable (the window stays attached so nothing else breaks)
-    private void applyLogoHidden(boolean hide) {
-        if (floatingView == null || floatingParams == null || windowManager == null
-                || floatingView.getParent() == null) return;
-        try {
-            floatingView.setAlpha(hide ? 0f : currentAlpha);
-            if (hide) floatingParams.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-            else floatingParams.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-            windowManager.updateViewLayout(floatingView, floatingParams);
-        } catch (Exception ignored) {}
-    }
 
     // [changed] buttons can be hidden only when a hotkey is set in system settings (the on-screen "hide buttons" button was removed)
     private void applyButtonsHiddenState() {
