@@ -638,6 +638,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
             recoilOn = cp.getBoolean("recoil_on", false);
             recoilDir = cp.getInt("recoil_dir", 1) >= 0 ? 1 : -1;
             recoilStrength = Math.max(0, Math.min(100, cp.getInt("recoil_strength", 20)));
+            // [REC] screen recording / instant replay
+            recKeyId = cp.getInt("rec_key", -1);
+            replayKeyId = cp.getInt("replay_key", -1);
+            replaySecsPref = Math.max(5, Math.min(120, cp.getInt("replay_seconds", 30)));
         } catch (Exception ignored) {}
     }
 
@@ -1236,7 +1240,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 .build();
 
         if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            int type = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
+            // [REC] after the user accepted the capture dialog the service must also declare the mediaProjection type
+            if (recProjectionGranted) type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
+            startForeground(1, notification, type);
+        } else if (Build.VERSION.SDK_INT >= 29 && recProjectionGranted) {
+            startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
         } else {
             startForeground(1, notification);
         }
@@ -1852,6 +1861,20 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (b == null) continue;
             if (b.getVisibility() != want) b.setVisibility(want);
         }
+        // [REC] the bottom replay bar follows the same rule as the buttons
+        if (replayBarView != null && replayBarView.getVisibility() != want) replayBarView.setVisibility(want);
+    }
+
+    // [LOGO HIDE] hide = alpha 0 + not touchable (the window stays attached so nothing else breaks)
+    private void applyLogoHidden(boolean hide) {
+        if (floatingView == null || floatingParams == null || windowManager == null
+                || floatingView.getParent() == null) return;
+        try {
+            floatingView.setAlpha(hide ? 0f : currentAlpha);
+            if (hide) floatingParams.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            else floatingParams.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            windowManager.updateViewLayout(floatingView, floatingParams);
+        } catch (Exception ignored) {}
     }
 
     // [LOGO HIDE] hide = alpha 0 + not touchable (the window stays attached so nothing else breaks)
@@ -2317,6 +2340,384 @@ public class FloatingService extends Service implements MouseController.MouseEve
         } catch (Throwable ignored) {}
     }
 
+    // ===================== [REC] Screen recording + instant replay =====================
+    // Uses ScreenRecorder.java + CaptureConsentActivity.java. None of this touches the DeX code path.
+    private ScreenRecorder recorder;
+    private Runnable pendingCaptureAction;
+    private boolean recProjectionGranted = false;
+    private volatile int recKeyId = -1;      // hotkey: start / stop recording
+    private volatile int replayKeyId = -1;   // hotkey: save the last N seconds
+    private int replaySecsPref = 30;
+    private int hkWait = 0;                  // 1 = waiting for the record hotkey, 2 = for the save-clip hotkey
+    private Runnable cancelHkWaitRunnable = null;
+    private Button btnRecToggle, btnReplayToggle, btnReplaySave, btnRecKey, btnReplayKey;
+    private final Button[] btnReplaySecs = new Button[3];
+    private static final int[] REPLAY_SECS = {15, 30, 60};
+
+    private ScreenRecorder rec() {
+        if (recorder == null) {
+            recorder = new ScreenRecorder(getApplicationContext());
+            recorder.setReplaySeconds(replaySecsPref);
+            recorder.setListener(new ScreenRecorder.Listener() {
+                @Override public void onStateChanged() { refreshRecUi(); }
+                @Override public void onSaved(String fileName) {
+                    Toast.makeText(FloatingService.this,
+                            Lang.tr("Saved: Movies/BlueMouse/") + fileName, Toast.LENGTH_LONG).show();
+                }
+                @Override public void onError(String message) {
+                    Toast.makeText(FloatingService.this, message, Toast.LENGTH_LONG).show();
+                }
+            });
+        }
+        return recorder;
+    }
+
+    // Run `action` once we hold a MediaProjection (asks the user through CaptureConsentActivity if we do not)
+    private void withCapture(Runnable action) {
+        if (destroyed) return;
+        if (rec().hasProjection()) { action.run(); return; }
+        pendingCaptureAction = action;
+        pickerOpen = true; // the monitor must not think the game was closed while the system dialog is open
+        try {
+            Intent i = new Intent(this, CaptureConsentActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+            startActivity(i);
+            handler.postDelayed(() -> pickerOpen = false, 60000); // anti-stuck
+        } catch (Exception e) {
+            pickerOpen = false;
+            pendingCaptureAction = null;
+            Toast.makeText(this, Lang.tr("Cannot open the screen capture dialog"), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    // Called by CaptureConsentActivity with the result of the system dialog
+    public void onCaptureResult(final int resultCode, final Intent data) {
+        handler.post(() -> {
+            pickerOpen = false;
+            final Runnable action = pendingCaptureAction;
+            pendingCaptureAction = null;
+            if (destroyed) return;
+            if (resultCode != android.app.Activity.RESULT_OK || data == null) {
+                Toast.makeText(this, Lang.tr("Screen capture was not allowed"), Toast.LENGTH_SHORT).show();
+                refreshRecUi();
+                return;
+            }
+            try {
+                // Android 14+: the service must run with the mediaProjection type AFTER the user accepted
+                // and BEFORE getMediaProjection() is called
+                recProjectionGranted = true;
+                startForegroundServiceForAndroid16();
+
+                android.media.projection.MediaProjectionManager mpm =
+                        (android.media.projection.MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
+                android.media.projection.MediaProjection p = mpm.getMediaProjection(resultCode, data);
+                if (p == null) throw new IllegalStateException("projection == null");
+
+                // MediaProjection always captures the default (phone) display
+                android.hardware.display.DisplayManager dmg =
+                        (android.hardware.display.DisplayManager) getSystemService(DISPLAY_SERVICE);
+                android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
+                dmg.getDisplay(android.view.Display.DEFAULT_DISPLAY).getRealMetrics(dm);
+                rec().attachProjection(p, dm.widthPixels, dm.heightPixels, dm.densityDpi);
+
+                if (action != null) action.run();
+            } catch (Throwable t) {
+                Log.e("REC", "capture setup failed", t);
+                Toast.makeText(this, Lang.tr("Cannot start screen capture: ") + t.getMessage(),
+                        Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    private void toggleRecording() {
+        if (destroyed) return;
+        if (rec().isRecording()) { rec().stopRecording(); return; }
+        withCapture(() -> rec().startRecording());
+    }
+
+    private void toggleReplay() {
+        if (destroyed) return;
+        if (rec().isReplayOn()) { rec().setReplayEnabled(false); return; }
+        withCapture(() -> rec().setReplayEnabled(true));
+    }
+
+    private void saveReplayNow() {
+        if (destroyed) return;
+        if (!rec().isReplayOn()) {
+            Toast.makeText(this, Lang.tr("Turn Instant replay ON first"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        rec().saveReplay();
+        Toast.makeText(this, Lang.tr("Saving the last clip..."), Toast.LENGTH_SHORT).show();
+    }
+
+    private void setReplaySecs(int s) {
+        replaySecsPref = s;
+        if (recorder != null) recorder.setReplaySeconds(s);
+        try {
+            getSharedPreferences("MynovoCore", MODE_PRIVATE).edit().putInt("replay_seconds", s).apply();
+        } catch (Exception ignored) {}
+        refreshRecUi();
+    }
+
+    private String hkText(int which) {
+        String name = which == 1 ? Lang.tr("Record key: ") : Lang.tr("Save clip key: ");
+        if (hkWait == which) return name + "...";
+        int id = which == 1 ? recKeyId : replayKeyId;
+        return name + (id == -1 ? "-" : labelOfId(id));
+    }
+
+    private void refreshRecUi() {
+        boolean isRec = recorder != null && recorder.isRecording();
+        boolean isRep = recorder != null && recorder.isReplayOn();
+        if (btnRecToggle != null) {
+            btnRecToggle.setText(isRec ? Lang.tr("Stop recording") : Lang.tr("Start recording"));
+            styleModeButton(btnRecToggle, isRec);
+        }
+        if (btnReplayToggle != null) {
+            btnReplayToggle.setText(isRep ? Lang.tr("Instant replay: ON") : Lang.tr("Instant replay: OFF"));
+            styleModeButton(btnReplayToggle, isRep);
+        }
+        if (btnReplaySave != null) btnReplaySave.setAlpha(isRep ? 1f : 0.4f);
+        for (int i = 0; i < 3; i++) {
+            if (btnReplaySecs[i] != null) styleModeButton(btnReplaySecs[i], REPLAY_SECS[i] == replaySecsPref);
+        }
+        if (btnRecKey != null) btnRecKey.setText(hkText(1));
+        if (btnReplayKey != null) btnReplayKey.setText(hkText(2));
+        refreshReplayBar();
+    }
+
+    // ===== [REC] Bottom bar with the instant-replay button =====
+    // Images (res/drawable): bar_bottom.png = the bar, btn_replay_15 / btn_replay_30 / btn_replay_60 .png = the icon
+    // for each clip length. Tap the icon: replay OFF -> turns it ON, replay ON -> saves the last clip.
+    private View replayBarView;
+    private ImageView replayBarBtn;
+    private WindowManager replayBarWm;
+
+    private void ensureReplayBar() {
+        if (destroyed || !overlayBuilt || windowManager == null) return;
+        if (replayBarView != null && replayBarWm != windowManager) removeReplayBar(); // overlay moved to another display
+        if (replayBarView == null) createReplayBar();
+    }
+
+    private void removeReplayBar() {
+        try {
+            if (replayBarView != null && replayBarView.getParent() != null && replayBarWm != null) {
+                replayBarWm.removeView(replayBarView);
+            }
+        } catch (Exception ignored) {}
+        replayBarView = null;
+        replayBarBtn = null;
+        replayBarWm = null;
+    }
+
+    private void createReplayBar() {
+        try {
+            final int barW = Math.round(maxScreenWidth * 0.32f);
+            final int barH = Math.round(barW * 263f / 1024f);   // same ratio as bar_bottom.png
+
+            FrameLayout bar = new FrameLayout(ui());
+            int barRes = getDrawableId("bar_bottom", 0);
+            if (barRes != 0) {
+                bar.setBackgroundResource(barRes);
+            } else {
+                GradientDrawable g = new GradientDrawable();
+                g.setColor(Color.parseColor("#161A28"));
+                g.setCornerRadius(barH / 3f);
+                bar.setBackground(g);
+            }
+
+            ImageView btn = new ImageView(ui());
+            btn.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            int iconSize = Math.round(barH * 0.86f);
+            FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(iconSize, iconSize);
+            ilp.gravity = Gravity.CENTER;
+            btn.setLayoutParams(ilp);
+            btn.setClickable(true);
+            btn.setOnClickListener(v -> onReplayBarClick());
+            bar.addView(btn);
+
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    barW, barH, overlayType(),
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    PixelFormat.TRANSLUCENT);
+            lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+            lp.x = 0;
+            lp.y = 0;
+            lp.alpha = btnWindowAlpha;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+            }
+
+            windowManager.addView(bar, lp);
+            replayBarView = bar;
+            replayBarBtn = btn;
+            replayBarWm = windowManager;
+            refreshReplayBar();
+            syncButtonsVisibility();
+            bringCursorToFront(); // the virtual mouse pointer must stay above the bar
+        } catch (Throwable t) {
+            Log.e("REC", "createReplayBar failed", t);
+            replayBarView = null;
+            replayBarBtn = null;
+            replayBarWm = null;
+        }
+    }
+
+    private void refreshReplayBar() {
+        if (replayBarBtn == null) return;
+        try {
+            boolean on = recorder != null && recorder.isReplayOn();
+            int res = getDrawableId("btn_replay_" + replaySecsPref, getDrawableId("btn_replay_30", 0));
+            if (res != 0) {
+                replayBarBtn.setBackground(null);
+                replayBarBtn.setImageResource(res);
+            } else {
+                replayBarBtn.setBackground(makeButtonBg());
+            }
+            replayBarBtn.setAlpha(on ? 1f : 0.45f); // dim = instant replay is OFF
+        } catch (Throwable ignored) {}
+    }
+
+    private void onReplayBarClick() {
+        if (destroyed || isEditModeActive()) return;
+        if (rec().isReplayOn()) saveReplayNow();
+        else toggleReplay();
+    }
+
+    private void startHkWait(int which) {
+        if (isWaitingForKey) cancelKeyWait();
+        if (isWaitingToggleKey) cancelToggleKeyWait();
+        if (dpadWaitSlot >= 0) cancelDpadWait();
+        hkWait = which;
+        refreshRecUi();
+        if (menuView != null) menuView.requestFocus();
+        if (cancelHkWaitRunnable != null) handler.removeCallbacks(cancelHkWaitRunnable);
+        cancelHkWaitRunnable = this::cancelHkWait;
+        handler.postDelayed(cancelHkWaitRunnable, 10000);
+        Toast.makeText(this, Lang.tr("Press a key... (BACK = cancel)"), Toast.LENGTH_SHORT).show();
+    }
+
+    private void cancelHkWait() {
+        if (cancelHkWaitRunnable != null) handler.removeCallbacks(cancelHkWaitRunnable);
+        cancelHkWaitRunnable = null;
+        hkWait = 0;
+        refreshRecUi();
+    }
+
+    private void assignHkKey(KeyEvent e) {
+        final int which = hkWait;
+        if (which == 0) return;
+        if (e.getKeyCode() == KeyEvent.KEYCODE_UNKNOWN && e.getScanCode() == 0) { cancelHkWait(); return; }
+        if (dpadKeyOf(e) != -1) {
+            Toast.makeText(this, Lang.tr("This key is used by the D-Pad (walk buttons)"), Toast.LENGTH_SHORT).show();
+            cancelHkWait();
+            return;
+        }
+        if (toggleBtnsKeyId != -1 && keyMatches(toggleBtnsKeyId, e)) {
+            Toast.makeText(this, Lang.tr("This key is already the show/hide buttons hotkey"), Toast.LENGTH_SHORT).show();
+            cancelHkWait();
+            return;
+        }
+        int other = which == 1 ? replayKeyId : recKeyId;
+        if (other != -1 && keyMatches(other, e)) {
+            Toast.makeText(this, Lang.tr("This key is used by a recording hotkey"), Toast.LENGTH_SHORT).show();
+            cancelHkWait();
+            return;
+        }
+        for (Integer v : buttonKeyMap.values()) {
+            if (v != null && keyMatches(v, e)) {
+                Toast.makeText(this, Lang.tr("This key is already used by another button"), Toast.LENGTH_SHORT).show();
+                cancelHkWait();
+                return;
+            }
+        }
+        int id = makeKeyId(e.getKeyCode(), e.getScanCode());
+        if (which == 1) recKeyId = id; else replayKeyId = id;
+        saveRecKeys();
+        cancelHkWait();
+    }
+
+    private void saveRecKeys() {
+        try {
+            getSharedPreferences("MynovoCore", MODE_PRIVATE).edit()
+                    .putInt("rec_key", recKeyId)
+                    .putInt("replay_key", replayKeyId)
+                    .apply();
+        } catch (Exception ignored) {}
+    }
+
+    private View createRecRow() {
+        LinearLayout box = new LinearLayout(ui());
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dpToPx(6), dpToPx(6), dpToPx(6), dpToPx(6));
+        GradientDrawable boxBg = new GradientDrawable();
+        boxBg.setColor(Color.parseColor("#1B1F2D"));
+        boxBg.setCornerRadius(dpToPx(10));
+        boxBg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
+        box.setBackground(boxBg);
+        LinearLayout.LayoutParams boxLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        boxLp.setMargins(dpToPx(3), dpToPx(12), dpToPx(3), dpToPx(3));
+        box.setLayoutParams(boxLp);
+
+        box.addView(createSettingsLabel(Lang.tr("Screen recording")));
+
+        LinearLayout r1 = cloudRow();
+        btnRecToggle = createSubMenuOption("", "#2E3447", v -> toggleRecording());
+        r1.addView(btnRecToggle);
+        box.addView(r1);
+
+        LinearLayout r2 = cloudRow();
+        LinearLayout.LayoutParams r2Lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        r2Lp.topMargin = dpToPx(6);
+        r2.setLayoutParams(r2Lp);
+        btnReplayToggle = createSubMenuOption("", "#2E3447", v -> toggleReplay());
+        btnReplaySave = createSubMenuOption(Lang.tr("Save last clip"), "#2E3447", v -> saveReplayNow());
+        r2.addView(btnReplayToggle);
+        r2.addView(btnReplaySave);
+        box.addView(r2);
+
+        box.addView(createSettingsLabel(Lang.tr("Replay length (seconds)")));
+        LinearLayout r3 = cloudRow();
+        for (int i = 0; i < 3; i++) {
+            final int s = REPLAY_SECS[i];
+            btnReplaySecs[i] = createSubMenuOption(String.valueOf(s), "#2E3447", v -> setReplaySecs(s));
+            r3.addView(btnReplaySecs[i]);
+        }
+        box.addView(r3);
+
+        box.addView(createSettingsLabel(Lang.tr("Recording hotkeys")));
+        LinearLayout r4 = cloudRow();
+        btnRecKey = createSubMenuOption("", "#2E3447", v -> startHkWait(1));
+        btnReplayKey = createSubMenuOption("", "#2E3447", v -> startHkWait(2));
+        btnRecKey.setTextSize(12f);
+        btnReplayKey.setTextSize(12f);
+        r4.addView(btnRecKey);
+        r4.addView(btnReplayKey);
+        box.addView(r4);
+
+        LinearLayout r5 = cloudRow();
+        LinearLayout.LayoutParams r5Lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        r5Lp.topMargin = dpToPx(6);
+        r5.setLayoutParams(r5Lp);
+        r5.addView(createSubMenuOption(Lang.tr("Clear hotkeys"), "#FF5555", v -> {
+            cancelHkWait();
+            recKeyId = -1;
+            replayKeyId = -1;
+            saveRecKeys();
+            refreshRecUi();
+        }));
+        box.addView(r5);
+
+        refreshRecUi();
+        return box;
+    }
+
     private void updateEditModeUI() {
         if (destroyed) return;
         boolean editMode = isEditModeActive();
@@ -2744,6 +3145,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             targetUiDownTime = android.os.SystemClock.uptimeMillis();
             if (isViewTouched(warningDialogView, x, y)) targetUiView = warningDialogView;
             else if (isViewTouched(floatingView, x, y)) targetUiView = floatingView;
+            else if (isViewTouched(replayBarView, x, y)) targetUiView = replayBarView; // [REC] bottom bar
             else if (isViewTouched(menuView, x, y)) targetUiView = menuView;
             else if (isViewTouched(addMenuView, x, y)) targetUiView = addMenuView;
             else if (isViewTouched(iconSettingsView, x, y)) targetUiView = iconSettingsView;
@@ -3162,6 +3564,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
             return false;
         }
 
+        // [REC] the recording hotkeys cannot be reused by a button
+        if ((recKeyId != -1 && keyMatches(recKeyId, ev)) || (replayKeyId != -1 && keyMatches(replayKeyId, ev))) {
+            Toast.makeText(this, Lang.tr("This key is used by a recording hotkey"), Toast.LENGTH_SHORT).show();
+            return false;
+        }
+
         boolean isWASD = dpadKeyOf(ev) != -1;
         String btnType = btn.getTag() != null ? btn.getTag().toString() : "NORMAL";
 
@@ -3219,6 +3627,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         int keyCode = event.getKeyCode();
         if (keyCode == KeyEvent.KEYCODE_BACK) {
+            if (hkWait != 0) { // [REC]
+                if (event.getAction() == KeyEvent.ACTION_DOWN) cancelHkWait();
+                return true;
+            }
             if (dpadWaitSlot >= 0) {
                 if (event.getAction() == KeyEvent.ACTION_DOWN) cancelDpadWait();
                 return true;
@@ -3246,6 +3658,28 @@ public class FloatingService extends Service implements MouseController.MouseEve
         // Waiting for a key for the "show/hide buttons" hotkey
         if (isWaitingToggleKey) {
             if (isDown && event.getRepeatCount() == 0) assignToggleKey(event);
+            return true;
+        }
+
+        // [REC] waiting for a recording hotkey
+        if (hkWait != 0) {
+            if (isDown && event.getRepeatCount() == 0) assignHkKey(event);
+            return true;
+        }
+
+        // [REC] recording hotkeys: record start/stop, save the last clip
+        if (recKeyId != -1 && keyMatches(recKeyId, event)) {
+            if (isDown && event.getRepeatCount() == 0 && !isEditModeActive() && isTargetInForeground
+                    && !tapDebounced(0x7100 + event.getKeyCode())) {
+                toggleRecording();
+            }
+            return true;
+        }
+        if (replayKeyId != -1 && keyMatches(replayKeyId, event)) {
+            if (isDown && event.getRepeatCount() == 0 && !isEditModeActive() && isTargetInForeground
+                    && !tapDebounced(0x7200 + event.getKeyCode())) {
+                saveReplayNow();
+            }
             return true;
         }
 
@@ -4215,6 +4649,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
             layout.addView(rateRow);
             refreshRateButtons();
 
+            // [REC] screen recording + instant replay
+            layout.addView(createRecRow());
+
             Button btnClose = new Button(ui());
             btnClose.setText(Lang.tr("CLOSE"));
             btnClose.setTextColor(Color.parseColor("#282B3E"));
@@ -4906,6 +5343,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
             etShareCode = null;
             java.util.Arrays.fill(btnSlot, null);
             java.util.Arrays.fill(btnRateOpt, null);
+            btnRecToggle = null;
+            btnReplayToggle = null;
+            btnReplaySave = null;
+            btnRecKey = null;
+            btnReplayKey = null;
+            java.util.Arrays.fill(btnReplaySecs, null);
 
             createMenuWindow();
             createAddMenuWindow();
@@ -5768,6 +6211,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (!isEditModeActive()) enforceCursorModeGuard();
                 // [LOGO FIX] logo watchdog: re-attach / re-show the logo if it went missing
                 ensureLogoVisible();
+                // [REC] create / re-create the bottom replay bar (also follows the overlay to another display)
+                ensureReplayBar();
                 // [KB] a grab is wanted but InputServer is not connected yet (e.g. activate.sh run later) -> try reconnecting
                 // [lag fix] previously retried every 400 ms constantly, now every 3 seconds
                 if (kbGrabRequested && !ShellServerClient.isConnected()) {
@@ -5988,6 +6433,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (dm != null) dm.unregisterDisplayListener(displayListener);
             }
         } catch (Exception ignored) {}
+
+        // [REC] stop recording (the file is finalized) and release the projection
+        try {
+            removeReplayBar();
+            if (recorder != null) { recorder.release(); recorder = null; }
+        } catch (Throwable ignored) {}
 
         if (killOnDestroy) {
             final int pid = android.os.Process.myPid();
