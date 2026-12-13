@@ -1842,6 +1842,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 || (iconSettingsView != null && iconSettingsView.getVisibility() == View.VISIBLE)
                 || (cloudView != null && cloudView.getVisibility() == View.VISIBLE)
                 || (buttonSettingsView != null && buttonSettingsView.getParent() != null)
+                || (recView != null && recView.getParent() != null)
                 || isWaitingForKey;
     }
 
@@ -1862,7 +1863,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (b.getVisibility() != want) b.setVisibility(want);
         }
         // [REC] the bottom replay bar follows the same rule as the buttons
-        if (replayBarView != null && replayBarView.getVisibility() != want) replayBarView.setVisibility(want);
+        if (replayBarView != null) {
+            int barWant = (isTargetInForeground && isEditModeActive()) ? View.VISIBLE : View.GONE;
+            if (replayBarView.getVisibility() != barWant) replayBarView.setVisibility(barWant);
+        }
     }
 
     // [LOGO HIDE] hide = alpha 0 + not touchable (the window stays attached so nothing else breaks)
@@ -2572,6 +2576,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private void onReplayBarClick() {
+        openRecWindow();
+    }
+
+    private void onReplayBarClickOld() {
         if (destroyed || isEditModeActive()) return;
         if (rec().isReplayOn()) saveReplayNow();
         else toggleReplay();
@@ -4640,7 +4648,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             refreshRateButtons();
 
             // [REC] screen recording + instant replay
-            layout.addView(createRecRow());
 
             Button btnClose = new Button(ui());
             btnClose.setText(Lang.tr("CLOSE"));
@@ -5357,7 +5364,96 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
     }
 
+    // ===== [REC WINDOW] opened by the camera icon on the bottom bar (edit mode only) =====
+    private View recView = null;
+    private WindowManager.LayoutParams recParams;
+
+    private void openRecWindow() {
+        if (destroyed || windowManager == null) return;
+        try {
+            if (isWaitingForKey) cancelKeyWait();
+            closeSubWindows();
+            if (menuView != null) menuView.setVisibility(View.GONE);
+            if (floatingView != null) floatingView.setVisibility(View.GONE);
+
+            LinearLayout card = new LinearLayout(ui());
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dpToPx(16), dpToPx(14), dpToPx(16), dpToPx(10));
+            GradientDrawable cbg = new GradientDrawable();
+            cbg.setColor(Color.parseColor("#151823"));
+            cbg.setCornerRadius(dpToPx(20));
+            cbg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
+            card.setBackground(cbg);
+
+            TextView tvT = new TextView(ui());
+            tvT.setText(Lang.tr("Screen recording"));
+            tvT.setTextColor(Color.parseColor("#8BE9FD"));
+            tvT.setTextSize(16f);
+            tvT.setTypeface(null, android.graphics.Typeface.BOLD);
+            tvT.setGravity(Gravity.CENTER);
+            tvT.setPadding(0, 0, 0, dpToPx(6));
+            card.addView(tvT);
+
+            android.widget.ScrollView sv = makeCappedScrollView(dpToPx(170));
+            LinearLayout body = new LinearLayout(ui());
+            body.setOrientation(LinearLayout.VERTICAL);
+            body.addView(createRecRow());
+            sv.addView(body, new android.widget.ScrollView.LayoutParams(
+                    android.widget.ScrollView.LayoutParams.MATCH_PARENT,
+                    android.widget.ScrollView.LayoutParams.WRAP_CONTENT));
+            card.addView(sv, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+            Button btnC = new Button(ui());
+            btnC.setText(Lang.tr("CLOSE"));
+            btnC.setTextColor(Color.parseColor("#1B1E2E"));
+            btnC.setBackgroundColor(Color.WHITE);
+            btnC.setTextSize(12f);
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dpToPx(100), dpToPx(40));
+            cp.gravity = Gravity.END;
+            cp.topMargin = dpToPx(10);
+            btnC.setLayoutParams(cp);
+            btnC.setOnClickListener(v -> {
+                closeRecWindow();
+                if (menuView != null) menuView.setVisibility(View.VISIBLE);
+                isMenuShown = true;
+                updateEditModeUI();
+            });
+            card.addView(btnC);
+
+            recParams = new WindowManager.LayoutParams(
+                    dpToPx(360), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+            recParams.gravity = Gravity.CENTER;
+
+            recView = card;
+            windowManager.addView(recView, recParams);
+            bringCursorToFront();
+            updateEditModeUI();
+        } catch (Exception e) {
+            recView = null;
+            Log.e("REC", "openRecWindow failed", e);
+        }
+    }
+
+    private void closeRecWindow() {
+        if (hkWait != 0) cancelHkWait();
+        try {
+            if (recView != null && recView.getParent() != null && windowManager != null) {
+                windowManager.removeView(recView);
+            }
+        } catch (Exception ignored) {}
+        recView = null;
+        btnRecToggle = null;
+        btnReplayToggle = null;
+        btnReplaySave = null;
+        btnRecKey = null;
+        btnReplayKey = null;
+        java.util.Arrays.fill(btnReplaySecs, null);
+    }
+
     private void closeSubWindows() {
+        closeRecWindow();
         closeButtonSettings();
         if (addMenuView != null) addMenuView.setVisibility(View.GONE);
         if (iconSettingsView != null) iconSettingsView.setVisibility(View.GONE);
@@ -6448,6 +6544,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         try { closeWarningDialog(); } catch (Exception ignored) {}
         try { closeButtonSettings(); } catch (Exception ignored) {}
+        try { closeRecWindow(); } catch (Exception ignored) {}
 
         try {
             if (mouseController != null) {
