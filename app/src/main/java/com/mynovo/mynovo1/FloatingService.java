@@ -172,6 +172,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // [CURSOR ON ENTRY] when the game is entered the mouse must start as a normal cursor (not in view/lock mode).
     // Set to true as soon as the user toggles the mode by hand so the auto-fix never overrides the user.
     private volatile boolean userChangedMouseMode = false;
+    // [CURSOR ON ENTRY] the controller can switch itself into lock mode a moment after it is created / resumed,
+    // so the focus guard keeps forcing the normal cursor (throttled) until the user changes the mode by hand.
+    private int cursorEnforceCount = 0;
+    private long lastCursorEnforceAt = 0;
 
     // [FLASH TAP] on/off for the D-Pad (saved permanently)
     private boolean flashTapOn = true;
@@ -933,10 +937,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     // ===== [CURSOR ON ENTRY] =====
-    // When the game is entered the mouse used to start in view (lock) mode. Now the normal mouse cursor
-    // is shown right away. The check is repeated a few times because the MouseController may switch itself
-    // on a moment after it is created / resumed. It never overrides a mode the user chose by hand
-    // (userChangedMouseMode is set in toggleMouseLock()).
+    // When the game is entered the mouse must be the normal cursor (NOT view/lock mode), without needing a right click.
+    // The MouseController can switch itself into lock mode a moment after it is created / resumed, so this is checked
+    // right after entry (scheduleCursorModeOnEntry) and then again by the focus guard (enforceCursorModeGuard).
+    // It never overrides a mode the user chose by hand (userChangedMouseMode is set in toggleMouseLock()).
     private void ensureCursorModeOnEntry() {
         if (destroyed || mouseController == null || userChangedMouseMode || isTypingMode) return;
         try {
@@ -945,6 +949,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 TouchSimulator.releaseTouch();
                 mouseLeftToken = 0;
                 mouseController.toggleMouseMode(); // leave view mode -> normal cursor
+                bringCursorToFront();
             }
             isMouseMode = mouseController.isMouseActive();
         } catch (Throwable t) {
@@ -954,10 +959,40 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void scheduleCursorModeOnEntry() {
         userChangedMouseMode = false;
-        final long[] delays = {100, 400, 900, 1600, 2600};
+        cursorEnforceCount = 0;
+        lastCursorEnforceAt = 0;
+        final long[] delays = {100, 400, 900, 1600, 2600, 4000};
         for (long d : delays) {
             handler.postDelayed(this::ensureCursorModeOnEntry, d);
         }
+    }
+
+    // Called from the focus guard (every 400 ms). While the user has not changed the mode by hand,
+    // a controller that slipped into lock mode is put back to the normal cursor (throttled, so it never flip-flops).
+    // With no view button on screen this has no limit (nothing can legitimately lock the mouse);
+    // with a view button it gives up after a few tries so it can never fight the user.
+    private void enforceCursorModeGuard() {
+        if (destroyed || mouseController == null || userChangedMouseMode || isTypingMode) return;
+        if (!isTargetInForeground) return;
+        if (hasViewButtonOnScreen() && cursorEnforceCount >= 12) return;
+        long now = android.os.SystemClock.uptimeMillis();
+        if (now - lastCursorEnforceAt < 700) return;
+        try {
+            if (mouseController.isMouseActive()) {
+                lastCursorEnforceAt = now;
+                cursorEnforceCount++;
+                ensureCursorModeOnEntry();
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private boolean hasViewButtonOnScreen() {
+        for (View b : mappingButtons) {
+            if (b == null) continue;
+            String tag = String.valueOf(b.getTag());
+            if ("HIDE_MOUSE".equals(tag) || "MOUSE_LOCK".equals(tag)) return true;
+        }
+        return false;
     }
 
     @Override
@@ -1111,14 +1146,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
 
         final int rightId = makeKeyId(60002, 0);
-        boolean handled = false;
         for (Map.Entry<View, Integer> e : new ArrayList<>(buttonKeyMap.entrySet())) {
             Integer v = e.getValue();
             View b = e.getKey();
             if (v == null || b == null || v.intValue() != rightId) continue;
             String tag = String.valueOf(b.getTag());
             if ("DPAD".equals(tag)) continue;
-            handled = true;
             if (isEditModeActive() || !isTargetInForeground) continue;
             if ("HIDE_MOUSE".equals(tag)) {
                 toggleViewModeFromKey();
@@ -1131,9 +1164,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 TouchSimulator.simulateClick(loc[0] + b.getWidth() / 2, loc[1] + b.getHeight() / 2);
             }
         }
-        if (handled) return;
 
-        if (!hasViewKeyAssigned()) toggleMouseLock();
+        // [FIX] A right click used to fall back to toggleMouseLock() when nothing was mapped to it.
+        // That is removed: the mouse mode (view/lock) can now only be changed by a view button that the user
+        // assigned a key to. With no view button set, a right click does nothing and never touches the buttons.
     }
 
     private View findFireButton() {
@@ -5730,6 +5764,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (isTargetInForeground && !isEditModeActive() && mouseController != null) {
                     mouseController.checkAndRegainFocus();
                 }
+                // [CURSOR ON ENTRY] keep the normal cursor until the user changes the mode by hand
+                if (!isEditModeActive()) enforceCursorModeGuard();
                 // [LOGO FIX] logo watchdog: re-attach / re-show the logo if it went missing
                 ensureLogoVisible();
                 // [KB] a grab is wanted but InputServer is not connected yet (e.g. activate.sh run later) -> try reconnecting
