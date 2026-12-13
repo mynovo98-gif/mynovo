@@ -143,6 +143,25 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // [LOGO FIX] throttle for the logo watchdog
     private long lastLogoGuardAt = 0;
 
+    // [LOGO HIDE] while buttons are hidden by the hotkey, holding the logo for 3 s hides the logo too.
+    // It comes back by itself when the hotkey shows the buttons again (or edit mode opens).
+    private static final long LOGO_HIDE_HOLD_MS = 3000;
+    private boolean logoHiddenByUser = false;
+    private boolean logoLongPressFired = false;
+    private final Runnable logoLongPressRunnable = new Runnable() {
+        @Override public void run() {
+            if (destroyed || isEditModeActive() || !buttonsHidden || toggleBtnsKeyId == -1) return;
+            logoLongPressFired = true;
+            logoHiddenByUser = true;
+            applyLogoHidden(true);
+        }
+    };
+
+    // [FLASH TAP] on/off for the D-Pad (saved permanently)
+    private boolean flashTapOn = true;
+    private Button btnFlashOn = null;
+    private Button btnFlashOff = null;
+
     private View warningDialogView = null;
     private WindowManager.LayoutParams warningParams;
 
@@ -594,6 +613,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             kbGrabEnabled = cp.getBoolean("kb_grab_enabled", true); // [KB]
             fpsTargetHz = cp.getInt("fps_target_hz", 0);
             presetSlot = Math.max(0, Math.min(2, cp.getInt("preset_slot", 0)));
+            flashTapOn = cp.getBoolean("flash_tap", true); // [FLASH TAP]
             // [RECOIL]
             recoilOn = cp.getBoolean("recoil_on", false);
             recoilDir = cp.getInt("recoil_dir", 1) >= 0 ? 1 : -1;
@@ -1754,9 +1774,27 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
     }
 
+    // [LOGO HIDE] hide = alpha 0 + not touchable (the window stays attached so nothing else breaks)
+    private void applyLogoHidden(boolean hide) {
+        if (floatingView == null || floatingParams == null || windowManager == null
+                || floatingView.getParent() == null) return;
+        try {
+            floatingView.setAlpha(hide ? 0f : currentAlpha);
+            if (hide) floatingParams.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            else floatingParams.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            windowManager.updateViewLayout(floatingView, floatingParams);
+        } catch (Exception ignored) {}
+    }
+
     // [changed] buttons can be hidden only when a hotkey is set in system settings (the on-screen "hide buttons" button was removed)
     private void applyButtonsHiddenState() {
-        if (destroyed || !isTargetInForeground) return;
+        if (destroyed) return;
+        // [LOGO HIDE] the logo comes back when the buttons are shown again, or when edit mode opens
+        if (logoHiddenByUser && (!buttonsHidden || isEditModeActive())) {
+            logoHiddenByUser = false;
+            applyLogoHidden(false);
+        }
+        if (!isTargetInForeground) return;
         syncButtonsVisibility();
     }
 
@@ -2354,7 +2392,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             imgOverlayIcon.setBackground(circleDrawable);
             imgOverlayIcon.setClipToOutline(true);
 
-            int iconSize = dpToPx(42);
+            final int iconSize = dpToPx(42);
 
             floatingParams = new WindowManager.LayoutParams(
                     iconSize, iconSize, overlayType(),
@@ -2372,14 +2410,24 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 floatingParams.layoutInDisplayCutoutMode =
                         WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
             }
+            // [LOGO] do not let the system push y = 0 below the status bar (Android 11+),
+            // otherwise more than half of the logo shows up
+            if (Build.VERSION.SDK_INT >= 30) {
+                try {
+                    floatingParams.setFitInsetsTypes(0);
+                    floatingParams.setFitInsetsSides(0);
+                } catch (Throwable ignored) {}
+            }
             floatingParams.x = dpToPx(140);
 
-            // [LOGO FIX] the resting position used to be -(iconSize / 2): half of the logo was above the top of the
-            // screen (hidden under the status bar / camera cutout on many phones). It now rests fully on screen.
-            // To get the old "half hidden" look back, change the next line to: -(iconSize / 2)
-            final int halfY = dpToPx(2);
-            final int fullY = dpToPx(2);
+            // [LOGO] resting position: exactly half of the logo is hidden above the top edge.
+            // While touched/dragged the logo shows fully (fullY).
+            final int halfY = -(iconSize / 2);
+            final int fullY = 0;
             floatingParams.y = halfY;
+
+            logoHiddenByUser = false;
+            logoLongPressFired = false;
 
             floatingView = imgOverlayIcon;
             floatingView.setVisibility(View.VISIBLE);
@@ -2395,10 +2443,16 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         case MotionEvent.ACTION_DOWN:
                             logoTouching = true;
                             initialX = floatingParams.x;
-                            initialY = floatingParams.y;
+                            initialY = fullY;
                             initialTouchX = event.getRawX();
                             initialTouchY = event.getRawY();
                             isMoved = false;
+                            logoLongPressFired = false;
+                            // [LOGO HIDE] only while the buttons are hidden by the hotkey
+                            handler.removeCallbacks(logoLongPressRunnable);
+                            if (buttonsHidden && toggleBtnsKeyId != -1 && !isEditModeActive()) {
+                                handler.postDelayed(logoLongPressRunnable, LOGO_HIDE_HOLD_MS);
+                            }
                             floatingParams.y = fullY;
                             windowManager.updateViewLayout(floatingView, floatingParams);
                             return true;
@@ -2408,8 +2462,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
                             int deltaY = (int) (event.getRawY() - initialTouchY);
                             if (Math.abs(deltaX) > dpToPx(5) || Math.abs(deltaY) > dpToPx(5)) {
                                 isMoved = true;
-                                floatingParams.x = initialX + deltaX;
-                                floatingParams.y = fullY + deltaY;
+                                handler.removeCallbacks(logoLongPressRunnable);
+                                // [LOGO] keep the logo inside the screen while dragging
+                                int maxX = Math.max(0, (int) maxScreenWidth - iconSize);
+                                int maxY = Math.max(0, (int) maxScreenHeight - iconSize);
+                                floatingParams.x = Math.max(0, Math.min(maxX, initialX + deltaX));
+                                floatingParams.y = Math.max(0, Math.min(maxY, initialY + deltaY));
                                 windowManager.updateViewLayout(floatingView, floatingParams);
                             }
                             return true;
@@ -2417,7 +2475,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         case MotionEvent.ACTION_UP:
                         case MotionEvent.ACTION_CANCEL:
                             logoTouching = false;
-                            if (!isMoved) {
+                            handler.removeCallbacks(logoLongPressRunnable);
+                            if (!isMoved && !logoLongPressFired) {
                                 if (isTypingMode) {
                                     setTypingMode(false);
                                 } else {
@@ -2435,6 +2494,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                                     lastClickTime = clickTime;
                                 }
                             }
+                            logoLongPressFired = false;
+                            // [LOGO] go back to the half-hidden resting position (X stays where it was dropped)
                             floatingParams.y = halfY;
                             if (floatingView != null && floatingView.getParent() != null) {
                                 windowManager.updateViewLayout(floatingView, floatingParams);
@@ -2919,6 +2980,26 @@ public class FloatingService extends Service implements MouseController.MouseEve
         Toast.makeText(this, Lang.tr("Walk keys reset to W A S D"), Toast.LENGTH_SHORT).show();
     }
 
+    // ===== [FLASH TAP] on/off for the D-Pad =====
+
+    private void refreshFlashTapButtons() {
+        if (btnFlashOn != null) styleModeButton(btnFlashOn, flashTapOn);
+        if (btnFlashOff != null) styleModeButton(btnFlashOff, !flashTapOn);
+    }
+
+    private void setFlashTap(boolean on) {
+        flashTapOn = on;
+        try {
+            getSharedPreferences("MynovoCore", MODE_PRIVATE).edit()
+                    .putBoolean("flash_tap", on).apply();
+        } catch (Exception ignored) {}
+        if (dPadController != null) {
+            dPadController.release(); // let go of the keys first so no direction stays stuck
+            dPadController.setFlashTap(on);
+        }
+        refreshFlashTapButtons();
+    }
+
     // Walk-key section of the D-Pad button settings
     private void addDpadKeySettings(LinearLayout layout) {
         layout.addView(createSettingsLabel(Lang.tr("Walk keys (D-Pad)")));
@@ -2945,6 +3026,16 @@ public class FloatingService extends Service implements MouseController.MouseEve
         reset.setLayoutParams(rlp);
         layout.addView(reset);
         refreshDpadKeyButtons();
+
+        // [FLASH TAP] opposite keys (A+D / W+S): the key pressed last wins instantly
+        layout.addView(createSettingsLabel(Lang.tr("Flash Tap (last key wins)")));
+        LinearLayout flashRow = cloudRow();
+        btnFlashOn = createSubMenuOption(Lang.tr("On"), "#2E3447", v -> setFlashTap(true));
+        btnFlashOff = createSubMenuOption(Lang.tr("Off"), "#2E3447", v -> setFlashTap(false));
+        flashRow.addView(btnFlashOn);
+        flashRow.addView(btnFlashOff);
+        layout.addView(flashRow);
+        refreshFlashTapButtons();
     }
 
     private boolean isKeyMapped(KeyEvent e) {
@@ -4821,6 +4912,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     @Override public int getDpadSize() { return dpadSize; }
                     @Override public boolean isDestroyed() { return destroyed; }
                 });
+                // [FLASH TAP] apply the saved on/off state
+                dPadController.setFlashTap(flashTapOn);
             }
 
             TextView mapBtn = new TextView(ui());
@@ -5083,6 +5176,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             dpadWaitSlot = -1;
         }
         java.util.Arrays.fill(btnDpadKey, null);
+        btnFlashOn = null;
+        btnFlashOff = null;
         try {
             if (buttonSettingsView != null && buttonSettingsView.getParent() != null) {
                 windowManager.removeView(buttonSettingsView);
