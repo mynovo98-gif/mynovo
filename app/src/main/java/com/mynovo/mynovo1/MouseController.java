@@ -844,6 +844,14 @@ public class MouseController {
         mouseLockView.post(() -> {
             if (!isPaused && !destroyed) setMouseMode(false);
         });
+
+        // [แก้ เคอร์เซอร์ไม่ขึ้นตอนเข้าเกม] สร้างและแสดงเคอร์เซอร์ทันที ไม่รอ post ด้านบน
+        ensureCursorView();
+        if (customCursorView != null) {
+            customCursorView.setTranslationX(cursorX);
+            customCursorView.setTranslationY(cursorY);
+            customCursorView.setVisibility(View.VISIBLE);
+        }
     }
 
     private int getOverlayType() {
@@ -938,6 +946,10 @@ public class MouseController {
         if (mouseLockView != null) {
             mouseLockView.setVisibility(View.VISIBLE);
             if (cursorLayer != null) cursorLayer.setVisibility(View.VISIBLE);
+            // [แก้] ถ้าอยู่โหมดเคอร์เซอร์ปกติ ให้ตัวเคอร์เซอร์โผล่ทันทีเมื่อกลับเข้าเกม
+            if (!isMouseMode && !typingMode && customCursorView != null) {
+                customCursorView.setVisibility(View.VISIBLE);
+            }
             // เริ่มตัวเฝ้า capture ใหม่ (ถูกหยุดตอน pause)
             if (!typingMode) mouseLockView.post(this::requestCaptureFast);
         }
@@ -1403,6 +1415,50 @@ public class MouseController {
         }
     }
 
+    // [ใหม่] สร้างตัวเคอร์เซอร์ครั้งเดียว ใช้ซ้ำตลอด
+    private void ensureCursorView() {
+        if (customCursorView != null || cursorLayer == null) return;
+        customCursorView = new ImageView(context);
+        int cursorId = context.getResources().getIdentifier("ic_cursor", "drawable", context.getPackageName());
+        if (cursorId != 0) {
+            customCursorView.setImageResource(cursorId);
+        } else {
+            GradientDrawable fallbackCursor = new GradientDrawable();
+            fallbackCursor.setShape(GradientDrawable.OVAL);
+            fallbackCursor.setColor(Color.parseColor("#FF5555"));
+            fallbackCursor.setStroke(4, Color.WHITE);
+            customCursorView.setBackground(fallbackCursor);
+        }
+        FrameLayout.LayoutParams cursorParams = new FrameLayout.LayoutParams(cursorSize, cursorSize);
+        cursorParams.gravity = Gravity.TOP | Gravity.START;
+        customCursorView.setLayoutParams(cursorParams);
+        cursorLayer.addView(customCursorView);
+    }
+
+    // [ใหม่] บังคับให้เคอร์เซอร์ขึ้นทันที (FloatingService เรียกตอนเข้าเกม)
+    public void showCursor() {
+        if (destroyed || typingMode || isPaused || isMouseMode) return;
+        ensureCursorView();
+        if (cursorLayer != null) cursorLayer.setVisibility(View.VISIBLE);
+        if (customCursorView != null) {
+            customCursorView.setVisibility(View.VISIBLE);
+            customCursorView.setTranslationX(cursorX);
+            customCursorView.setTranslationY(cursorY);
+        }
+        bringCursorToFront();
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && mouseLockView != null
+                    && !mouseLockView.hasPointerCapture()) {
+                long nowMs = android.os.SystemClock.uptimeMillis();
+                if (nowMs - lastForceTime > 800L) {
+                    lastForceTime = nowMs;
+                    forceWindowRefocus();
+                }
+            }
+        } catch (Exception ignored) {}
+        requestCaptureFast();
+    }
+
     public void toggleMouseMode() {
         setMouseMode(!isMouseMode);
     }
@@ -1470,29 +1526,13 @@ public class MouseController {
             }
 
             // สร้างเคอร์เซอร์เฉพาะครั้งแรก หลังจากนั้นใช้ตัวเดิมซ้ำ
-            if (customCursorView == null) {
-                customCursorView = new ImageView(context);
-                int cursorId = context.getResources().getIdentifier("ic_cursor", "drawable", context.getPackageName());
+            ensureCursorView();
 
-                if (cursorId != 0) {
-                    customCursorView.setImageResource(cursorId);
-                } else {
-                    GradientDrawable fallbackCursor = new GradientDrawable();
-                    fallbackCursor.setShape(GradientDrawable.OVAL);
-                    fallbackCursor.setColor(Color.parseColor("#FF5555"));
-                    fallbackCursor.setStroke(4, Color.WHITE);
-                    customCursorView.setBackground(fallbackCursor);
-                }
-
-                FrameLayout.LayoutParams cursorParams = new FrameLayout.LayoutParams(cursorSize, cursorSize);
-                cursorParams.gravity = Gravity.TOP | Gravity.START;
-                customCursorView.setLayoutParams(cursorParams);
-                cursorLayer.addView(customCursorView);
+            if (customCursorView != null) {
+                customCursorView.setVisibility(typingMode ? View.GONE : View.VISIBLE);
+                customCursorView.setTranslationX(cursorX);
+                customCursorView.setTranslationY(cursorY);
             }
-
-            customCursorView.setVisibility(typingMode ? View.GONE : View.VISIBLE);
-            customCursorView.setTranslationX(cursorX);
-            customCursorView.setTranslationY(cursorY);
 
             if (!typingMode) requestCaptureFast();
         }
