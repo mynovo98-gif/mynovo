@@ -2235,6 +2235,21 @@ public class MainActivity extends AppCompatActivity {
         return !out.contains("Error") && !out.contains("Exception");
     }
 
+    // [เพิ่มใหม่] สั่งสตาร์ท FloatingService (ไอคอนลอย + เมาส์) ต้องเรียกก่อนเกมเปิด
+    // ตอนที่แอปเรายังอยู่หน้าจอ เพราะ Android 12+ ห้าม startForegroundService จากเบื้องหลัง
+    // displayId: 0 = จอมือถือ, >0 = จอ DeX
+    private void startOverlayService(String pkg, int displayId) {
+        Intent s = new Intent(this, FloatingService.class);
+        s.putExtra("GAME_PACKAGE", pkg);
+        s.putExtra("GAME_DISPLAY", displayId);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(s);
+            else startService(s);
+        } catch (Exception e) {
+            Log.e("DEX", "start FloatingService failed: " + e);
+        }
+    }
+
     // ถ้า DeX เปิดอยู่ จะสั่งเปิดเกมบนจอ DeX ตรงๆ ไม่เปิดบนมือถือ
     private void launchGame(String packageName) {
         try {
@@ -2267,6 +2282,12 @@ public class MainActivity extends AppCompatActivity {
             new Thread(() -> {
                 int displayId = -1;
                 if (dex) displayId = detectExternalDisplayId();
+
+                // [เพิ่มใหม่] สั่งสตาร์ท overlay ก่อนเกมเปิด (ตอนที่แอปเรายังอยู่หน้าจอ)
+                // ส่ง display ที่เกมจะไปเปิด: DeX = id ของจอ DeX, ไม่ใช่ DeX = จอที่แอปอยู่ (0 = มือถือ)
+                final int ovDisplay = displayId > 0 ? displayId : minePre;
+                runOnUiThread(() -> startOverlayService(packageName, ovDisplay));
+                try { Thread.sleep(150); } catch (InterruptedException ignored) {}
 
                 boolean launched = false;
                 if (displayId > 0) {
