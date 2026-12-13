@@ -1071,6 +1071,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             assignMouseCodeToPending(code);
             return;
         }
+        if (scrollOpenWindow(amount)) return;
         if (tapDebounced(0x8000 + code)) return;
         dispatchMouseKey(code, true);
         dispatchMouseKey(code, false);
@@ -2513,7 +2514,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
             FrameLayout bar = new FrameLayout(ui());
             int barRes = getDrawableId("bar_bottom", 0);
             if (barRes != 0) {
-                bar.setBackgroundResource(barRes);
+                GradientDrawable darkBase = new GradientDrawable();
+                darkBase.setColor(Color.parseColor("#F2101420"));
+                darkBase.setCornerRadius(barH / 4f);
+                bar.setBackground(new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{
+                        darkBase, getResources().getDrawable(barRes, null)}));
             } else {
                 GradientDrawable g = new GradientDrawable();
                 g.setColor(Color.parseColor("#161A28"));
@@ -2540,7 +2545,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
             lp.x = 0;
             lp.y = 0;
-            lp.alpha = btnWindowAlpha;
+            lp.alpha = 1.0f;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
             }
@@ -3143,6 +3148,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             targetUiDownTime = android.os.SystemClock.uptimeMillis();
             if (isViewTouched(warningDialogView, x, y)) targetUiView = warningDialogView;
             else if (isViewTouched(floatingView, x, y)) targetUiView = floatingView;
+            else if (isViewTouched(recView, x, y)) targetUiView = recView; // [REC] window
             else if (isViewTouched(replayBarView, x, y)) targetUiView = replayBarView; // [REC] bottom bar
             else if (isViewTouched(menuView, x, y)) targetUiView = menuView;
             else if (isViewTouched(addMenuView, x, y)) targetUiView = addMenuView;
@@ -5367,6 +5373,31 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // ===== [REC WINDOW] opened by the camera icon on the bottom bar (edit mode only) =====
     private View recView = null;
     private WindowManager.LayoutParams recParams;
+
+    // Mouse wheel scrolls the open overlay window
+    private android.widget.ScrollView findScroll(View v) {
+        if (v instanceof android.widget.ScrollView) return (android.widget.ScrollView) v;
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                android.widget.ScrollView s = findScroll(g.getChildAt(i));
+                if (s != null) return s;
+            }
+        }
+        return null;
+    }
+
+    private boolean scrollOpenWindow(float amount) {
+        View[] wins = {recView, buttonSettingsView, cloudView, iconSettingsView, addMenuView};
+        for (View w : wins) {
+            if (w == null || w.getParent() == null || w.getVisibility() != View.VISIBLE) continue;
+            android.widget.ScrollView s = findScroll(w);
+            if (s == null) continue;
+            s.smoothScrollBy(0, amount > 0 ? -dpToPx(70) : dpToPx(70));
+            return true;
+        }
+        return false;
+    }
 
     private void openRecWindow() {
         if (destroyed || windowManager == null) return;
