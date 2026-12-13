@@ -339,5 +339,26 @@ public final class Lang {
         e("Cannot launch this app", "เปิดแอปนี้ไม่ได้", "Não foi possível abrir este app");
         e("Welcome to Blue Mouse Pro", "ยินดีต้อนรับสู่ Blue Mouse Pro", "Bem-vindo ao Blue Mouse Pro");
         e("Error launching app", "เปิดแอปไม่สำเร็จ", "Erro ao abrir o app");
+
+        // ---------- Screen recording / instant replay ----------
+        e("Screen recording", "อัดหน้าจอ", "Gravação de tela");
+        e("Start recording", "เริ่มอัดหน้าจอ", "Iniciar gravação");
+        e("Stop recording", "หยุดอัด", "Parar gravação");
+        e("Instant replay: ON", "รีเพลย์ย้อนหลัง: เปิด", "Replay instantâneo: LIGADO");
+        e("Instant replay: OFF", "รีเพลย์ย้อนหลัง: ปิด", "Replay instantâneo: DESLIGADO");
+        e("Save last clip", "เซฟคลิปล่าสุด", "Salvar último clipe");
+        e("Replay length (seconds)", "ความยาวคลิปย้อนหลัง (วินาที)", "Duração do replay (segundos)");
+        e("Recording hotkeys", "ปุ่มลัดอัดหน้าจอ", "Atalhos de gravação");
+        e("Record key: ", "ปุ่มอัด: ", "Tecla de gravar: ");
+        e("Save clip key: ", "ปุ่มเซฟคลิป: ", "Tecla de salvar clipe: ");
+        e("Clear hotkeys", "ล้างปุ่มลัด", "Limpar atalhos");
+        e("This key is used by a recording hotkey", "ปุ่มนี้ถูกใช้เป็นปุ่มลัดอัดหน้าจออยู่แล้ว", "Esta tecla já é usada por um atalho de gravação");
+        e("Saved: Movies/BlueMouse/", "บันทึกแล้ว: Movies/BlueMouse/", "Salvo: Movies/BlueMouse/");
+        e("Cannot open the screen capture dialog", "เปิดหน้าต่างขออนุญาตอัดหน้าจอไม่ได้", "Não foi possível abrir o diálogo de captura de tela");
+        e("Screen capture was not allowed", "ไม่ได้อนุญาตให้อัดหน้าจอ", "A captura de tela não foi permitida");
+        e("Cannot start screen capture: ", "เริ่มอัดหน้าจอไม่ได้: ", "Não foi possível iniciar a captura de tela: ");
+        e("Turn Instant replay ON first", "เปิดรีเพลย์ย้อนหลังก่อน", "Ative o replay instantâneo primeiro");
+        e("Saving the last clip...", "กำลังเซฟคลิปล่าสุด...", "Salvando o último clipe...");
+        e("Flash Tap (last key wins)", "Flash Tap (ปุ่มที่กดทีหลังชนะ)", "Flash Tap (a última tecla vence)");
     }
 }
