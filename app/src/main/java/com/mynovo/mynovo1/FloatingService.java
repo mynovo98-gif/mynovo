@@ -74,6 +74,18 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private Runnable cancelToggleKeyRunnable = null;
     private Button btnToggleKeyRef = null;
 
+    // [TOGGLE KEY HOLD] short press on the hotkey = toggle buttons hidden/shown (as before);
+    // holding the hotkey for 3 s = hide only the logo (same hold duration as the logo's own long-press).
+    private boolean toggleKeyLongPressFired = false;
+    private final Runnable toggleKeyLongPressRunnable = new Runnable() {
+        @Override public void run() {
+            if (destroyed || isEditModeActive() || !isTargetInForeground) return;
+            toggleKeyLongPressFired = true;
+            logoHiddenByUser = true;
+            applyLogoHidden(true);
+        }
+    };
+
     // ===== [KB] Exclusive keyboard grab (kbgrab via InputServer / ShellServerClient) =====
     // kbGrabEnabled   : user enabled this feature (system settings), stored permanently in prefs
     // kbEscaped       : user pressed Ctrl+Esc to release temporarily (reset when returning to the game or tapping the button in settings)
@@ -3203,11 +3215,19 @@ public class FloatingService extends Service implements MouseController.MouseEve
             return true;
         }
 
-        // Hotkey pressed -> show/hide all buttons
+        // Hotkey pressed -> short press: show/hide all buttons (as before). Holding it for 3 s: hide only the logo.
         if (toggleBtnsKeyId != -1 && keyMatches(toggleBtnsKeyId, event)) {
-            if (isDown && event.getRepeatCount() == 0 && !isEditModeActive()
-                    && isTargetInForeground && !tapDebounced(0x7000 + event.getKeyCode())) {
-                toggleButtonsHidden();
+            if (isDown && event.getRepeatCount() == 0) {
+                toggleKeyLongPressFired = false;
+                handler.removeCallbacks(toggleKeyLongPressRunnable);
+                handler.postDelayed(toggleKeyLongPressRunnable, LOGO_HIDE_HOLD_MS);
+            } else if (isUp) {
+                handler.removeCallbacks(toggleKeyLongPressRunnable);
+                if (!toggleKeyLongPressFired && !isEditModeActive()
+                        && isTargetInForeground && !tapDebounced(0x7000 + event.getKeyCode())) {
+                    toggleButtonsHidden();
+                }
+                toggleKeyLongPressFired = false;
             }
             return true;
         }
