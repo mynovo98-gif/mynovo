@@ -75,14 +75,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private Button btnToggleKeyRef = null;
 
     // [TOGGLE KEY HOLD] short press on the hotkey = toggle buttons hidden/shown (as before);
-    // holding the hotkey for 3 s = hide only the logo (same hold duration as the logo's own long-press).
+    // holding the hotkey for 1 s = hide the logo AND all buttons together (same hold duration as the logo's own long-press).
     private boolean toggleKeyLongPressFired = false;
     private final Runnable toggleKeyLongPressRunnable = new Runnable() {
         @Override public void run() {
             if (destroyed || isEditModeActive() || !isTargetInForeground) return;
             toggleKeyLongPressFired = true;
-            logoHiddenByUser = true;
-            applyLogoHidden(true);
+            hideLogoAndButtonsByHold();
         }
     };
 
@@ -155,17 +154,16 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // [LOGO FIX] throttle for the logo watchdog
     private long lastLogoGuardAt = 0;
 
-    // [LOGO HIDE] holding the logo for 3 s hides the logo (needs the show/hide hotkey to be set,
-    // because the hotkey is the way to bring it back). It also comes back when edit mode opens.
-    private static final long LOGO_HIDE_HOLD_MS = 3000;
+    // [LOGO HIDE] holding the logo for 1 s hides the logo AND all buttons together (needs the show/hide hotkey to be set,
+    // because the hotkey is the way to bring them back). The logo also comes back when edit mode opens.
+    private static final long LOGO_HIDE_HOLD_MS = 1000;
     private boolean logoHiddenByUser = false;
     private boolean logoLongPressFired = false;
     private final Runnable logoLongPressRunnable = new Runnable() {
         @Override public void run() {
             if (destroyed || isEditModeActive() || toggleBtnsKeyId == -1) return;
             logoLongPressFired = true;
-            logoHiddenByUser = true;
-            applyLogoHidden(true);
+            hideLogoAndButtonsByHold();
         }
     };
 
@@ -1882,7 +1880,15 @@ public class FloatingService extends Service implements MouseController.MouseEve
         } catch (Exception ignored) {}
     }
 
-    // [LOGO HIDE] hide = alpha 0 + not touchable (the window stays attached so nothing else breaks)
+    // [HOLD HIDE] Shared by both hold triggers (holding the logo / holding the show-hide hotkey, LOGO_HIDE_HOLD_MS):
+    // hides the logo AND all buttons together. A single press of the hotkey (toggleButtonsHidden) then restores both,
+    // because buttonsHidden and logoHiddenByUser are both set here.
+    private void hideLogoAndButtonsByHold() {
+        logoHiddenByUser = true;
+        applyLogoHidden(true);
+        buttonsHidden = true;
+        applyButtonsHiddenState();
+    }
 
     // [changed] buttons can be hidden only when a hotkey is set in system settings (the on-screen "hide buttons" button was removed)
     private void applyButtonsHiddenState() {
@@ -1890,6 +1896,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         // [LOGO HIDE] the logo comes back when edit mode opens, or when the hotkey is cleared
         // (the hotkey itself brings it back in toggleButtonsHidden())
         if (logoHiddenByUser && (isEditModeActive() || toggleBtnsKeyId == -1)) {
+            buttonsHidden = false;
             logoHiddenByUser = false;
             applyLogoHidden(false);
         }
@@ -1899,7 +1906,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void toggleButtonsHidden() {
         if (destroyed || isEditModeActive() || !isTargetInForeground) return;
-        // [LOGO HIDE] the hotkey also brings back a logo that was hidden by holding it for 3 s.
+        // [LOGO HIDE] the hotkey also brings back a logo that was hidden by holding it.
         // If the buttons were visible the hotkey only restores the logo; if they were hidden it restores both.
         if (logoHiddenByUser) {
             logoHiddenByUser = false;
@@ -2940,7 +2947,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                             initialTouchY = event.getRawY();
                             isMoved = false;
                             logoLongPressFired = false;
-                            // [LOGO HIDE] hold for 3 s -> hide the logo (needs the show/hide hotkey to be set)
+                            // [LOGO HIDE] hold for LOGO_HIDE_HOLD_MS (1 s) -> hide the logo and all buttons
+                            // (needs the show/hide hotkey to be set)
                             handler.removeCallbacks(logoLongPressRunnable);
                             if (toggleBtnsKeyId != -1 && !isEditModeActive()) {
                                 handler.postDelayed(logoLongPressRunnable, LOGO_HIDE_HOLD_MS);
@@ -3687,7 +3695,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             return true;
         }
 
-        // Hotkey pressed -> short press: show/hide all buttons (as before). Holding it for 3 s: hide only the logo.
+        // Hotkey pressed -> short press: show/hide all buttons (as before).
+        // Holding it for LOGO_HIDE_HOLD_MS (1 s): hide the logo AND all buttons together.
         if (toggleBtnsKeyId != -1 && keyMatches(toggleBtnsKeyId, event)) {
             if (isDown && event.getRepeatCount() == 0) {
                 toggleKeyLongPressFired = false;
