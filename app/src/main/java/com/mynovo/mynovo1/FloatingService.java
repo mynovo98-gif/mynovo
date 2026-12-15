@@ -2369,6 +2369,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (recorder == null) {
             recorder = new ScreenRecorder(getApplicationContext());
             recorder.setReplaySeconds(replaySecsPref);
+            RecQuality.apply(getApplicationContext(), recorder);
             recorder.setListener(new ScreenRecorder.Listener() {
                 @Override public void onStateChanged() { refreshRecUi(); }
                 @Override public void onSaved(String fileName) {
@@ -2708,6 +2709,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
             r3.addView(btnReplaySecs[i]);
         }
         box.addView(r3);
+
+        box.addView(createSettingsLabel(Lang.tr("Recording quality")));
+        box.addView(RecQuality.view(ui(), rec()));
 
         box.addView(createSettingsLabel(Lang.tr("Recording hotkeys")));
         LinearLayout r4 = cloudRow();
