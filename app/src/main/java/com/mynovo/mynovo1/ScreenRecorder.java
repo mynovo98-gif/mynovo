@@ -107,8 +107,6 @@ public class ScreenRecorder {
     // ---- audio (settings take effect the next time the pipeline starts) ----
     private boolean audioInternal = false;
     private boolean audioMic = false;
-    private volatile float gainInternal = 1f;
-    private volatile float gainMic = 1f;
     private Thread audioThread;
     private volatile boolean audioActive = false;
     private volatile MediaFormat audioFormat;
@@ -161,12 +159,6 @@ public class ScreenRecorder {
     public synchronized void setAudio(boolean internal, boolean mic) {
         audioInternal = internal;
         audioMic = mic;
-    }
-
-    /** Volume of each source in percent (0..300). Takes effect immediately, even while recording. */
-    public void setAudioLevels(int internalPercent, int micPercent) {
-        gainInternal = Math.max(0, Math.min(300, internalPercent)) / 100f;
-        gainMic = Math.max(0, Math.min(300, micPercent)) / 100f;
     }
 
     /** Video size for a screen and a target short side; keeps the aspect ratio, long side max 3840. */
@@ -632,11 +624,10 @@ public class ScreenRecorder {
                 if (Math.abs(drift) > 80_000) { anchorUs += drift; ptsUs += drift; } // re-sync with the video clock
                 frames += fr;
 
-                final float gi = gainInternal, gm = gainMic;
-                for (int i = 0; i < fr; i++) {
+                                for (int i = 0; i < fr; i++) {
                     float lf = 0f, rf = 0f;
-                    if (in != null) { lf = inBuf[2 * i] * gi; rf = inBuf[2 * i + 1] * gi; }
-                    if (mic != null) { float m = micBuf[i] * gm; lf += m; rf += m; }
+                    if (in != null) { lf = inBuf[2 * i]; rf = inBuf[2 * i + 1]; }
+                    if (mic != null) { float m = micBuf[i]; lf += m; rf += m; }
                     int l = Math.round(lf), r = Math.round(rf);
                     if (l > 32767) l = 32767; else if (l < -32768) l = -32768;
                     if (r > 32767) r = 32767; else if (r < -32768) r = -32768;
