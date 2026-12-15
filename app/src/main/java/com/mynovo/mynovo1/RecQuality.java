@@ -25,6 +25,8 @@ final class RecQuality {
     private static final String[] TITLES = {"ความละเอียด", "FPS", "บิตเรท (Mbps)"};
     private static final String KEY_AUDIO_INT = "aint"; // phone sound, default ON
     private static final String KEY_AUDIO_MIC = "amic"; // microphone, default OFF
+    private static final String KEY_LEVEL_INT = "alint"; // phone sound volume %, default 100
+    private static final String KEY_LEVEL_MIC = "almic"; // microphone volume %, default 100
 
     private static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences("RecQuality", Context.MODE_PRIVATE);
@@ -41,6 +43,7 @@ final class RecQuality {
         r.setQuality(v[0], v[2] * 1000, v[1]);
         SharedPreferences p = prefs(c);
         r.setAudio(p.getBoolean(KEY_AUDIO_INT, true), p.getBoolean(KEY_AUDIO_MIC, false));
+        r.setAudioLevels(p.getInt(KEY_LEVEL_INT, 100), p.getInt(KEY_LEVEL_MIC, 100));
     }
 
     private static void styleToggle(Button b, boolean on, float d) {
@@ -51,56 +54,89 @@ final class RecQuality {
         b.setTextColor(on ? Color.parseColor("#1B1E2E") : Color.WHITE);
     }
 
-    /** Sound section: phone sound / microphone, each ON or OFF. */
+    private static final int[] LEVELS = {50, 100, 150, 200};
+
+    /** Sound section: for phone sound and microphone, an ON/OFF button plus a volume level. */
     private static void addAudioSection(Context ui, ScreenRecorder r, LinearLayout box, float d) {
         TextView title = new TextView(ui);
-        title.setText("เสียง");
+        title.setText("เสียง (เปิด/ปิด และระดับเสียง %)");
         title.setTextColor(Color.parseColor("#A0A5C0"));
         title.setTextSize(13f);
         title.setPadding((int) (10 * d), (int) (12 * d), 0, (int) (6 * d));
         box.addView(title);
 
-        LinearLayout row = new LinearLayout(ui);
         final String[] keys = {KEY_AUDIO_INT, KEY_AUDIO_MIC};
+        final String[] lvKeys = {KEY_LEVEL_INT, KEY_LEVEL_MIC};
         final boolean[] defs = {true, false};
         final String[] names = {"เสียงในเครื่อง", "ไมค์"};
         for (int i = 0; i < 2; i++) {
-            final String key = keys[i];
-            final String name = names[i];
-            final Button b = new Button(ui);
-            b.setTextSize(12f);
-            b.setAllCaps(false);
-            b.setMinWidth(0);
-            b.setMinimumWidth(0);
-            b.setPadding(0, 0, 0, 0);
-            boolean on0 = prefs(ui.getApplicationContext()).getBoolean(key, defs[i]);
-            b.setText(name + (on0 ? ": เปิด" : ": ปิด"));
-            styleToggle(b, on0, d);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, (int) (40 * d), 1f);
-            lp.setMargins((int) (2 * d), 0, (int) (2 * d), 0);
-            row.addView(b, lp);
+            final String key = keys[i], lvKey = lvKeys[i], name = names[i];
             final boolean def = defs[i];
-            b.setOnClickListener(x -> {
-                Context c = ui.getApplicationContext();
-                boolean on = !prefs(c).getBoolean(key, def);
-                prefs(c).edit().putBoolean(key, on).apply();
-                b.setText(name + (on ? ": เปิด" : ": ปิด"));
-                styleToggle(b, on, d);
-                apply(c, r);
-                if (on && c.checkPermission(android.Manifest.permission.RECORD_AUDIO,
+            final Context app = ui.getApplicationContext();
+
+            LinearLayout row = new LinearLayout(ui);
+            final Button toggle = new Button(ui);
+            toggle.setTextSize(12f);
+            toggle.setAllCaps(false);
+            toggle.setMinWidth(0);
+            toggle.setMinimumWidth(0);
+            toggle.setPadding(0, 0, 0, 0);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, (int) (40 * d), 2f);
+            tlp.setMargins((int) (2 * d), (int) (3 * d), (int) (2 * d), (int) (3 * d));
+            row.addView(toggle, tlp);
+
+            final Button[] lv = new Button[LEVELS.length];
+            for (int k = 0; k < LEVELS.length; k++) {
+                final int level = LEVELS[k];
+                Button b = new Button(ui);
+                b.setTextSize(11f);
+                b.setAllCaps(false);
+                b.setMinWidth(0);
+                b.setMinimumWidth(0);
+                b.setPadding(0, 0, 0, 0);
+                b.setText(String.valueOf(level));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, (int) (40 * d), 1f);
+                lp.setMargins((int) (2 * d), (int) (3 * d), (int) (2 * d), (int) (3 * d));
+                row.addView(b, lp);
+                lv[k] = b;
+                b.setOnClickListener(x -> {
+                    prefs(app).edit().putInt(lvKey, level).apply();
+                    apply(app, r); // volume takes effect right away
+                    refreshAudio(app, key, lvKey, def, name, toggle, lv, d);
+                });
+            }
+            toggle.setOnClickListener(x -> {
+                boolean on = !prefs(app).getBoolean(key, def);
+                prefs(app).edit().putBoolean(key, on).apply();
+                apply(app, r);
+                refreshAudio(app, key, lvKey, def, name, toggle, lv, d);
+                if (on && app.checkPermission(android.Manifest.permission.RECORD_AUDIO,
                         android.os.Process.myPid(), android.os.Process.myUid())
                         != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                    Toast.makeText(c, "ต้องอนุญาตสิทธิ์ไมโครโฟนให้แอปก่อน จึงจะมีเสียง", Toast.LENGTH_LONG).show();
+                    Toast.makeText(app, "ต้องอนุญาตสิทธิ์ไมโครโฟนให้แอปก่อน จึงจะมีเสียง", Toast.LENGTH_LONG).show();
                 }
                 if (on && KEY_AUDIO_INT.equals(key) && android.os.Build.VERSION.SDK_INT < 29) {
-                    Toast.makeText(c, "เสียงในเครื่องต้องใช้ Android 10 ขึ้นไป", Toast.LENGTH_LONG).show();
+                    Toast.makeText(app, "เสียงในเครื่องต้องใช้ Android 10 ขึ้นไป", Toast.LENGTH_LONG).show();
                 }
                 if (r.isRecording() || r.isReplayOn()) {
-                    Toast.makeText(c, "ปิดแล้วเปิดอัดใหม่ ค่าจึงมีผล", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(app, "เปิด/ปิดแหล่งเสียง ต้องปิดแล้วเปิดอัดใหม่ (ระดับเสียงมีผลทันที)", Toast.LENGTH_SHORT).show();
                 }
             });
+            refreshAudio(app, key, lvKey, def, name, toggle, lv, d);
+            box.addView(row);
         }
-        box.addView(row);
+    }
+
+    private static void refreshAudio(Context c, String key, String lvKey, boolean def, String name,
+                                     Button toggle, Button[] lv, float d) {
+        boolean on = prefs(c).getBoolean(key, def);
+        int cur = prefs(c).getInt(lvKey, 100);
+        toggle.setText(name + (on ? ": เปิด" : ": ปิด"));
+        styleToggle(toggle, on, d);
+        for (int k = 0; k < lv.length; k++) {
+            styleToggle(lv[k], LEVELS[k] == cur, d);
+            lv[k].setAlpha(on ? 1f : 0.45f);
+        }
     }
 
     private static boolean supported(Context c, int[] v) {
