@@ -1372,7 +1372,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             editModeBackgroundView.setBackgroundColor(Color.parseColor("#26000000"));
 
             editBgParams = new WindowManager.LayoutParams(
-                    WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, overlayType(),
+                    1, 1, overlayType(),
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                             | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
@@ -1427,13 +1427,17 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (editModeBackgroundView == null || editBgParams == null
                     || editModeBackgroundView.getParent() == null || windowManager == null) return;
             boolean touchable = (editBgParams.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) == 0;
+            int wantSize = on ? WindowManager.LayoutParams.MATCH_PARENT : 1;
+            boolean sizeOk = editBgParams.width == wantSize && editBgParams.height == wantSize;
             float wantAlpha = on ? 0.3f : 0f;
             boolean alphaOk = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
                     || editBgParams.alpha == wantAlpha;
-            if (touchable == on && alphaOk) return;
+            if (touchable == on && alphaOk && sizeOk) return;
 
             if (on) editBgParams.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
             else editBgParams.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            editBgParams.width = wantSize;
+            editBgParams.height = wantSize;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) editBgParams.alpha = wantAlpha;
             windowManager.updateViewLayout(editModeBackgroundView, editBgParams);
         } catch (Exception ignored) {}
