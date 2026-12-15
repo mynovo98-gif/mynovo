@@ -6,6 +6,7 @@ import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
+import android.media.MediaCodecList;
 import android.media.MediaFormat;
 import android.media.MediaMuxer;
 import android.media.projection.MediaProjection;
@@ -31,16 +32,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Screen recorder with two modes that share ONE encoder:
- *   1) normal recording : press start ... press stop -> one mp4 file
- *   2) instant replay   : the last N seconds are always kept in RAM (ring buffer),
- *                         press "save" -> those N seconds are written to an mp4 file
- *
- * Pipeline:  MediaProjection -> VirtualDisplay -> MediaCodec (H.264, input Surface)
- *            -> drain thread -> [ring buffer] and/or [live MediaMuxer]
- *
- * The pipeline only runs while replay is ON or a recording is running, so it costs nothing otherwise.
- * When both are off the MediaProjection is released (Android 14+ then asks for consent again).
- * Video only (no audio) in this version.
+ *   1) normal recording : start ... stop -> one mp4 file
+ *   2) instant replay   : last N seconds kept in RAM, "save" writes them to an mp4 file
+ * Video only (no audio).
  */
 public class ScreenRecorder {
 
@@ -51,9 +45,10 @@ public class ScreenRecorder {
     }
 
     private static final String TAG = "ScreenRec";
-    private static final String MIME = MediaFormat.MIMETYPE_VIDEO_AVC;
-    private static final long KEEP_EXTRA_US = 1_500_000L;           // keep a little more than N s so a key frame is always available
-    private static final long MAX_RING_BYTES = 96L * 1024 * 1024;   // hard memory cap for the ring buffer
+    private static final long KEEP_EXTRA_US = 1_500_000L;
+    private static final int MAX_LONG_SIDE = 3840;
+    // ring buffer memory cap: a share of the app heap (bigger with android:largeHeap="true")
+    private static final long MAX_RING_BYTES = (long) (Runtime.getRuntime().maxMemory() * 0.35);
 
     private static final class Sample {
         final byte[] data;
@@ -71,13 +66,20 @@ public class ScreenRecorder {
         int track;
     }
 
+    /** An encoder that can handle the requested size / fps / bitrate. */
+    static final class Pick {
+        final String codec, mime;
+        final boolean cbr;
+        Pick(String c, String m, boolean b) { codec = c; mime = m; cbr = b; }
+    }
+
     private final Context ctx;
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile Listener listener;
 
     // ---- settings (take effect the next time the pipeline starts) ----
-    private int targetShort = 720;          // short side of the video in px
-    private int bitrate = 8_000_000;        // bits per second
+    private int targetShort = 720;
+    private int bitrate = 8_000_000;
     private int fps = 60;
 
     // ---- pipeline ----
@@ -88,7 +90,7 @@ public class ScreenRecorder {
     private Thread drainThread;
     private volatile boolean running = false;
     private volatile MediaFormat outFormat;
-    private int width, height, dpi;
+    private int screenW, screenH, dpi;
 
     // ---- instant replay ----
     private final Object lock = new Object();
@@ -107,7 +109,6 @@ public class ScreenRecorder {
 
     private final MediaProjection.Callback projCb = new MediaProjection.Callback() {
         @Override public void onStop() {
-            // the user stopped sharing from the system UI (status bar chip / notification)
             main.post(ScreenRecorder.this::shutdownAll);
         }
     };
@@ -128,22 +129,50 @@ public class ScreenRecorder {
     public void setReplaySeconds(int s) { replaySeconds = Math.max(5, Math.min(120, s)); }
 
     /** Quality: takes effect the next time the pipeline starts. */
-    public void setQuality(int shortSidePx, int bitrateKbps, int framesPerSecond) {
-        targetShort = Math.max(360, shortSidePx);
-        bitrate = Math.max(1000, bitrateKbps) * 1000;
-        fps = Math.max(15, Math.min(60, framesPerSecond));
+    public synchronized void setQuality(int shortSidePx, int bitrateKbps, int framesPerSecond) {
+        targetShort = Math.max(360, Math.min(2160, shortSidePx));
+        bitrate = Math.max(1000, Math.min(150_000, bitrateKbps)) * 1000;
+        fps = Math.max(15, Math.min(144, framesPerSecond));
+    }
+
+    /** Video size for a screen and a target short side; keeps the aspect ratio, long side max 3840. */
+    static int[] videoSize(int sw, int sh, int shortSide) {
+        float s = Math.min((float) shortSide / Math.min(sw, sh), (float) MAX_LONG_SIDE / Math.max(sw, sh));
+        return new int[]{align16(Math.round(sw * s)), align16(Math.round(sh * s))};
+    }
+
+    /** Returns null if no encoder on this phone supports the combination. H.264 first, then HEVC. */
+    static Pick pick(int w, int h, int fps, int bps) {
+        String[] mimes = Build.VERSION.SDK_INT >= 24
+                ? new String[]{MediaFormat.MIMETYPE_VIDEO_AVC, MediaFormat.MIMETYPE_VIDEO_HEVC}
+                : new String[]{MediaFormat.MIMETYPE_VIDEO_AVC};
+        MediaCodecInfo[] all = new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos();
+        for (String mime : mimes) {
+            for (MediaCodecInfo info : all) {
+                if (!info.isEncoder()) continue;
+                try {
+                    MediaCodecInfo.CodecCapabilities c = info.getCapabilitiesForType(mime);
+                    MediaCodecInfo.VideoCapabilities v = c.getVideoCapabilities();
+                    if (v.areSizeAndRateSupported(w, h, fps) && v.getBitrateRange().contains(bps)) {
+                        boolean cbr = c.getEncoderCapabilities().isBitrateModeSupported(
+                                MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR);
+                        return new Pick(info.getName(), mime, cbr);
+                    }
+                } catch (IllegalArgumentException ignored) {} // this codec does not handle this type
+            }
+        }
+        return null;
     }
 
     /** Call after the user accepted the capture dialog and you got the MediaProjection. */
-    public synchronized void attachProjection(MediaProjection p, int screenW, int screenH, int densityDpi) {
+    public synchronized void attachProjection(MediaProjection p, int sw, int sh, int densityDpi) {
         replayOn = false;
         stopRecording();
         stopPipeline(true);
         projection = p;
+        screenW = sw;
+        screenH = sh;
         dpi = densityDpi;
-        float s = Math.min(1f, (float) targetShort / Math.min(screenW, screenH));
-        width = align16(Math.round(screenW * s));
-        height = align16(Math.round(screenH * s));
     }
 
     public synchronized boolean startRecording() {
@@ -155,7 +184,7 @@ public class ScreenRecorder {
             Log.e(TAG, "startPipeline failed", t);
             err("Cannot start recorder: " + t.getMessage());
             replayOn = false;
-            stopPipeline(true);     // the token may be dead: ask the user again next time
+            stopPipeline(true);
             fireState();
             return false;
         }
@@ -163,7 +192,7 @@ public class ScreenRecorder {
             recOut = null;
             recBasePts = -1;
             recWrote = 0;
-            recording = true;       // the file is created lazily on the first key frame (see writeRec)
+            recording = true;
         }
         requestKeyFrame();
         fireState();
@@ -228,8 +257,6 @@ public class ScreenRecorder {
             try {
                 if (snap.length == 0) { err("Nothing recorded yet"); return; }
                 long lastPts = snap[snap.length - 1].ptsUs;
-                // start at the last key frame that is at least N seconds old (so we get >= N seconds),
-                // or at the first key frame in the buffer if the buffer is shorter than N seconds
                 int start = -1;
                 for (int i = 0; i < snap.length; i++) {
                     if (!snap[i].key()) continue;
@@ -280,16 +307,25 @@ public class ScreenRecorder {
         if (running) return;
         if (projection == null) throw new IllegalStateException("no projection");
 
-        MediaFormat f = MediaFormat.createVideoFormat(MIME, width, height);
+        int[] size = videoSize(screenW, screenH, targetShort);
+        int width = size[0], height = size[1];
+        Pick p = pick(width, height, fps, bitrate);
+        if (p == null) {
+            throw new IllegalStateException("not supported: " + width + "x" + height
+                    + " " + fps + "fps " + (bitrate / 1_000_000) + "Mbps");
+        }
+
+        MediaFormat f = MediaFormat.createVideoFormat(p.mime, width, height);
         f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
         f.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
         f.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
-        f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);                 // 1 key frame / second -> replay can start every second
-        f.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR);
-        if (Build.VERSION.SDK_INT >= 23) f.setInteger(MediaFormat.KEY_PRIORITY, 0);   // real-time
-        f.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 500_000L);   // static screen still produces frames
+        f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
+        if (p.cbr) f.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR);
+        if (Build.VERSION.SDK_INT >= 23) f.setInteger(MediaFormat.KEY_PRIORITY, 0);
+        if (Build.VERSION.SDK_INT >= 29) f.setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps);
+        f.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 500_000L);
 
-        encoder = MediaCodec.createEncoderByType(MIME);
+        encoder = MediaCodec.createByCodecName(p.codec);
         encoder.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
         inputSurface = encoder.createInputSurface();
         encoder.start();
@@ -304,10 +340,6 @@ public class ScreenRecorder {
         drainThread.start();
     }
 
-    /**
-     * Stop encoding. Android 14+: the projection token is single-use, so it is released (the user is asked again next time).
-     * Android 13 and below: the projection is kept, so starting/stopping a recording again needs no dialog.
-     */
     private void stopPipeline() { stopPipeline(Build.VERSION.SDK_INT >= 34); }
 
     private void stopPipeline(boolean releaseProjection) {
@@ -357,7 +389,7 @@ public class ScreenRecorder {
                 break;
             }
             if (idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                outFormat = enc.getOutputFormat();     // contains the codec config the muxer needs
+                outFormat = enc.getOutputFormat();
             } else if (idx >= 0) {
                 try {
                     ByteBuffer buf = enc.getOutputBuffer(idx);
@@ -401,7 +433,7 @@ public class ScreenRecorder {
             if (!recording) return;
             try {
                 if (recOut == null) {
-                    if (!s.key()) return;                 // the file must start on a key frame
+                    if (!s.key()) return;
                     MediaFormat f = outFormat;
                     if (f == null) return;
                     recOut = openOut("rec", f);
@@ -412,7 +444,7 @@ public class ScreenRecorder {
             } catch (Throwable t) {
                 Log.e(TAG, "writeRec failed", t);
                 err("Recording failed: " + t.getMessage());
-                main.post(this::stopRecording);           // closes the file and cleans up
+                main.post(this::stopRecording);
             }
         }
     }
@@ -432,7 +464,7 @@ public class ScreenRecorder {
                 cv.put(MediaStore.MediaColumns.IS_PENDING, 1);
                 o.uri = ctx.getContentResolver().insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cv);
                 if (o.uri == null) throw new IOException("MediaStore insert failed");
-                o.pfd = ctx.getContentResolver().openFileDescriptor(o.uri, "rw");   // the mp4 muxer needs a seekable fd
+                o.pfd = ctx.getContentResolver().openFileDescriptor(o.uri, "rw");
                 if (o.pfd == null) throw new IOException("cannot open file");
                 o.mux = new MediaMuxer(o.pfd.getFileDescriptor(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
             } else {

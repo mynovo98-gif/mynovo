@@ -193,7 +193,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private boolean targetSeen = false;
     private int ownAppCount = 0;
     private long awaySince = 0;
-    private static final long AWAY_STOP_MS = 3000;
+    private static final long AWAY_STOP_MS = 8000;
 
     private volatile boolean isTargetInForeground = true;
 
@@ -719,6 +719,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             overlayBuilt = true;
         } catch (Throwable e) {
             Log.e("OVERLAY", "buildOverlay failed", e);
+            Toast.makeText(this, "Overlay error: " + e, Toast.LENGTH_LONG).show();
             overlayBuilt = false; // let tryBuild() retry
             teardownPartialOverlay();
             return false;
@@ -1778,6 +1779,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
             pendingExtCount = 0;
             pendingDefaultCount = 0;
 
+            if (Build.VERSION.SDK_INT >= 23 && !android.provider.Settings.canDrawOverlays(this)) {
+                Toast.makeText(this, "ยังไม่ได้เปิดสิทธิ์ แสดงทับแอปอื่น", Toast.LENGTH_LONG).show();
+            }
+
             unblockUntrustedTouches();
 
             if (!overlayInitialized) {
@@ -1792,6 +1797,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 } else {
                     waitForGameDisplayThenBuild(targetPackage);
                 }
+                return START_NOT_STICKY;
+            }
+
+            if (!overlayBuilt && targetDisplay != null) {
+                tryBuild(0);
                 return START_NOT_STICKY;
             }
 
@@ -1896,7 +1906,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         // [LOGO HIDE] the logo comes back when edit mode opens, or when the hotkey is cleared
         // (the hotkey itself brings it back in toggleButtonsHidden())
         if (logoHiddenByUser && (isEditModeActive() || toggleBtnsKeyId == -1)) {
-            buttonsHidden = false;
             logoHiddenByUser = false;
             applyLogoHidden(false);
         }
@@ -6254,7 +6263,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         }
                         if (stopNow) {
                             isChecking = false;
-                            handler.post(() -> { if (!destroyed) stopSelf(); });
+                            handler.post(() -> {
+                                if (destroyed) return;
+                                Toast.makeText(FloatingService.this, "ปิดเพราะตรวจว่าออกจากเกม", Toast.LENGTH_LONG).show();
+                                stopSelf();
+                            });
                             return;
                         }
                     }
