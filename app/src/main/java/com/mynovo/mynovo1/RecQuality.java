@@ -23,6 +23,8 @@ final class RecQuality {
     private static final String[] KEYS = {"res", "fps", "mbps"};
     private static final int[] DEFAULTS = {720, 60, 8};
     private static final String[] TITLES = {"ความละเอียด", "FPS", "บิตเรท (Mbps)"};
+    private static final String KEY_AUDIO_INT = "aint"; // phone sound, default ON
+    private static final String KEY_AUDIO_MIC = "amic"; // microphone, default OFF
 
     private static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences("RecQuality", Context.MODE_PRIVATE);
@@ -37,6 +39,68 @@ final class RecQuality {
     static void apply(Context c, ScreenRecorder r) {
         int[] v = load(c);
         r.setQuality(v[0], v[2] * 1000, v[1]);
+        SharedPreferences p = prefs(c);
+        r.setAudio(p.getBoolean(KEY_AUDIO_INT, true), p.getBoolean(KEY_AUDIO_MIC, false));
+    }
+
+    private static void styleToggle(Button b, boolean on, float d) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor(on ? "#8BE9FD" : "#2E3447"));
+        bg.setCornerRadius(8 * d);
+        b.setBackground(bg);
+        b.setTextColor(on ? Color.parseColor("#1B1E2E") : Color.WHITE);
+    }
+
+    /** Sound section: phone sound / microphone, each ON or OFF. */
+    private static void addAudioSection(Context ui, ScreenRecorder r, LinearLayout box, float d) {
+        TextView title = new TextView(ui);
+        title.setText("เสียง");
+        title.setTextColor(Color.parseColor("#A0A5C0"));
+        title.setTextSize(13f);
+        title.setPadding((int) (10 * d), (int) (12 * d), 0, (int) (6 * d));
+        box.addView(title);
+
+        LinearLayout row = new LinearLayout(ui);
+        final String[] keys = {KEY_AUDIO_INT, KEY_AUDIO_MIC};
+        final boolean[] defs = {true, false};
+        final String[] names = {"เสียงในเครื่อง", "ไมค์"};
+        for (int i = 0; i < 2; i++) {
+            final String key = keys[i];
+            final String name = names[i];
+            final Button b = new Button(ui);
+            b.setTextSize(12f);
+            b.setAllCaps(false);
+            b.setMinWidth(0);
+            b.setMinimumWidth(0);
+            b.setPadding(0, 0, 0, 0);
+            boolean on0 = prefs(ui.getApplicationContext()).getBoolean(key, defs[i]);
+            b.setText(name + (on0 ? ": เปิด" : ": ปิด"));
+            styleToggle(b, on0, d);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, (int) (40 * d), 1f);
+            lp.setMargins((int) (2 * d), 0, (int) (2 * d), 0);
+            row.addView(b, lp);
+            final boolean def = defs[i];
+            b.setOnClickListener(x -> {
+                Context c = ui.getApplicationContext();
+                boolean on = !prefs(c).getBoolean(key, def);
+                prefs(c).edit().putBoolean(key, on).apply();
+                b.setText(name + (on ? ": เปิด" : ": ปิด"));
+                styleToggle(b, on, d);
+                apply(c, r);
+                if (on && c.checkPermission(android.Manifest.permission.RECORD_AUDIO,
+                        android.os.Process.myPid(), android.os.Process.myUid())
+                        != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    Toast.makeText(c, "ต้องอนุญาตสิทธิ์ไมโครโฟนให้แอปก่อน จึงจะมีเสียง", Toast.LENGTH_LONG).show();
+                }
+                if (on && KEY_AUDIO_INT.equals(key) && android.os.Build.VERSION.SDK_INT < 29) {
+                    Toast.makeText(c, "เสียงในเครื่องต้องใช้ Android 10 ขึ้นไป", Toast.LENGTH_LONG).show();
+                }
+                if (r.isRecording() || r.isReplayOn()) {
+                    Toast.makeText(c, "ปิดแล้วเปิดอัดใหม่ ค่าจึงมีผล", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+        box.addView(row);
     }
 
     private static boolean supported(Context c, int[] v) {
@@ -115,6 +179,7 @@ final class RecQuality {
             box.addView(row);
         }
         refresh(ui.getApplicationContext(), buttons, d);
+        addAudioSection(ui, r, box, d);
         return box;
     }
 
