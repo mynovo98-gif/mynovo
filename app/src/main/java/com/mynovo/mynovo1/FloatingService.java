@@ -2467,6 +2467,23 @@ public class FloatingService extends Service implements MouseController.MouseEve
         Toast.makeText(this, Lang.tr("Saving the last clip..."), Toast.LENGTH_SHORT).show();
     }
 
+    // One hotkey for instant replay: 1st press = start (replay ON), next press = save the clip
+    // (replay stays ON, so you can press again for another clip)
+    private void onReplayHotkey() {
+        if (destroyed) return;
+        if (rec().isReplayOn()) {
+            saveReplayNow();
+        } else {
+            withCapture(() -> {
+                rec().setReplayEnabled(true);
+                if (rec().isReplayOn()) {
+                    Toast.makeText(this, Lang.tr("Instant replay ON - press the key again to save the clip"),
+                            Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+    }
+
     private void setReplaySecs(int s) {
         replaySecsPref = s;
         if (recorder != null) recorder.setReplaySeconds(s);
@@ -3707,7 +3724,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (replayKeyId != -1 && keyMatches(replayKeyId, event)) {
             if (isDown && event.getRepeatCount() == 0 && !isEditModeActive() && isTargetInForeground
                     && !tapDebounced(0x7200 + event.getKeyCode())) {
-                saveReplayNow();
+                onReplayHotkey();
             }
             return true;
         }
