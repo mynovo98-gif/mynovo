@@ -638,7 +638,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             recoilStrength = Math.max(0, Math.min(100, cp.getInt("recoil_strength", 20)));
             // [REC] screen recording / instant replay
             recKeyId = cp.getInt("rec_key", -1);
-            replayKeyId = cp.getInt("replay_key", -1);
+            replayKeyId = -1; // the separate "save clip" hotkey was removed
             replaySecsPref = Math.max(5, Math.min(120, cp.getInt("replay_seconds", 30)));
         } catch (Exception ignored) {}
     }
@@ -2445,9 +2445,28 @@ public class FloatingService extends Service implements MouseController.MouseEve
         });
     }
 
+    private volatile boolean recStopping = false;
+
     private void toggleRecording() {
-        if (destroyed) return;
-        if (rec().isRecording()) { rec().stopRecording(); return; }
+        if (destroyed || recStopping) return;
+        final ScreenRecorder r = rec();
+        if (r.isRecording()) {
+            // stopping closes the encoder + the mp4 file: do it off the main thread so the overlay/keys never freeze,
+            // and turn Instant replay off too so the screen capture really ends
+            recStopping = true;
+            Toast.makeText(this, Lang.tr("Stopping recording..."), Toast.LENGTH_SHORT).show();
+            new Thread(() -> {
+                try {
+                    if (r.isReplayOn()) r.setReplayEnabled(false);
+                    r.stopRecording();
+                } catch (Throwable t) {
+                    Log.e("REC", "stop failed", t);
+                } finally {
+                    recStopping = false;
+                }
+            }, "RecStop").start();
+            return;
+        }
         withCapture(() -> rec().startRecording());
     }
 
@@ -2465,23 +2484,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
         rec().saveReplay();
         Toast.makeText(this, Lang.tr("Saving the last clip..."), Toast.LENGTH_SHORT).show();
-    }
-
-    // One hotkey for instant replay: 1st press = start (replay ON), next press = save the clip
-    // (replay stays ON, so you can press again for another clip)
-    private void onReplayHotkey() {
-        if (destroyed) return;
-        if (rec().isReplayOn()) {
-            saveReplayNow();
-        } else {
-            withCapture(() -> {
-                rec().setReplayEnabled(true);
-                if (rec().isReplayOn()) {
-                    Toast.makeText(this, Lang.tr("Instant replay ON - press the key again to save the clip"),
-                            Toast.LENGTH_SHORT).show();
-                }
-            });
-        }
     }
 
     private void setReplaySecs(int s) {
@@ -2737,11 +2739,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
         box.addView(createSettingsLabel(Lang.tr("Recording hotkeys")));
         LinearLayout r4 = cloudRow();
         btnRecKey = createSubMenuOption("", "#2E3447", v -> startHkWait(1));
-        btnReplayKey = createSubMenuOption("", "#2E3447", v -> startHkWait(2));
         btnRecKey.setTextSize(12f);
-        btnReplayKey.setTextSize(12f);
         r4.addView(btnRecKey);
-        r4.addView(btnReplayKey);
         box.addView(r4);
 
         LinearLayout r5 = cloudRow();
@@ -3718,13 +3717,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (isDown && event.getRepeatCount() == 0 && !isEditModeActive() && isTargetInForeground
                     && !tapDebounced(0x7100 + event.getKeyCode())) {
                 toggleRecording();
-            }
-            return true;
-        }
-        if (replayKeyId != -1 && keyMatches(replayKeyId, event)) {
-            if (isDown && event.getRepeatCount() == 0 && !isEditModeActive() && isTargetInForeground
-                    && !tapDebounced(0x7200 + event.getKeyCode())) {
-                onReplayHotkey();
             }
             return true;
         }
