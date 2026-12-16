@@ -6661,7 +6661,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 try { restoreNavBlocking(); } catch (Exception ignored) {}
             }).start();
         }
-ๆ
+
         super.onDestroy();
     }
 }
