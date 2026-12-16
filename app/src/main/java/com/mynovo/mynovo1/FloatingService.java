@@ -1877,7 +1877,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
         // [REC] the bottom replay bar follows the same rule as the buttons
         if (replayBarView != null) {
-            int barWant = (isTargetInForeground && isEditModeActive()) ? View.VISIBLE : View.GONE;
+            int barWant = (replayBarOpen && isTargetInForeground && isEditModeActive()) ? View.VISIBLE : View.GONE;
             if (replayBarView.getVisibility() != barWant) replayBarView.setVisibility(barWant);
         }
     }
@@ -2526,6 +2526,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // Images (res/drawable): bar_bottom.png = the bar, btn_replay_15 / btn_replay_30 / btn_replay_60 .png = the icon
     // for each clip length. Tap the icon: replay OFF -> turns it ON, replay ON -> saves the last clip.
     private View replayBarView;
+    private boolean replayBarOpen = false; // hidden until the gear button (btn_gear2) is tapped
     private ImageView replayBarBtn;
     private WindowManager replayBarWm;
 
@@ -3101,6 +3102,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 cloudView.setVisibility(View.VISIBLE);
                 if (floatingView != null) floatingView.setVisibility(View.GONE);
                 updateEditModeUI();
+            }));
+
+            // gear button: show / hide the bottom replay bar (image: res/drawable/btn_gear2.png)
+            rowLayout.addView(createMenuImageButton(getDrawableId("btn_gear2", R.drawable.btn_b), v -> {
+                replayBarOpen = !replayBarOpen;
+                syncButtonsVisibility();
             }));
 
             menuLayout.addView(rowLayout);
@@ -6654,7 +6661,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 try { restoreNavBlocking(); } catch (Exception ignored) {}
             }).start();
         }
-
+ๆ
         super.onDestroy();
     }
 }
