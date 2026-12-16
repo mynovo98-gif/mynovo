@@ -2553,19 +2553,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
             final int barH = Math.round(barW * 263f / 1024f);   // same ratio as bar_bottom.png
 
             FrameLayout bar = new FrameLayout(ui());
-            int barRes = getDrawableId("bar_bottom", 0);
-            if (barRes != 0) {
-                GradientDrawable darkBase = new GradientDrawable();
-                darkBase.setColor(Color.parseColor("#F2101420"));
-                darkBase.setCornerRadius(barH / 4f);
-                bar.setBackground(new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{
-                        darkBase, getResources().getDrawable(barRes, null)}));
-            } else {
-                GradientDrawable g = new GradientDrawable();
-                g.setColor(Color.parseColor("#161A28"));
-                g.setCornerRadius(barH / 3f);
-                bar.setBackground(g);
-            }
+            // one single dark layer (stacking bar_bottom.png on a base looked like two overlapping bars)
+            GradientDrawable g = new GradientDrawable();
+            g.setColor(Color.parseColor("#FF080A12"));
+            g.setCornerRadius(barH / 4f);
+            bar.setBackground(g);
 
             ImageView btn = new ImageView(ui());
             btn.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -2577,6 +2569,19 @@ public class FloatingService extends Service implements MouseController.MouseEve
             btn.setOnClickListener(v -> onReplayBarClick());
             bar.addView(btn);
 
+            // crosshair icon to the right of the camera (image: res/drawable/btn_aim.png), no action yet
+            int aimRes = getDrawableId("btn_aim", 0);
+            if (aimRes != 0) {
+                ImageView aim = new ImageView(ui());
+                aim.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                aim.setImageResource(aimRes);
+                FrameLayout.LayoutParams alp = new FrameLayout.LayoutParams(iconSize, iconSize);
+                alp.gravity = Gravity.CENTER;
+                alp.leftMargin = Math.round(iconSize * 1.4f);
+                aim.setLayoutParams(alp);
+                bar.addView(aim);
+            }
+
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                     barW, barH, overlayType(),
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -2585,7 +2590,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     PixelFormat.TRANSLUCENT);
             lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
             lp.x = 0;
-            lp.y = 0;
+            lp.y = -Math.round(barH * 0.15f); // negative = pushed a bit further down
             lp.alpha = 1.0f;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
