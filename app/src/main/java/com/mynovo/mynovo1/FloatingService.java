@@ -2622,7 +2622,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             } else {
                 replayBarBtn.setBackground(makeButtonBg());
             }
-            replayBarBtn.setAlpha(on ? 1f : 0.45f); // dim = instant replay is OFF
+            replayBarBtn.setAlpha(1f); // dim = instant replay is OFF
+            replayBarBtn.setColorFilter(new android.graphics.ColorMatrixColorFilter(new float[]{1.6f,0,0,0,0, 0,1.7f,0,0,0, 0,0,1.95f,0,0, 0,0,0,1,0}));
         } catch (Throwable ignored) {}
     }
 
