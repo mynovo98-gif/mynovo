@@ -6977,6 +6977,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (!prevForeground) scheduleCursorModeOnEntry();
             // [logo fix] make sure the logo sits on top once the game is in front
             handler.post(this::bringLogoToFront);
+            // raise once more after the game has finished loading (single extra raise, no periodic loop = no blinking)
+            handler.postDelayed(this::bringLogoToFront, 3000);
         } else {
             stopRecoil(); // [RECOIL] left the game
             hideRestScreen(); // [REST]
