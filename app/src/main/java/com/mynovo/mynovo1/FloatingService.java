@@ -5104,8 +5104,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
                 WindowManager.LayoutParams lp = (WindowManager.LayoutParams) container.getLayoutParams();
                 if (lp != null) {
+                    // [SIZE FROM CENTER] ย่อ/ขยายรอบจุดกลางปุ่ม ไม่ให้ไหลไปมุมซ้ายบน
+                    float cx = lp.x + lp.width / 2f;
+                    float cy = lp.y + lp.height / 2f;
                     lp.width = containerSize;
                     lp.height = containerSize;
+                    lp.x = Math.round(cx - containerSize / 2f);
+                    lp.y = Math.round(cy - containerSize / 2f);
                     try {
                         windowManager.updateViewLayout(container, lp);
                     } catch (Exception ignored) {}
@@ -6439,10 +6444,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
             int total = main + dpToPx(10) * 2;
             WindowManager.LayoutParams lp = (WindowManager.LayoutParams) container.getLayoutParams();
             if (lp != null) {
-                lp.x += (lp.width - total) / 2;
-                lp.y += (lp.height - total) / 2;
+                float cx = lp.x + lp.width / 2f;
+                float cy = lp.y + lp.height / 2f;
                 lp.width = total;
                 lp.height = total;
+                lp.x = Math.round(cx - total / 2f);
+                lp.y = Math.round(cy - total / 2f);
                 windowManager.updateViewLayout(container, lp);
             }
             TextView tv = buttonTextViewMap.get(container);
