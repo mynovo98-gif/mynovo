@@ -1873,17 +1873,17 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // [fix: buttons not appearing together] Work out the visibility every button should have, then apply it to
     // ALL buttons in one tight pass on the main thread, so they show/hide in the same frame.
     //   not in the game -> GONE, hidden by hotkey -> INVISIBLE, otherwise VISIBLE
+    private boolean buttonsSoftHidden = false;
+
     private void syncButtonsVisibility() {
-        int want;
-        if (!isTargetInForeground) {
-            want = View.GONE;
-        } else if (buttonsHidden && !isEditModeActive() && toggleBtnsKeyId != -1) {
-            want = View.INVISIBLE;
-        } else {
-            want = View.VISIBLE;
-        }
+        // hide/show by the hotkey changes only the alpha: the windows stay VISIBLE, so the system does not
+        // have to lay them out again one by one and all buttons change together
+        final int want = isTargetInForeground ? View.VISIBLE : View.GONE;
+        buttonsSoftHidden = buttonsHidden && !isEditModeActive() && toggleBtnsKeyId != -1;
         for (View b : mappingButtons) {
             if (b == null) continue;
+            Float own = buttonAlphaMap.get(b);
+            b.setAlpha(buttonsSoftHidden ? 0f : (own != null ? own : globalBtnAlpha));
             if (b.getVisibility() != want) b.setVisibility(want);
         }
         // [REC] the bottom replay bar follows the same rule as the buttons
@@ -3946,7 +3946,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private boolean isButtonHit(View container, float x, float y) {
-        if (container == null || container.getVisibility() != View.VISIBLE) return false;
+        if (container == null || buttonsSoftHidden || container.getVisibility() != View.VISIBLE) return false;
         View close = container.findViewWithTag("BTN_CLOSE");
         if (close != null && isViewTouched(close, x, y)) return true;
         TextView tv = buttonTextViewMap.get(container);
@@ -7478,7 +7478,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 && targetPackage.equals(usage)
                 && now - usageChangedAt > 3000
                 && displayConfirmed;
-        long shizukuInterval = stableOnTarget ? 2500 : 1000;
+        long shizukuInterval = stableOnTarget ? 10000 : 1000; // dumpsys is heavy, run it rarely in game
 
         if (!shizukuBusy && now - lastShizukuCheck >= shizukuInterval) {
             lastShizukuCheck = now;
