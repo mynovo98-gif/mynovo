@@ -1368,7 +1368,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private void checkFirstTimeLaunch() {
-        Toast.makeText(this, "ยินดีต้อนรับเข้าสู่ Bluemousepro", Toast.LENGTH_SHORT).show();
     }
 
     // [fix buttons not tappable] This full-screen window used to stay attached with alpha 0.3 even while hidden.
@@ -6740,8 +6739,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             mappingButtons.add(mapBtnContainer);
             // [fix: buttons not appearing together] while a whole preset is loading, keep each new button hidden;
             // loadPresetFromCloud() reveals all of them in a single pass afterwards.
-            if (batchLoading) mapBtnContainer.setVisibility(View.INVISIBLE);
-            else if (!isTargetInForeground) mapBtnContainer.setVisibility(View.GONE);
+            if (batchLoading) mapBtnContainer.setAlpha(0f);
+            if (!isTargetInForeground) mapBtnContainer.setVisibility(View.GONE);
 
             if ("FIRE".equals(type) && savedKey == -1) {
                 savedKey = makeKeyId(60001, 0);
@@ -7130,7 +7129,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 batchLoading = false;
             }
             // [fix: buttons not appearing together] reveal every loaded button at once
-            syncButtonsVisibility();
+            handler.postDelayed(() -> { if (!destroyed) syncButtonsVisibility(); }, 350);
             // [LOGO FIX] the buttons that were just added sit above the logo in the window stack:
             // put the logo back on top (the cursor is raised again inside bringLogoToFront)
             bringLogoToFront();
