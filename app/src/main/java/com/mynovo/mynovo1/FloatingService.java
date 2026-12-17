@@ -2902,6 +2902,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     // [logo fix] re-attach the floating logo on top of the window stack
     // [LOGO FIX] skipped while the finger is on the logo (dragging); also re-shows it if it should be visible
+    // [BLINK FIX] throttle for raising the logo from applyForegroundChange()
+    private long lastLogoRaiseAt = 0;
+    private static final long LOGO_RAISE_MIN_GAP_MS = 30000;
+
     private void bringLogoToFront() {
         if (destroyed || floatingView == null || floatingParams == null || windowManager == null) return;
         if (logoTouching) return;
@@ -6976,9 +6980,16 @@ public class FloatingService extends Service implements MouseController.MouseEve
             // [CURSOR ON ENTRY] coming back into the game -> normal mouse cursor again
             if (!prevForeground) scheduleCursorModeOnEntry();
             // [logo fix] make sure the logo sits on top once the game is in front
-            handler.post(this::bringLogoToFront);
-            // raise once more after the game has finished loading (single extra raise, no periodic loop = no blinking)
-            handler.postDelayed(this::bringLogoToFront, 3000);
+            // [BLINK FIX] foreground detection can flip back and forth (e.g. game in a floating window);
+            // bringLogoToFront() removes + re-adds the logo window, so doing it on every flip made the logo blink
+            // in a rhythm. Raise at most once per LOGO_RAISE_MIN_GAP_MS.
+            long nowRaise = android.os.SystemClock.uptimeMillis();
+            Log.i("OVERLAY", "foreground -> true (prev=" + prevForeground + ")");
+            if (nowRaise - lastLogoRaiseAt >= LOGO_RAISE_MIN_GAP_MS) {
+                lastLogoRaiseAt = nowRaise;
+                handler.post(this::bringLogoToFront);
+                handler.postDelayed(this::bringLogoToFront, 3000);
+            }
         } else {
             stopRecoil(); // [RECOIL] left the game
             hideRestScreen(); // [REST]
