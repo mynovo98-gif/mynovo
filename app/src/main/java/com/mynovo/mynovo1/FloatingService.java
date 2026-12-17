@@ -670,6 +670,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
         try { removeViewSafely(addMenuView); } catch (Throwable ignored) {}
         try { removeViewSafely(iconSettingsView); } catch (Throwable ignored) {}
         try { removeViewSafely(cloudView); } catch (Throwable ignored) {}
+        removeCrosshair(); // [AIM]
+        closeCrosshairSettings();
         editModeBackgroundView = null;
         floatingView = null;
         menuView = null;
@@ -727,6 +729,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             createAddMenuWindow();
             createIconSettingsWindow();
             createCloudWindow();
+            refreshCrosshair(); // [AIM]
 
             // [FIX] the create*() helpers swallow their own exceptions, so verify that the floating icon
             // really got attached. If not, fail loudly (logged) and let tryBuild() retry.
@@ -906,6 +909,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             removeViewSafely(addMenuView);
             removeViewSafely(iconSettingsView);
             removeViewSafely(cloudView);
+            removeCrosshair(); // [AIM]
+            closeCrosshairSettings();
             for (View btn : new ArrayList<>(mappingButtons)) removeViewSafely(btn);
 
             mappingButtons.clear();
@@ -939,6 +944,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             createAddMenuWindow();
             createIconSettingsWindow();
             createCloudWindow();
+            refreshCrosshair(); // [AIM]
 
             mouseController = new MouseController(ui(), windowManager, maxScreenWidth, maxScreenHeight,
                     cursorSize, mouseSensitivity, this);
@@ -1881,6 +1887,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 || (buttonSettingsView != null && buttonSettingsView.getParent() != null)
                 || (recView != null && recView.getParent() != null)
                 || restSetView != null
+                || crosshairSetView != null // [AIM]
                 || isWaitingForKey;
     }
 
@@ -2596,7 +2603,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             btn.setOnClickListener(v -> onReplayBarClick());
             bar.addView(btn);
 
-            // crosshair icon to the right of the camera (image: res/drawable/btn_aim.png), no action yet
+            // crosshair icon to the right of the camera (image: res/drawable/btn_aim.png), opens crosshair settings
             int aimRes = getDrawableId("btn_aim", 0);
             if (aimRes != 0) {
                 ImageView aim = new ImageView(ui());
@@ -2606,6 +2613,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 alp.gravity = Gravity.CENTER;
                 alp.leftMargin = Math.round(iconSize * 1.4f);
                 aim.setLayoutParams(alp);
+                aim.setClickable(true);
+                aim.setContentDescription("เป้ากลางจอ");
+                aim.setOnClickListener(v -> openCrosshairSettings()); // [AIM]
                 bar.addView(aim);
             }
 
@@ -3850,6 +3860,251 @@ public class FloatingService extends Service implements MouseController.MouseEve
         restSetView = null;
     }
 
+    // ================= [AIM] เป้ากลางจอ =================
+    // รูปเป้า: res/drawable/crosshair_1.png ... crosshair_20.png (PNG พื้นหลังโปร่งใส)
+    private static final int AIM_MAX_IMAGES = 20;
+    private static final int AIM_MIN_DP = 8;
+    private static final int AIM_MAX_DP = 120;
+    // Android 12+ บล็อกการแตะที่ทะลุหน้าต่างซ้อนที่ทึบเกิน 80% จึงจำกัดไว้ที่ 80
+    private static final int AIM_MIN_ALPHA = 10;
+    private static final int AIM_MAX_ALPHA = 80;
+
+    private ImageView crosshairView = null;
+    private WindowManager crosshairWm = null;
+    private View crosshairSetView = null;
+    private boolean aimOn = false;
+    private int aimIndex = 1;
+    private int aimSizeDp = 32;
+    private int aimAlpha = AIM_MAX_ALPHA;
+
+    private void loadCrosshairSettings() {
+        SharedPreferences cp = getSharedPreferences("MynovoCore", MODE_PRIVATE);
+        aimOn = cp.getBoolean("aim_on", false);
+        aimIndex = cp.getInt("aim_idx", 1);
+        aimSizeDp = Math.max(AIM_MIN_DP, Math.min(AIM_MAX_DP, cp.getInt("aim_size", 32)));
+        aimAlpha = Math.max(AIM_MIN_ALPHA, Math.min(AIM_MAX_ALPHA, cp.getInt("aim_alpha", AIM_MAX_ALPHA)));
+    }
+
+    private void saveCrosshairSettings() {
+        getSharedPreferences("MynovoCore", MODE_PRIVATE).edit()
+                .putBoolean("aim_on", aimOn)
+                .putInt("aim_idx", aimIndex)
+                .putInt("aim_size", aimSizeDp)
+                .putInt("aim_alpha", aimAlpha)
+                .apply();
+    }
+
+    private void removeCrosshair() {
+        try {
+            if (crosshairView != null && crosshairView.getParent() != null && crosshairWm != null) {
+                crosshairWm.removeView(crosshairView);
+            }
+        } catch (Exception ignored) {}
+        crosshairView = null;
+        crosshairWm = null;
+    }
+
+    // แสดง/ซ่อน/อัปเดตเป้าตามค่าปัจจุบัน
+    private void refreshCrosshair() {
+        if (destroyed || windowManager == null) return;
+        try {
+            loadCrosshairSettings();
+            if (crosshairView != null && crosshairWm != windowManager) removeCrosshair(); // ย้ายจอ
+            int res = getDrawableId("crosshair_" + aimIndex, getDrawableId("crosshair_1", 0));
+            if (!aimOn || !isTargetInForeground || res == 0) {
+                removeCrosshair();
+                return;
+            }
+            int size = dpToPx(aimSizeDp);
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    size, size, overlayType(),
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    PixelFormat.TRANSLUCENT);
+            lp.gravity = Gravity.CENTER;
+            lp.alpha = aimAlpha / 100f;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+            }
+            if (crosshairView == null) {
+                ImageView iv = new ImageView(ui());
+                iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                iv.setImageResource(res);
+                windowManager.addView(iv, lp);
+                crosshairView = iv;
+                crosshairWm = windowManager;
+                bringCursorToFront();
+            } else {
+                crosshairView.setImageResource(res);
+                crosshairWm.updateViewLayout(crosshairView, lp);
+            }
+        } catch (Throwable t) {
+            Log.e("AIM", "refreshCrosshair failed", t);
+        }
+    }
+
+    private void closeCrosshairSettings() {
+        removeViewSafely(crosshairSetView);
+        crosshairSetView = null;
+    }
+
+    private GradientDrawable aimCellBg(boolean selected) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(Color.parseColor("#2E3447"));
+        g.setCornerRadius(dpToPx(10));
+        if (selected) g.setStroke(dpToPx(2), Color.parseColor("#8BE9FD"));
+        return g;
+    }
+
+    private void openCrosshairSettings() {
+        if (destroyed || windowManager == null) return;
+        try {
+            if (isWaitingForKey) cancelKeyWait();
+            closeSubWindows();
+            if (menuView != null) menuView.setVisibility(View.GONE);
+            if (floatingView != null) floatingView.setVisibility(View.GONE);
+            loadCrosshairSettings();
+
+            LinearLayout card = new LinearLayout(ui());
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dpToPx(14), dpToPx(10), dpToPx(14), dpToPx(12));
+
+            TextView title = restLabel(Lang.tr("ตั้งค่าเป้ากลางจอ"));
+            title.setTextSize(14f);
+            title.setTextColor(Color.WHITE);
+            card.addView(title);
+
+            final Button toggle = createSubMenuOption("", "#2E3447", null);
+            toggle.setLayoutParams(new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(40)));
+            final Runnable styleToggle = () -> {
+                toggle.setText(Lang.tr(aimOn ? "เป้า: เปิด" : "เป้า: ปิด"));
+                styleModeButton(toggle, aimOn);
+            };
+            toggle.setOnClickListener(v -> {
+                aimOn = !aimOn;
+                saveCrosshairSettings();
+                styleToggle.run();
+                refreshCrosshair();
+            });
+            styleToggle.run();
+            card.addView(toggle);
+
+            card.addView(restLabel(Lang.tr("เลือกเป้า")));
+            final List<ImageView> cells = new ArrayList<>();
+            final List<Integer> ids = new ArrayList<>();
+            LinearLayout gridRow = null;
+            for (int i = 1; i <= AIM_MAX_IMAGES; i++) {
+                int res = getDrawableId("crosshair_" + i, 0);
+                if (res == 0) continue;
+                if (cells.size() % 5 == 0) {
+                    gridRow = new LinearLayout(ui());
+                    gridRow.setOrientation(LinearLayout.HORIZONTAL);
+                    card.addView(gridRow);
+                }
+                final int index = i;
+                ImageView cell = new ImageView(ui());
+                cell.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                cell.setImageResource(res);
+                cell.setPadding(dpToPx(7), dpToPx(7), dpToPx(7), dpToPx(7));
+                cell.setBackground(aimCellBg(i == aimIndex));
+                cell.setClickable(true);
+                cell.setOnClickListener(v -> {
+                    aimIndex = index;
+                    aimOn = true;
+                    saveCrosshairSettings();
+                    styleToggle.run();
+                    for (int j = 0; j < cells.size(); j++) {
+                        cells.get(j).setBackground(aimCellBg(ids.get(j) == aimIndex));
+                    }
+                    refreshCrosshair();
+                });
+                LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dpToPx(46), dpToPx(46));
+                cp.setMargins(dpToPx(3), dpToPx(3), dpToPx(3), dpToPx(3));
+                gridRow.addView(cell, cp);
+                cells.add(cell);
+                ids.add(i);
+            }
+            if (cells.isEmpty()) {
+                card.addView(restLabel(Lang.tr("ยังไม่มีรูป ใส่ crosshair_1.png ใน res/drawable")));
+            }
+
+            final TextView sizeLabel = restLabel(Lang.tr("ขนาด: ") + aimSizeDp);
+            card.addView(sizeLabel);
+            SeekBar sizeBar = new SeekBar(ui());
+            sizeBar.setMax(AIM_MAX_DP - AIM_MIN_DP);
+            sizeBar.setProgress(aimSizeDp - AIM_MIN_DP);
+            sizeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                    if (!fromUser) return;
+                    aimSizeDp = AIM_MIN_DP + p;
+                    sizeLabel.setText(Lang.tr("ขนาด: ") + aimSizeDp);
+                    saveCrosshairSettings();
+                    refreshCrosshair();
+                }
+                @Override public void onStartTrackingTouch(SeekBar sb) {}
+                @Override public void onStopTrackingTouch(SeekBar sb) {}
+            });
+            card.addView(sizeBar);
+
+            final TextView alphaLabel = restLabel(Lang.tr("ความเข้ม: ") + aimAlpha + "%");
+            card.addView(alphaLabel);
+            SeekBar alphaBar = new SeekBar(ui());
+            alphaBar.setMax(AIM_MAX_ALPHA - AIM_MIN_ALPHA);
+            alphaBar.setProgress(aimAlpha - AIM_MIN_ALPHA);
+            alphaBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                    if (!fromUser) return;
+                    aimAlpha = AIM_MIN_ALPHA + p;
+                    alphaLabel.setText(Lang.tr("ความเข้ม: ") + aimAlpha + "%");
+                    saveCrosshairSettings();
+                    refreshCrosshair();
+                }
+                @Override public void onStartTrackingTouch(SeekBar sb) {}
+                @Override public void onStopTrackingTouch(SeekBar sb) {}
+            });
+            card.addView(alphaBar);
+
+            Button close = createSubMenuOption(Lang.tr("CLOSE"), "#44496B", v -> {
+                closeCrosshairSettings();
+                if (menuView != null) menuView.setVisibility(View.VISIBLE);
+                isMenuShown = true;
+                updateEditModeUI();
+            });
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(40));
+            clp.topMargin = dpToPx(8);
+            card.addView(close, clp);
+
+            android.widget.ScrollView scroll = new android.widget.ScrollView(ui());
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.parseColor("#151823"));
+            bg.setCornerRadius(dpToPx(20));
+            bg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
+            scroll.setBackground(bg);
+            scroll.addView(card);
+
+            // ชิดซ้าย เพื่อให้เห็นเป้ากลางจอขณะปรับ
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    dpToPx(290),
+                    Math.min(dpToPx(360), Math.round(realScreenSize()[1] * 0.9f)),
+                    overlayType(),
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+            lp.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
+            lp.x = dpToPx(16);
+
+            windowManager.addView(scroll, lp);
+            crosshairSetView = scroll;
+            refreshCrosshair();
+            bringCursorToFront();
+            updateEditModeUI();
+        } catch (Exception e) {
+            Log.e("AIM", "openCrosshairSettings failed", e);
+        }
+    }
+
     private void createMenuWindow() {
         try {
             LinearLayout menuLayout = new LinearLayout(ui()) {
@@ -4004,6 +4259,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             else if (isViewTouched(floatingView, x, y)) targetUiView = floatingView;
             else if (isViewTouched(gifChooseView, x, y)) targetUiView = gifChooseView;
             else if (isViewTouched(restSetView, x, y)) targetUiView = restSetView;
+            else if (isViewTouched(crosshairSetView, x, y)) targetUiView = crosshairSetView; // [AIM]
             else if (isViewTouched(recView, x, y)) targetUiView = recView; // [REC] window
             else if (isViewTouched(replayBarView, x, y)) targetUiView = replayBarView; // [REC] bottom bar
             else if (isViewTouched(menuView, x, y)) targetUiView = menuView;
@@ -6494,6 +6750,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void closeSubWindows() {
         closeRestSettings(); // [REST]
+        closeCrosshairSettings(); // [AIM]
         closeRecWindow();
         closeButtonSettings();
         if (addMenuView != null) addMenuView.setVisibility(View.GONE);
@@ -7303,6 +7560,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         if (floatingView == null) return;
 
+        refreshCrosshair(); // [AIM] โชว์เฉพาะตอนอยู่ในเกม
+
         if (nowForeground) {
             if (!isEditModeActive() && floatingView.getVisibility() != View.VISIBLE) {
                 floatingView.setVisibility(View.VISIBLE);
@@ -7617,6 +7876,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         try { closeWarningDialog(); } catch (Exception ignored) {}
         try { closeButtonSettings(); } catch (Exception ignored) {}
         try { closeRecWindow(); } catch (Exception ignored) {}
+        try { closeCrosshairSettings(); removeCrosshair(); } catch (Exception ignored) {} // [AIM]
 
         try {
             if (mouseController != null) {
