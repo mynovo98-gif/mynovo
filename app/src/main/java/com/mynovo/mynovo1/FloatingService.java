@@ -3083,6 +3083,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private int restPreset = 0;               // 0..2
     private int restDim = 100;                // 0-100 (100 = มืดสนิทเหมือนเดิม)
     private String restGifPath = null;        // ไฟล์ GIF ของพรีเช็ตนี้ (null = ไม่มี)
+    private int restGifAlpha = 100;           // [REST GIF] ความทึบของ GIF 10-100 (100 = ชัดเต็ม, ต่ำ = จาง)
     private android.graphics.drawable.Drawable restGifDrawable = null;
     private Runnable restRefreshUi = null;    // อัปเดตหน้าตั้งค่าโดยไม่ต้องเปิดใหม่
     private static final int[] REST_CHOICES = {0, 1, 2, 5, 10};
@@ -3164,6 +3165,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
             v.addView(iv, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            iv.setAlpha(restGifAlpha / 100f); // [REST GIF] ความจางของ GIF
             loadGifInto(iv, restGifPath);
         }
 
@@ -3265,6 +3267,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         String k = "rest_p" + restPreset + "_";
         restMinutes = cp.getInt(k + "minutes", cp.getInt("rest_minutes", 2));
         restDim = Math.max(0, Math.min(100, cp.getInt(k + "dim", 100)));
+        restGifAlpha = Math.max(10, Math.min(100, cp.getInt(k + "galpha", 100)));
         String g = cp.getString(k + "gif", "");
         restGifPath = (g == null || g.isEmpty() || !new java.io.File(g).exists()) ? null : g;
     }
@@ -3275,6 +3278,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 .putInt("rest_preset", restPreset)
                 .putInt(k + "minutes", restMinutes)
                 .putInt(k + "dim", restDim)
+                .putInt(k + "galpha", restGifAlpha)
                 .putString(k + "gif", restGifPath == null ? "" : restGifPath)
                 .apply();
     }
@@ -3501,6 +3505,21 @@ public class FloatingService extends Service implements MouseController.MouseEve
             }
             card.addView(gifRow);
 
+            // ----- ความจางของ GIF -----
+            final TextView gifAlphaLabel = restLabel("");
+            card.addView(gifAlphaLabel);
+            final SeekBar gifAlphaBar = new SeekBar(ui());
+            gifAlphaBar.setMax(90); // 0..90 -> 10..100%
+            gifAlphaBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                    restGifAlpha = 10 + p;
+                    gifAlphaLabel.setText(Lang.tr("ความจางของ GIF (ความทึบ): ") + restGifAlpha + "%");
+                }
+                @Override public void onStartTrackingTouch(SeekBar sb) {}
+                @Override public void onStopTrackingTouch(SeekBar sb) { saveRestPreset(); }
+            });
+            card.addView(gifAlphaBar);
+
             // ----- ปุ่มล่าง -----
             LinearLayout actions = cloudRow();
             actions.setPadding(0, dpToPx(10), 0, 0);
@@ -3526,6 +3545,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 for (int j = 0; j < opts.length; j++) styleModeButton(opts[j], REST_CHOICES[j] == restMinutes);
                 dimBar.setProgress(restDim);
                 dimLabel.setText(Lang.tr("ความเข้มการหรี่จอ: ") + restDim + "%");
+                gifAlphaBar.setProgress(restGifAlpha - 10);
+                gifAlphaLabel.setText(Lang.tr("ความจางของ GIF (ความทึบ): ") + restGifAlpha + "%");
                 gifLabel.setText(Lang.tr("GIF พักจอ: ") + (restGifPath == null
                         ? Lang.tr("ไม่มี (จอดำ)") : gifDisplayName(restGifPath)));
             };
