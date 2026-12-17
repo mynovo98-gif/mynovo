@@ -632,6 +632,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             fpsTargetHz = cp.getInt("fps_target_hz", 0);
             presetSlot = Math.max(0, Math.min(2, cp.getInt("preset_slot", 0)));
             flashTapOn = cp.getBoolean("flash_tap", true); // [FLASH TAP]
+            restMinutes = cp.getInt("rest_minutes", 2); // [REST]
             // [RECOIL]
             recoilOn = cp.getBoolean("recoil_on", false);
             recoilDir = cp.getInt("recoil_dir", 1) >= 0 ? 1 : -1;
@@ -1867,6 +1868,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 || (cloudView != null && cloudView.getVisibility() == View.VISIBLE)
                 || (buttonSettingsView != null && buttonSettingsView.getParent() != null)
                 || (recView != null && recView.getParent() != null)
+                || restSetView != null
                 || isWaitingForKey;
     }
 
@@ -2593,6 +2595,18 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 bar.addView(aim);
             }
 
+            // [REST] ปุ่มตั้งค่าพักหน้าจอ ทางซ้ายของกล้อง (res/drawable/btn_rest.png)
+            ImageView restBtn = new ImageView(ui());
+            restBtn.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            restBtn.setImageResource(getDrawableId("btn_rest", android.R.drawable.ic_lock_power_off));
+            restBtn.setContentDescription("พักหน้าจอ");
+            FrameLayout.LayoutParams rlp = new FrameLayout.LayoutParams(iconSize, iconSize);
+            rlp.gravity = Gravity.CENTER;
+            rlp.rightMargin = Math.round(iconSize * 1.4f);
+            restBtn.setLayoutParams(rlp);
+            restBtn.setOnClickListener(v -> openRestSettings());
+            bar.addView(restBtn);
+
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                     barW, barH, overlayType(),
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -3063,7 +3077,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     // ===== [REST] พักหน้าจอ (จอดำ + หรี่ไฟ) เปิดเองเมื่อไม่มีการใช้งาน =====
-    private static final long REST_IDLE_MS = 2 * 60 * 1000; // เปลี่ยนเวลาตรงนี้
+    private int restMinutes = 2; // 0 = ปิดพักอัตโนมัติ
+    private static final int[] REST_CHOICES = {0, 1, 2, 5, 10};
+    private View restSetView = null;
     private View restView = null;
     private long lastRestTap = 0;
     private long lastActivityAt = android.os.SystemClock.uptimeMillis();
@@ -3118,8 +3134,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             markActivity();
             return;
         }
-        if (restView == null
-                && android.os.SystemClock.uptimeMillis() - lastActivityAt >= REST_IDLE_MS) {
+        if (restView == null && restMinutes > 0
+                && android.os.SystemClock.uptimeMillis() - lastActivityAt >= restMinutes * 60_000L) {
             showRestScreen();
         }
     }
@@ -3168,6 +3184,84 @@ public class FloatingService extends Service implements MouseController.MouseEve
         removeViewSafely(restView);
         restView = null;
         markActivity();
+    }
+
+    // ===== [REST] หน้าต่างตั้งค่าพักหน้าจอ =====
+    private void openRestSettings() {
+        if (destroyed || windowManager == null) return;
+        try {
+            if (isWaitingForKey) cancelKeyWait();
+            closeSubWindows();
+            if (menuView != null) menuView.setVisibility(View.GONE);
+            if (floatingView != null) floatingView.setVisibility(View.GONE);
+
+            LinearLayout card = new LinearLayout(ui());
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dpToPx(16), dpToPx(14), dpToPx(16), dpToPx(14));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.parseColor("#151823"));
+            bg.setCornerRadius(dpToPx(20));
+            bg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
+            card.setBackground(bg);
+
+            card.addView(createSettingsLabel(Lang.tr("ตั้งค่าพักหน้าจอ")));
+            card.addView(createSettingsLabel(Lang.tr("พักอัตโนมัติเมื่อไม่ได้แตะ (นาที)")));
+
+            LinearLayout row = cloudRow();
+            final Button[] opts = new Button[REST_CHOICES.length];
+            for (int i = 0; i < REST_CHOICES.length; i++) {
+                final int min = REST_CHOICES[i];
+                opts[i] = createSubMenuOption(min == 0 ? Lang.tr("ปิด") : String.valueOf(min),
+                        "#2E3447", v -> {
+                    restMinutes = min;
+                    getSharedPreferences("MynovoCore", MODE_PRIVATE).edit()
+                            .putInt("rest_minutes", min).apply();
+                    for (int j = 0; j < opts.length; j++) {
+                        styleModeButton(opts[j], REST_CHOICES[j] == restMinutes);
+                    }
+                });
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dpToPx(44), 1f);
+                p.setMargins(dpToPx(3), 0, dpToPx(3), 0);
+                opts[i].setLayoutParams(p);
+                opts[i].setPadding(0, 0, 0, 0);
+                styleModeButton(opts[i], min == restMinutes);
+                row.addView(opts[i]);
+            }
+            card.addView(row);
+
+            LinearLayout actions = cloudRow();
+            actions.setPadding(0, dpToPx(12), 0, 0);
+            actions.addView(createSubMenuOption(Lang.tr("พักจอตอนนี้"), "#44496B", v -> {
+                closeRestSettings();
+                updateEditModeUI();
+                if (floatingView != null) floatingView.setVisibility(View.VISIBLE);
+                showRestScreen();
+            }));
+            actions.addView(createSubMenuOption(Lang.tr("CLOSE"), "#2E3447", v -> {
+                closeRestSettings();
+                if (menuView != null) menuView.setVisibility(View.VISIBLE);
+                isMenuShown = true;
+                updateEditModeUI();
+            }));
+            card.addView(actions);
+
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    dpToPx(360), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+            lp.gravity = Gravity.CENTER;
+
+            windowManager.addView(card, lp);
+            restSetView = card;
+            bringCursorToFront();
+            updateEditModeUI();
+        } catch (Exception e) {
+            Log.e("REST", "openRestSettings failed", e);
+        }
+    }
+
+    private void closeRestSettings() {
+        removeViewSafely(restSetView);
+        restSetView = null;
     }
 
     private void createMenuWindow() {
@@ -3232,16 +3326,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             rowLayout.addView(createMenuImageButton(getDrawableId("btn_gear2", R.drawable.btn_b), v -> {
                 replayBarOpen = !replayBarOpen;
                 syncButtonsVisibility();
-            }));
-
-            // [REST] ปุ่มพักจอทันที
-            rowLayout.addView(createMenuImageButton(
-                    getDrawableId("btn_rest", android.R.drawable.ic_lock_power_off), v -> {
-                closeSubWindows();
-                menuView.setVisibility(View.GONE);
-                if (floatingView != null) floatingView.setVisibility(View.VISIBLE);
-                updateEditModeUI();
-                showRestScreen();
             }));
 
             menuLayout.addView(rowLayout);
@@ -3332,6 +3416,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (isViewTouched(restView, x, y)) targetUiView = restView;
             else if (isViewTouched(warningDialogView, x, y)) targetUiView = warningDialogView;
             else if (isViewTouched(floatingView, x, y)) targetUiView = floatingView;
+            else if (isViewTouched(restSetView, x, y)) targetUiView = restSetView;
             else if (isViewTouched(recView, x, y)) targetUiView = recView; // [REC] window
             else if (isViewTouched(replayBarView, x, y)) targetUiView = replayBarView; // [REC] bottom bar
             else if (isViewTouched(menuView, x, y)) targetUiView = menuView;
@@ -5669,6 +5754,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private void closeSubWindows() {
+        closeRestSettings(); // [REST]
         closeRecWindow();
         closeButtonSettings();
         if (addMenuView != null) addMenuView.setVisibility(View.GONE);
