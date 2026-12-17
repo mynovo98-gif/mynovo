@@ -97,8 +97,8 @@ public class MainActivity extends AppCompatActivity {
 
     // ตัวเปิดตัวเลือกไฟล์ของระบบ กรองเฉพาะ GIF (ปุ่มใหม่กดแล้วเรียกตัวนี้)
     // ต้องประกาศเป็น field (ไม่ใช่ใน onCreate) เพราะต้อง register ก่อน Activity ถึง STARTED
-    private final ActivityResultLauncher<String> gifPickerLauncher =
-            registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
+    private final ActivityResultLauncher<String[]> gifPickerLauncher =
+            registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
                 if (uri == null) return; // ผู้ใช้กดยกเลิก
                 onGifPicked(uri);
             });
@@ -1211,7 +1211,7 @@ public class MainActivity extends AppCompatActivity {
         btn3.setOnClickListener(v -> {
             hideCButton();
             try {
-                gifPickerLauncher.launch("image/gif");
+                gifPickerLauncher.launch(new String[]{"image/gif"});
             } catch (Exception e) {
                 Toast.makeText(MainActivity.this, Lang.tr("Cannot open the file picker"), Toast.LENGTH_LONG).show();
             }
