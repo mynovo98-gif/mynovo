@@ -34,6 +34,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -632,7 +633,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             fpsTargetHz = cp.getInt("fps_target_hz", 0);
             presetSlot = Math.max(0, Math.min(2, cp.getInt("preset_slot", 0)));
             flashTapOn = cp.getBoolean("flash_tap", true); // [FLASH TAP]
-            restMinutes = cp.getInt("rest_minutes", 2); // [REST]
+            loadRestPreset(cp.getInt("rest_preset", 0)); // [REST]
             // [RECOIL]
             recoilOn = cp.getBoolean("recoil_on", false);
             recoilDir = cp.getInt("recoil_dir", 1) >= 0 ? 1 : -1;
@@ -3078,6 +3079,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     // ===== [REST] พักหน้าจอ (จอดำ + หรี่ไฟ) เปิดเองเมื่อไม่มีการใช้งาน =====
     private int restMinutes = 2; // 0 = ปิดพักอัตโนมัติ
+    // [REST PRESET] 3 พรีเช็ต แต่ละช่องเก็บ: เวลาพัก / ความเข้มของการหรี่ / ไฟล์ GIF
+    private int restPreset = 0;               // 0..2
+    private int restDim = 100;                // 0-100 (100 = มืดสนิทเหมือนเดิม)
+    private String restGifPath = null;        // ไฟล์ GIF ของพรีเช็ตนี้ (null = ไม่มี)
+    private android.graphics.drawable.Drawable restGifDrawable = null;
+    private Runnable restRefreshUi = null;    // อัปเดตหน้าตั้งค่าโดยไม่ต้องเปิดใหม่
     private static final int[] REST_CHOICES = {0, 1, 2, 5, 10};
     private View restSetView = null;
     private View restView = null;
@@ -3148,8 +3155,25 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (dPadController != null) dPadController.release();
         if (mouseController != null && mouseController.isMouseActive()) toggleMouseLock();
 
-        View v = new View(ui());
+        FrameLayout v = new FrameLayout(ui());
         v.setBackgroundColor(Color.BLACK);
+
+        // [REST GIF] แสดง GIF ถ้าพรีเช็ตนี้มีไฟล์
+        if (restGifPath != null) {
+            ImageView iv = new ImageView(ui());
+            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            v.addView(iv, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            loadGifInto(iv, restGifPath);
+        }
+
+        // [REST DIM] ชั้นดำทับ GIF: restDim 0 = สว่างเต็ม, 100 = มืดสนิท
+        View dimLayer = new View(ui());
+        dimLayer.setBackgroundColor(Color.BLACK);
+        dimLayer.setAlpha(restDim / 100f);
+        v.addView(dimLayer, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
         v.setOnClickListener(x -> { // แตะ 2 ครั้งเพื่อปลุก
             long now = android.os.SystemClock.uptimeMillis();
             if (now - lastRestTap < DOUBLE_CLICK_TIME_DELTA) hideRestScreen();
@@ -3164,7 +3188,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                         | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
                 PixelFormat.OPAQUE);
-        lp.screenBrightness = 0.01f;
+        // ความสว่างจริงของจอ ตามความเข้มที่ตั้ง (ต่ำสุด 0.01 เหมือนเดิม)
+        lp.screenBrightness = Math.max(0.01f, 1f - (restDim / 100f) * 0.99f);
         if (Build.VERSION.SDK_INT >= 28) {
             lp.layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
@@ -3176,17 +3201,207 @@ public class FloatingService extends Service implements MouseController.MouseEve
             restView = v;
             bringCursorToFront();
         } catch (Exception e) {
+            stopRestGif();
             Log.e("REST", "showRestScreen failed", e);
         }
     }
 
     private void hideRestScreen() {
+        stopRestGif();
         removeViewSafely(restView);
         restView = null;
         markActivity();
     }
 
+    // [REST GIF] โหลด GIF ลง ImageView (Android 9+ เล่นเคลื่อนไหว, ต่ำกว่านั้นแสดงเฟรมแรก)
+    private void loadGifInto(ImageView iv, String path) {
+        try {
+            java.io.File f = new java.io.File(path);
+            if (!f.exists()) return;
+            if (Build.VERSION.SDK_INT >= 28) {
+                android.graphics.ImageDecoder.Source src = android.graphics.ImageDecoder.createSource(f);
+                android.graphics.drawable.Drawable d = android.graphics.ImageDecoder.decodeDrawable(src,
+                        (decoder, info, source) -> {
+                            // จำกัดขนาดไม่ให้กิน RAM เกินไป
+                            int w = info.getSize().getWidth(), h = info.getSize().getHeight();
+                            int max = 1280;
+                            if (Math.max(w, h) > max) {
+                                float k = max / (float) Math.max(w, h);
+                                decoder.setTargetSize(Math.round(w * k), Math.round(h * k));
+                            }
+                        });
+                iv.setImageDrawable(d);
+                restGifDrawable = d;
+                if (d instanceof android.graphics.drawable.AnimatedImageDrawable) {
+                    android.graphics.drawable.AnimatedImageDrawable ad =
+                            (android.graphics.drawable.AnimatedImageDrawable) d;
+                    ad.setRepeatCount(android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE);
+                    ad.start();
+                }
+            } else {
+                android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+                o.inSampleSize = 2;
+                iv.setImageBitmap(android.graphics.BitmapFactory.decodeFile(path, o));
+            }
+        } catch (Throwable t) {
+            Log.w("REST", "loadGif failed: " + t);
+        }
+    }
+
+    private void stopRestGif() {
+        try {
+            if (Build.VERSION.SDK_INT >= 28
+                    && restGifDrawable instanceof android.graphics.drawable.AnimatedImageDrawable) {
+                ((android.graphics.drawable.AnimatedImageDrawable) restGifDrawable).stop();
+            }
+        } catch (Throwable ignored) {}
+        restGifDrawable = null;
+    }
+
+    // [REST PRESET] โหลด/บันทึกค่าของพรีเช็ตแต่ละช่อง
+    private void loadRestPreset(int slot) {
+        restPreset = Math.max(0, Math.min(2, slot));
+        SharedPreferences cp = getSharedPreferences("MynovoCore", MODE_PRIVATE);
+        String k = "rest_p" + restPreset + "_";
+        restMinutes = cp.getInt(k + "minutes", cp.getInt("rest_minutes", 2));
+        restDim = Math.max(0, Math.min(100, cp.getInt(k + "dim", 100)));
+        String g = cp.getString(k + "gif", "");
+        restGifPath = (g == null || g.isEmpty() || !new java.io.File(g).exists()) ? null : g;
+    }
+
+    private void saveRestPreset() {
+        String k = "rest_p" + restPreset + "_";
+        getSharedPreferences("MynovoCore", MODE_PRIVATE).edit()
+                .putInt("rest_preset", restPreset)
+                .putInt(k + "minutes", restMinutes)
+                .putInt(k + "dim", restDim)
+                .putString(k + "gif", restGifPath == null ? "" : restGifPath)
+                .apply();
+    }
+
+    // [REST GIF] คลัง GIF ที่อัปโหลดไว้จากหน้า Main (filesDir/rest_gifs/*.gif)
+    private View gifChooseView = null;
+
+    private java.io.File[] listGifLibrary() {
+        java.io.File dir = new java.io.File(getFilesDir(), "rest_gifs");
+        java.io.File[] fs = dir.listFiles((d, n) -> n.toLowerCase().endsWith(".gif"));
+        if (fs == null) return new java.io.File[0];
+        java.util.Arrays.sort(fs, (x, y) -> x.getName().compareToIgnoreCase(y.getName()));
+        return fs;
+    }
+
+    private String gifDisplayName(String path) {
+        if (path == null) return "";
+        String n = new java.io.File(path).getName();
+        return n.toLowerCase().endsWith(".gif") ? n.substring(0, n.length() - 4) : n;
+    }
+
+    private void closeGifChooser() {
+        removeViewSafely(gifChooseView);
+        gifChooseView = null;
+    }
+
+    // เลือก GIF ให้พรีเช็ตปัจจุบัน จากคลังที่อัปโหลดไว้
+    private void showGifChooser() {
+        if (destroyed || windowManager == null) return;
+        closeGifChooser();
+        try {
+            LinearLayout card = new LinearLayout(ui());
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dpToPx(14), dpToPx(12), dpToPx(14), dpToPx(12));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.parseColor("#151823"));
+            bg.setCornerRadius(dpToPx(20));
+            bg.setStroke(dpToPx(1), Color.parseColor("#44496B"));
+            card.setBackground(bg);
+
+            TextView title = restLabel(Lang.tr("เลือก GIF สำหรับพรีเช็ต ") + (restPreset + 1));
+            title.setTextSize(14f);
+            title.setTextColor(Color.WHITE);
+            card.addView(title);
+
+            java.io.File[] files = listGifLibrary();
+            ScrollView sv = new ScrollView(ui());
+            LinearLayout list = new LinearLayout(ui());
+            list.setOrientation(LinearLayout.VERTICAL);
+            sv.addView(list);
+
+            if (files.length == 0) {
+                TextView empty = restLabel(Lang.tr("ยังไม่มี GIF ที่อัปโหลด\nไปที่หน้าแรกของแอป กดปุ่มปากกา แล้วกด \"อัปโหลด GIF\""));
+                list.addView(empty);
+            }
+            for (final java.io.File f : files) {
+                LinearLayout r = cloudRow();
+                boolean sel = f.getAbsolutePath().equals(restGifPath);
+                Button pick = createSubMenuOption(gifDisplayName(f.getAbsolutePath()),
+                        sel ? "#8BE9FD" : "#2E3447", v -> {
+                    restGifPath = f.getAbsolutePath();
+                    saveRestPreset();
+                    closeGifChooser();
+                    if (restRefreshUi != null) restRefreshUi.run();
+                });
+                pick.setTextColor(sel ? Color.parseColor("#1B1E2E") : Color.WHITE);
+                pick.setSingleLine(true);
+                pick.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(0, dpToPx(40), 1f);
+                pp.setMargins(dpToPx(3), dpToPx(3), dpToPx(3), dpToPx(3));
+                pick.setLayoutParams(pp);
+                r.addView(pick);
+
+                Button del = createSubMenuOption("✕", "#6B2E2E", v -> {
+                    deleteGifFromLibrary(f);
+                    showGifChooser(); // วาดรายการใหม่
+                });
+                LinearLayout.LayoutParams dp2 = new LinearLayout.LayoutParams(dpToPx(44), dpToPx(40));
+                dp2.setMargins(dpToPx(3), dpToPx(3), dpToPx(3), dpToPx(3));
+                del.setLayoutParams(dp2);
+                r.addView(del);
+                list.addView(r);
+            }
+            card.addView(sv, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(170)));
+
+            LinearLayout actions = cloudRow();
+            actions.setPadding(0, dpToPx(8), 0, 0);
+            actions.addView(createSubMenuOption(Lang.tr("CLOSE"), "#2E3447", v -> closeGifChooser()));
+            card.addView(actions);
+
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    dpToPx(340), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+            lp.gravity = Gravity.CENTER;
+            windowManager.addView(card, lp);
+            gifChooseView = card;
+            bringCursorToFront();
+        } catch (Exception e) {
+            Log.e("REST", "showGifChooser failed", e);
+        }
+    }
+
+    // ลบไฟล์ออกจากคลัง และถอดออกจากพรีเช็ตที่ใช้ไฟล์นั้นอยู่
+    private void deleteGifFromLibrary(java.io.File f) {
+        String path = f.getAbsolutePath();
+        try { f.delete(); } catch (Exception ignored) {}
+        SharedPreferences cp = getSharedPreferences("MynovoCore", MODE_PRIVATE);
+        SharedPreferences.Editor ed = cp.edit();
+        for (int i = 0; i < 3; i++) {
+            if (path.equals(cp.getString("rest_p" + i + "_gif", ""))) ed.putString("rest_p" + i + "_gif", "");
+        }
+        ed.apply();
+        if (path.equals(restGifPath)) restGifPath = null;
+        if (restRefreshUi != null) restRefreshUi.run();
+    }
+
     // ===== [REST] หน้าต่างตั้งค่าพักหน้าจอ =====
+    private TextView restLabel(String text) {
+        TextView tv = new TextView(ui());
+        tv.setText(text);
+        tv.setTextColor(Color.parseColor("#A0A5C0"));
+        tv.setTextSize(12f);
+        tv.setPadding(dpToPx(6), dpToPx(8), 0, dpToPx(2));
+        return tv;
+    }
+
     private void openRestSettings() {
         if (destroyed || windowManager == null) return;
         try {
@@ -3197,16 +3412,42 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
             LinearLayout card = new LinearLayout(ui());
             card.setOrientation(LinearLayout.VERTICAL);
-            card.setPadding(dpToPx(16), dpToPx(14), dpToPx(16), dpToPx(14));
+            card.setPadding(dpToPx(16), dpToPx(12), dpToPx(16), dpToPx(12));
             GradientDrawable bg = new GradientDrawable();
             bg.setColor(Color.parseColor("#151823"));
             bg.setCornerRadius(dpToPx(20));
             bg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
             card.setBackground(bg);
 
-            card.addView(createSettingsLabel(Lang.tr("ตั้งค่าพักหน้าจอ")));
-            card.addView(createSettingsLabel(Lang.tr("พักอัตโนมัติเมื่อไม่ได้แตะ (นาที)")));
+            // ----- หัวข้อ + พรีเช็ต 1/2/3 อยู่แถวเดียวกัน -----
+            LinearLayout head = cloudRow();
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            TextView title = restLabel(Lang.tr("ตั้งค่าพักหน้าจอ"));
+            title.setTextSize(14f);
+            title.setTextColor(Color.WHITE);
+            head.addView(title, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            final Button[] presetBtns = new Button[3];
+            for (int i = 0; i < 3; i++) {
+                final int slot = i;
+                presetBtns[i] = createSubMenuOption(Lang.tr("พรีเช็ต ") + (i + 1), "#2E3447", v -> {
+                    if (slot == restPreset) return;
+                    saveRestPreset();
+                    loadRestPreset(slot);
+                    saveRestPreset();
+                    if (restRefreshUi != null) restRefreshUi.run();
+                });
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dpToPx(78), dpToPx(36));
+                p.setMargins(dpToPx(3), 0, dpToPx(3), 0);
+                presetBtns[i].setLayoutParams(p);
+                presetBtns[i].setPadding(0, 0, 0, 0);
+                presetBtns[i].setTextSize(12f);
+                head.addView(presetBtns[i]);
+            }
+            card.addView(head);
 
+            // ----- เวลาพักอัตโนมัติ -----
+            card.addView(restLabel(Lang.tr("พักอัตโนมัติเมื่อไม่ได้แตะ (นาที)")));
             LinearLayout row = cloudRow();
             final Button[] opts = new Button[REST_CHOICES.length];
             for (int i = 0; i < REST_CHOICES.length; i++) {
@@ -3214,30 +3455,64 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 opts[i] = createSubMenuOption(min == 0 ? Lang.tr("ปิด") : String.valueOf(min),
                         "#2E3447", v -> {
                     restMinutes = min;
-                    getSharedPreferences("MynovoCore", MODE_PRIVATE).edit()
-                            .putInt("rest_minutes", min).apply();
+                    saveRestPreset();
                     for (int j = 0; j < opts.length; j++) {
                         styleModeButton(opts[j], REST_CHOICES[j] == restMinutes);
                     }
                 });
-                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dpToPx(44), 1f);
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dpToPx(40), 1f);
                 p.setMargins(dpToPx(3), 0, dpToPx(3), 0);
                 opts[i].setLayoutParams(p);
                 opts[i].setPadding(0, 0, 0, 0);
-                styleModeButton(opts[i], min == restMinutes);
                 row.addView(opts[i]);
             }
             card.addView(row);
 
+            // ----- ความเข้มของการหรี่ -----
+            final TextView dimLabel = restLabel("");
+            card.addView(dimLabel);
+            final SeekBar dimBar = new SeekBar(ui());
+            dimBar.setMax(100);
+            dimBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                    restDim = p;
+                    dimLabel.setText(Lang.tr("ความเข้มการหรี่จอ: ") + p + "%");
+                }
+                @Override public void onStartTrackingTouch(SeekBar sb) {}
+                @Override public void onStopTrackingTouch(SeekBar sb) { saveRestPreset(); }
+            });
+            card.addView(dimBar);
+
+            // ----- GIF -----
+            final TextView gifLabel = restLabel("");
+            card.addView(gifLabel);
+            LinearLayout gifRow = cloudRow();
+            Button btnPickGif = createSubMenuOption(Lang.tr("เลือก GIF"), "#44496B", v -> showGifChooser());
+            Button btnClearGif = createSubMenuOption(Lang.tr("ไม่ใช้ GIF"), "#2E3447", v -> {
+                restGifPath = null;
+                saveRestPreset();
+                if (restRefreshUi != null) restRefreshUi.run();
+            });
+            for (Button b : new Button[]{btnPickGif, btnClearGif}) {
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dpToPx(40), 1f);
+                p.setMargins(dpToPx(3), 0, dpToPx(3), 0);
+                b.setLayoutParams(p);
+                gifRow.addView(b);
+            }
+            card.addView(gifRow);
+
+            // ----- ปุ่มล่าง -----
             LinearLayout actions = cloudRow();
-            actions.setPadding(0, dpToPx(12), 0, 0);
+            actions.setPadding(0, dpToPx(10), 0, 0);
             actions.addView(createSubMenuOption(Lang.tr("พักจอตอนนี้"), "#44496B", v -> {
+                saveRestPreset();
                 closeRestSettings();
                 updateEditModeUI();
                 if (floatingView != null) floatingView.setVisibility(View.VISIBLE);
                 showRestScreen();
             }));
             actions.addView(createSubMenuOption(Lang.tr("CLOSE"), "#2E3447", v -> {
+                saveRestPreset();
                 closeRestSettings();
                 if (menuView != null) menuView.setVisibility(View.VISIBLE);
                 isMenuShown = true;
@@ -3245,8 +3520,19 @@ public class FloatingService extends Service implements MouseController.MouseEve
             }));
             card.addView(actions);
 
+            // อัปเดตทุกส่วนของหน้าตามพรีเช็ตปัจจุบัน
+            restRefreshUi = () -> {
+                for (int i = 0; i < 3; i++) styleModeButton(presetBtns[i], i == restPreset);
+                for (int j = 0; j < opts.length; j++) styleModeButton(opts[j], REST_CHOICES[j] == restMinutes);
+                dimBar.setProgress(restDim);
+                dimLabel.setText(Lang.tr("ความเข้มการหรี่จอ: ") + restDim + "%");
+                gifLabel.setText(Lang.tr("GIF พักจอ: ") + (restGifPath == null
+                        ? Lang.tr("ไม่มี (จอดำ)") : gifDisplayName(restGifPath)));
+            };
+            restRefreshUi.run();
+
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                    dpToPx(360), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
+                    dpToPx(400), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
             lp.gravity = Gravity.CENTER;
 
@@ -3260,6 +3546,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private void closeRestSettings() {
+        closeGifChooser();
+        restRefreshUi = null;
         removeViewSafely(restSetView);
         restSetView = null;
     }
@@ -3416,6 +3704,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (isViewTouched(restView, x, y)) targetUiView = restView;
             else if (isViewTouched(warningDialogView, x, y)) targetUiView = warningDialogView;
             else if (isViewTouched(floatingView, x, y)) targetUiView = floatingView;
+            else if (isViewTouched(gifChooseView, x, y)) targetUiView = gifChooseView;
             else if (isViewTouched(restSetView, x, y)) targetUiView = restSetView;
             else if (isViewTouched(recView, x, y)) targetUiView = recView; // [REC] window
             else if (isViewTouched(replayBarView, x, y)) targetUiView = replayBarView; // [REC] bottom bar
