@@ -39,6 +39,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.cardview.widget.CardView;
@@ -92,6 +94,14 @@ public class MainActivity extends AppCompatActivity {
 
     // ปุ่มใหม่ (รูป + ชื่อ) อยู่ถัดจากปุ่มเคอร์เซอร์ ใช้ res/drawable/ic_pen_extra.png
     private View cButton3;
+
+    // ตัวเปิดตัวเลือกไฟล์ของระบบ กรองเฉพาะ GIF (ปุ่มใหม่กดแล้วเรียกตัวนี้)
+    // ต้องประกาศเป็น field (ไม่ใช่ใน onCreate) เพราะต้อง register ก่อน Activity ถึง STARTED
+    private final ActivityResultLauncher<String> gifPickerLauncher =
+            registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
+                if (uri == null) return; // ผู้ใช้กดยกเลิก
+                onGifPicked(uri);
+            });
 
     // wizard Wireless activation (ใช้ WirelessAdbWizardManager ภายใน)
     private WirelessActivationDialog wirelessDialog;
@@ -1191,7 +1201,7 @@ public class MainActivity extends AppCompatActivity {
         btn3.addView(icon3);
 
         TextView label3 = new TextView(this);
-        label3.setText("ปุ่มใหม่"); // TODO: เปลี่ยนชื่อปุ่มตรงนี้
+        label3.setText("อัปโหลด GIF");
         label3.setTextColor(Color.WHITE);
         label3.setTextSize(10f);
         label3.setGravity(Gravity.CENTER);
@@ -1200,8 +1210,11 @@ public class MainActivity extends AppCompatActivity {
 
         btn3.setOnClickListener(v -> {
             hideCButton();
-            // TODO: ใส่ฟังก์ชันของปุ่มนี้ตรงนี้
-            Toast.makeText(MainActivity.this, "ปุ่มใหม่", Toast.LENGTH_SHORT).show();
+            try {
+                gifPickerLauncher.launch("image/gif");
+            } catch (Exception e) {
+                Toast.makeText(MainActivity.this, Lang.tr("Cannot open the file picker"), Toast.LENGTH_LONG).show();
+            }
         });
 
         cButton3 = btn3;
@@ -1210,6 +1223,52 @@ public class MainActivity extends AppCompatActivity {
         lp3.leftMargin = lp2.leftMargin + size + spacing;
         lp3.topMargin = lp.topMargin;
         content.addView(cButton3, lp3);
+    }
+
+    // เรียกเมื่อผู้ใช้เลือกไฟล์ GIF จากตัวเลือกไฟล์ของระบบเสร็จแล้ว
+    // คัดลอกไฟล์เก็บเข้า "คลัง GIF" ของแอป (filesDir/rest_gifs/) ยังไม่ผูกกับพรีเช็ตใด
+    // ไปเลือกให้แต่ละพรีเช็ตได้ที่ ตั้งค่าพักหน้าจอ > เลือก GIF (ในเกม)
+    private void onGifPicked(final Uri uri) {
+        new Thread(() -> {
+            // ตั้งชื่อไฟล์จากชื่อเดิมของ GIF (ตัดอักขระแปลกๆ ออก)
+            String base = "gif";
+            try (android.database.Cursor c = getContentResolver().query(
+                    uri, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                if (c != null && c.moveToFirst() && c.getString(0) != null) base = c.getString(0);
+            } catch (Exception ignored) {}
+            if (base.toLowerCase().endsWith(".gif")) base = base.substring(0, base.length() - 4);
+            base = base.replaceAll("[^A-Za-z0-9ก-๙_\\- ]", "_");
+            if (base.isEmpty()) base = "gif";
+            if (base.length() > 30) base = base.substring(0, 30);
+
+            java.io.File dir = new java.io.File(getFilesDir(), "rest_gifs");
+            dir.mkdirs();
+            java.io.File out = new java.io.File(dir, base + ".gif");
+            for (int i = 2; out.exists(); i++) out = new java.io.File(dir, base + "_" + i + ".gif");
+
+            boolean ok = false;
+            try (java.io.InputStream in = getContentResolver().openInputStream(uri);
+                 java.io.OutputStream os = new java.io.FileOutputStream(out)) {
+                if (in != null) {
+                    ok = true;
+                    byte[] buf = new byte[16 * 1024];
+                    long total = 0;
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        total += n;
+                        if (total > 20L * 1024 * 1024) { ok = false; break; } // จำกัด 20 MB
+                        os.write(buf, 0, n);
+                    }
+                }
+            } catch (Exception e) {
+                ok = false;
+            }
+            if (!ok) out.delete();
+            final boolean done = ok;
+            runOnUiThread(() -> Toast.makeText(this,
+                    done ? "อัปโหลด GIF สำเร็จ" : "อัปโหลดไม่สำเร็จ หรือไฟล์ใหญ่เกิน 20 MB",
+                    done ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show());
+        }).start();
     }
 
     // ===== Terminal: พิมพ์คำสั่ง shell เอง สั่งผ่าน Shizuku =====
