@@ -2501,7 +2501,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
             }, "RecStop").start();
             return;
         }
-        withCapture(() -> rec().startRecording());
+        withCapture(() -> {
+            rec().startRecording();
+            RecordBanner.show(FloatingService.this); // slide-in "Bluemousepro" banner
+        });
     }
 
     private void toggleReplay() {
