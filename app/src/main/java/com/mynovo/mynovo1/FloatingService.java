@@ -849,6 +849,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (destroyed || newDisplay == null) return;
         if (targetDisplay != null && targetDisplay.getDisplayId() == newDisplay.getDisplayId()) return;
 
+        hideRestScreen(); // [REST]
+        removeTouchWatcher();
+
         try {
             if (!targetPackage.isEmpty() && !batchLoading) savePresetToCloud();
             saveSettings();
@@ -1005,6 +1008,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     @Override
     public void onMouseLockedLeftDown() {
+        markActivity(); // [REST]
+        if (restView != null) { hideRestScreen(); return; }
         if (destroyed || isEditModeActive() || !isTargetInForeground || !isMouseMode) return;
 
         startRecoil(); // [RECOIL] fire held -> start pulling the view
@@ -1057,6 +1062,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // Extra mouse buttons: 60003 = middle, 60004 = side back, 60005 = side forward
     @Override
     public void onMouseExtraButton(int code, boolean down) {
+        markActivity(); // [REST]
+        if (restView != null) { hideRestScreen(); return; }
         dispatchMouseKey(code, down);
     }
 
@@ -1064,6 +1071,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // The wheel has no "release" event, so it is handled as a quick press + release.
     @Override
     public void onMouseScroll(float amount) {
+        markActivity(); // [REST]
+        if (restView != null) { hideRestScreen(); return; }
         if (destroyed || amount == 0f) return;
         final int code = amount > 0f ? KEY_WHEEL_UP : KEY_WHEEL_DOWN;
         if (isWaitingForKey && pendingMappingButton != null) {
@@ -1143,6 +1152,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     @Override
     public void onRightClick() {
+        markActivity(); // [REST]
+        if (restView != null) { hideRestScreen(); return; }
         if (destroyed) return;
         if (isWaitingForKey && pendingMappingButton != null) {
             assignMouseRightToPending();
@@ -3051,6 +3062,114 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
     }
 
+    // ===== [REST] พักหน้าจอ (จอดำ + หรี่ไฟ) เปิดเองเมื่อไม่มีการใช้งาน =====
+    private static final long REST_IDLE_MS = 2 * 60 * 1000; // เปลี่ยนเวลาตรงนี้
+    private View restView = null;
+    private long lastRestTap = 0;
+    private long lastActivityAt = android.os.SystemClock.uptimeMillis();
+    private View touchWatchView = null;
+    private WindowManager touchWatchWm = null;
+
+    private void markActivity() {
+        lastActivityAt = android.os.SystemClock.uptimeMillis();
+    }
+
+    // หน้าต่าง 1x1 px คอยรับ ACTION_OUTSIDE เพื่อรู้ว่ามีการแตะจอ
+    private void ensureTouchWatcher() {
+        if (destroyed || !overlayBuilt || windowManager == null) return;
+        if (touchWatchView != null && touchWatchWm == windowManager
+                && touchWatchView.getParent() != null) return;
+        removeTouchWatcher();
+        View v = new View(ui());
+        v.setOnTouchListener((view, ev) -> {
+            markActivity();
+            return false;
+        });
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                1, 1, overlayType(),
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.TOP | Gravity.START;
+        try {
+            windowManager.addView(v, lp);
+            touchWatchView = v;
+            touchWatchWm = windowManager;
+        } catch (Exception e) {
+            Log.w("REST", "touch watcher failed: " + e);
+        }
+    }
+
+    private void removeTouchWatcher() {
+        try {
+            if (touchWatchView != null && touchWatchView.getParent() != null && touchWatchWm != null) {
+                touchWatchWm.removeView(touchWatchView);
+            }
+        } catch (Exception ignored) {}
+        touchWatchView = null;
+        touchWatchWm = null;
+    }
+
+    private void checkIdleRest() {
+        ensureTouchWatcher();
+        // ไม่นับเวลาตอนอยู่นอกเกม เปิดเมนู หรือกำลังพิมพ์
+        if (!isTargetInForeground || isEditModeActive() || isTypingMode) {
+            markActivity();
+            return;
+        }
+        if (restView == null
+                && android.os.SystemClock.uptimeMillis() - lastActivityAt >= REST_IDLE_MS) {
+            showRestScreen();
+        }
+    }
+
+    private void showRestScreen() {
+        if (destroyed || windowManager == null || restView != null) return;
+        stopRecoil();
+        stopAllRapidTaps();
+        releaseAllTapHolds();
+        if (dPadController != null) dPadController.release();
+        if (mouseController != null && mouseController.isMouseActive()) toggleMouseLock();
+
+        View v = new View(ui());
+        v.setBackgroundColor(Color.BLACK);
+        v.setOnClickListener(x -> { // แตะ 2 ครั้งเพื่อปลุก
+            long now = android.os.SystemClock.uptimeMillis();
+            if (now - lastRestTap < DOUBLE_CLICK_TIME_DELTA) hideRestScreen();
+            lastRestTap = now;
+        });
+
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT, overlayType(),
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                        | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+                PixelFormat.OPAQUE);
+        lp.screenBrightness = 0.01f;
+        if (Build.VERSION.SDK_INT >= 28) {
+            lp.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        }
+        if (Build.VERSION.SDK_INT >= 30) lp.setFitInsetsTypes(0);
+
+        try {
+            windowManager.addView(v, lp);
+            restView = v;
+            bringCursorToFront();
+        } catch (Exception e) {
+            Log.e("REST", "showRestScreen failed", e);
+        }
+    }
+
+    private void hideRestScreen() {
+        removeViewSafely(restView);
+        restView = null;
+        markActivity();
+    }
+
     private void createMenuWindow() {
         try {
             LinearLayout menuLayout = new LinearLayout(ui()) {
@@ -3113,6 +3232,16 @@ public class FloatingService extends Service implements MouseController.MouseEve
             rowLayout.addView(createMenuImageButton(getDrawableId("btn_gear2", R.drawable.btn_b), v -> {
                 replayBarOpen = !replayBarOpen;
                 syncButtonsVisibility();
+            }));
+
+            // [REST] ปุ่มพักจอทันที
+            rowLayout.addView(createMenuImageButton(
+                    getDrawableId("btn_rest", android.R.drawable.ic_lock_power_off), v -> {
+                closeSubWindows();
+                menuView.setVisibility(View.GONE);
+                if (floatingView != null) floatingView.setVisibility(View.VISIBLE);
+                updateEditModeUI();
+                showRestScreen();
             }));
 
             menuLayout.addView(rowLayout);
@@ -3196,10 +3325,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private boolean dispatchTouchToUi(float x, float y, int action) {
+        markActivity(); // [REST]
         if (action == MotionEvent.ACTION_DOWN) {
             targetUiView = null;
             targetUiDownTime = android.os.SystemClock.uptimeMillis();
-            if (isViewTouched(warningDialogView, x, y)) targetUiView = warningDialogView;
+            if (isViewTouched(restView, x, y)) targetUiView = restView;
+            else if (isViewTouched(warningDialogView, x, y)) targetUiView = warningDialogView;
             else if (isViewTouched(floatingView, x, y)) targetUiView = floatingView;
             else if (isViewTouched(recView, x, y)) targetUiView = recView; // [REC] window
             else if (isViewTouched(replayBarView, x, y)) targetUiView = replayBarView; // [REC] bottom bar
@@ -3668,6 +3799,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     public boolean handleKey(KeyEvent event) {
         if (destroyed) return false;
+
+        // [REST] ปุ่มคีย์บอร์ดนับเป็นการใช้งาน และปลุกจอ
+        markActivity();
+        if (restView != null) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) hideRestScreen();
+            return true;
+        }
 
         // [ESC fix] some devices/ROMs (e.g. Samsung/DeX) convert the real keyboard's ESC into KEYCODE_BACK
         // but the scancode is still 1 -> convert it back to ESC so an ESC button can be assigned
@@ -6341,6 +6479,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             handler.post(this::bringLogoToFront);
         } else {
             stopRecoil(); // [RECOIL] left the game
+            hideRestScreen(); // [REST]
             if (dPadController != null) dPadController.release();
             stopAllRapidTaps();
             TouchSimulator.releaseTouch();
@@ -6379,6 +6518,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (!isEditModeActive()) enforceCursorModeGuard();
                 // [LOGO FIX] logo watchdog: re-attach / re-show the logo if it went missing
                 ensureLogoVisible();
+                checkIdleRest(); // [REST]
                 // [REC] create / re-create the bottom replay bar (also follows the overlay to another display)
                 ensureReplayBar();
                 // [KB] a grab is wanted but InputServer is not connected yet (e.g. activate.sh run later) -> try reconnecting
@@ -6567,6 +6707,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     @Override
     public void onDestroy() {
+        hideRestScreen(); // [REST]
+        removeTouchWatcher();
         destroyed = true;
         blockMetaKey = false;
         pickerOpen = false;
