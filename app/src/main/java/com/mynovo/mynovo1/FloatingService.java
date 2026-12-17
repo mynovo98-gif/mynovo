@@ -3176,6 +3176,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
         v.addView(dimLayer, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
+        // [REST INFO] เวลา + แถบแบตเตอรี่ ล่างกลาง (อยู่เหนือชั้นหรี่ จึงมองเห็นเสมอ)
+        v.addView(buildRestInfoPanel());
+
         v.setOnClickListener(x -> { // แตะ 2 ครั้งเพื่อปลุก
             long now = android.os.SystemClock.uptimeMillis();
             if (now - lastRestTap < DOUBLE_CLICK_TIME_DELTA) hideRestScreen();
@@ -3208,7 +3211,101 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
     }
 
+    // ===== [REST INFO] เวลา + แถบแบตเตอรี่ บนหน้าจอพัก =====
+    private Runnable restInfoTick = null;
+
+    private void stopRestInfo() {
+        if (restInfoTick != null) handler.removeCallbacks(restInfoTick);
+        restInfoTick = null;
+    }
+
+    private View buildRestInfoPanel() {
+        final LinearLayout panel = new LinearLayout(ui());
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setGravity(Gravity.CENTER_HORIZONTAL);
+
+        final TextView tvTime = new TextView(ui());
+        tvTime.setTextColor(Color.parseColor("#CCFFFFFF"));
+        tvTime.setTextSize(30f);
+        tvTime.setTypeface(null, android.graphics.Typeface.BOLD);
+        tvTime.setShadowLayer(8f, 0f, 0f, Color.BLACK);
+        tvTime.setGravity(Gravity.CENTER);
+        panel.addView(tvTime);
+
+        LinearLayout batRow = new LinearLayout(ui());
+        batRow.setOrientation(LinearLayout.HORIZONTAL);
+        batRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams brp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        brp.topMargin = dpToPx(6);
+        batRow.setLayoutParams(brp);
+
+        // แถบแบต: พื้นหลังเทาเข้ม + แท่งสีตามระดับ
+        final FrameLayout barBox = new FrameLayout(ui());
+        GradientDrawable barBg = new GradientDrawable();
+        barBg.setColor(Color.parseColor("#55FFFFFF"));
+        barBg.setCornerRadius(dpToPx(4));
+        barBox.setBackground(barBg);
+        barBox.setLayoutParams(new LinearLayout.LayoutParams(dpToPx(120), dpToPx(8)));
+        final View barFill = new View(ui());
+        barBox.addView(barFill, new FrameLayout.LayoutParams(0, FrameLayout.LayoutParams.MATCH_PARENT));
+        batRow.addView(barBox);
+
+        final TextView tvBat = new TextView(ui());
+        tvBat.setTextColor(Color.parseColor("#CCFFFFFF"));
+        tvBat.setTextSize(14f);
+        tvBat.setTypeface(null, android.graphics.Typeface.BOLD);
+        tvBat.setShadowLayer(6f, 0f, 0f, Color.BLACK);
+        tvBat.setPadding(dpToPx(8), 0, 0, 0);
+        batRow.addView(tvBat);
+        panel.addView(batRow);
+
+        restInfoTick = new Runnable() {
+            @Override public void run() {
+                if (destroyed || restView == null) return;
+                try {
+                    tvTime.setText(new java.text.SimpleDateFormat("HH:mm", java.util.Locale.US)
+                            .format(new java.util.Date()));
+                    Intent b = registerReceiver(null,
+                            new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                    if (b != null) {
+                        int level = b.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1);
+                        int scale = b.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100);
+                        int status = b.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1);
+                        boolean charging = status == android.os.BatteryManager.BATTERY_STATUS_CHARGING
+                                || status == android.os.BatteryManager.BATTERY_STATUS_FULL;
+                        int pct = (level >= 0 && scale > 0) ? Math.round(level * 100f / scale) : 0;
+                        pct = Math.max(0, Math.min(100, pct));
+                        tvBat.setText((charging ? "⚡ " : "") + pct + "%");
+                        int color = charging ? Color.parseColor("#50FA7B")
+                                : pct <= 20 ? Color.parseColor("#FF5555")
+                                : Color.parseColor("#8BE9FD");
+                        GradientDrawable fg = new GradientDrawable();
+                        fg.setColor(color);
+                        fg.setCornerRadius(dpToPx(4));
+                        barFill.setBackground(fg);
+                        FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) barFill.getLayoutParams();
+                        flp.width = Math.round(dpToPx(120) * pct / 100f);
+                        barFill.setLayoutParams(flp);
+                    }
+                } catch (Throwable t) {
+                    Log.w("REST", "info tick failed: " + t);
+                }
+                handler.postDelayed(this, 5000);
+            }
+        };
+        handler.post(restInfoTick);
+
+        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        plp.bottomMargin = dpToPx(40);
+        panel.setLayoutParams(plp);
+        return panel;
+    }
+
     private void hideRestScreen() {
+        stopRestInfo();
         stopRestGif();
         removeViewSafely(restView);
         restView = null;
