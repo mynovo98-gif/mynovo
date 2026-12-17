@@ -3157,7 +3157,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (mouseController != null && mouseController.isMouseActive()) toggleMouseLock();
 
         FrameLayout v = new FrameLayout(ui());
-        v.setBackgroundColor(Color.BLACK);
+        v.setBackgroundColor(Color.TRANSPARENT); // see-through: darkness is controlled by restDim only
 
         // [REST GIF] แสดง GIF ถ้าพรีเช็ตนี้มีไฟล์
         if (restGifPath != null) {
@@ -3192,7 +3192,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                         | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                         | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
-                PixelFormat.OPAQUE);
+                PixelFormat.TRANSLUCENT);
         // ความสว่างจริงของจอ ตามความเข้มที่ตั้ง (ต่ำสุด 0.01 เหมือนเดิม)
         lp.screenBrightness = Math.max(0.01f, 1f - (restDim / 100f) * 0.99f);
         if (Build.VERSION.SDK_INT >= 28) {
@@ -3276,7 +3276,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                                 || status == android.os.BatteryManager.BATTERY_STATUS_FULL;
                         int pct = (level >= 0 && scale > 0) ? Math.round(level * 100f / scale) : 0;
                         pct = Math.max(0, Math.min(100, pct));
-                        tvBat.setText((charging ? "⚡ " : "") + pct + "%");
+                        tvBat.setText(pct + "%");
                         int color = charging ? Color.parseColor("#50FA7B")
                                 : pct <= 20 ? Color.parseColor("#FF5555")
                                 : Color.parseColor("#8BE9FD");
@@ -3449,7 +3449,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 pick.setLayoutParams(pp);
                 r.addView(pick);
 
-                Button del = createSubMenuOption("✕", "#6B2E2E", v -> {
+                Button del = createSubMenuOption("X", "#6B2E2E", v -> {
                     deleteGifFromLibrary(f);
                     showGifChooser(); // วาดรายการใหม่
                 });
