@@ -847,9 +847,17 @@ public class FloatingService extends Service implements MouseController.MouseEve
         handler.postDelayed(pendingDisplaySwitch, DISPLAY_SWITCH_DEBOUNCE_MS);
     }
 
+    // [NO-BLINK] never rebuild the whole overlay (logo included) more than once every REBUILD_COOLDOWN_MS.
+    // A skipped call is not lost: checkAppRunnable calls scheduleDisplayReevaluation() again while the display still differs.
+    private long lastRebuildAt = 0;
+    private static final long REBUILD_COOLDOWN_MS = 5000;
+
     private void rebuildOverlayForDisplay(android.view.Display newDisplay) {
         if (destroyed || newDisplay == null) return;
         if (targetDisplay != null && targetDisplay.getDisplayId() == newDisplay.getDisplayId()) return;
+        long nowRb = android.os.SystemClock.uptimeMillis();
+        if (lastRebuildAt != 0 && nowRb - lastRebuildAt < REBUILD_COOLDOWN_MS) return;
+        lastRebuildAt = nowRb;
 
         hideRestScreen(); // [REST]
         removeTouchWatcher();
@@ -2906,23 +2914,31 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private long lastLogoRaiseAt = 0;
     private static final long LOGO_RAISE_MIN_GAP_MS = 30000;
 
+    // [NO-BLINK] The logo is no longer removed and re-added on every call (that made it blink and, on Free Fire,
+    // eventually disappear). If it is already attached we only make sure it is visible; it is added again ONLY
+    // when it is really detached, and a failed addView is retried a few times instead of being given up on.
+    private int logoAddRetry = 0;
     private void bringLogoToFront() {
         if (destroyed || floatingView == null || floatingParams == null || windowManager == null) return;
         if (logoTouching) return;
         try {
-            if (floatingView.getParent() != null) windowManager.removeViewImmediate(floatingView);
-        } catch (Exception ignored) {}
-        try {
-            windowManager.addView(floatingView, floatingParams);
+            if (floatingView.getParent() == null) {
+                windowManager.addView(floatingView, floatingParams);
+                logoAddRetry = 0;
+                bringCursorToFront();
+            }
         } catch (Exception e) {
             Log.w("OVERLAY", "bringLogoToFront addView failed: " + e);
+            if (logoAddRetry < 6 && handler != null) {
+                logoAddRetry++;
+                handler.postDelayed(this::bringLogoToFront, 700);
+            }
         }
         try {
-            if (!isEditModeActive() && floatingView.getVisibility() != View.VISIBLE) {
+            if (!isEditModeActive() && !logoHiddenByUser && floatingView.getVisibility() != View.VISIBLE) {
                 floatingView.setVisibility(View.VISIBLE);
             }
         } catch (Exception ignored) {}
-        bringCursorToFront();
     }
 
     // [LOGO FIX] Watchdog (called from focusGuardRunnable): if the logo was removed by the system, or left hidden
@@ -2939,7 +2955,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 Log.w("OVERLAY", "logo was detached, re-attached");
                 bringCursorToFront();
             }
-            if (!isEditModeActive() && floatingView.getVisibility() != View.VISIBLE) {
+            if (!isEditModeActive() && !logoHiddenByUser && floatingView.getVisibility() != View.VISIBLE) {
                 floatingView.setVisibility(View.VISIBLE);
             }
         } catch (Exception e) {
