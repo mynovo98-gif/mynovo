@@ -90,6 +90,9 @@ public class MainActivity extends AppCompatActivity {
     // ปุ่มรูปเคอร์เซอร์ (res/drawable/btn_click.png) ที่เด้งขึ้นมาข้างๆ ปุ่มปากกา
     private ImageView cButton2;
 
+    // ปุ่มใหม่ (รูป + ชื่อ) อยู่ถัดจากปุ่มเคอร์เซอร์ ใช้ res/drawable/ic_pen_extra.png
+    private View cButton3;
+
     // wizard Wireless activation (ใช้ WirelessAdbWizardManager ภายใน)
     private WirelessActivationDialog wirelessDialog;
 
@@ -1116,6 +1119,9 @@ public class MainActivity extends AppCompatActivity {
         if (cButton2 != null && cButton2.getParent() instanceof ViewGroup) {
             ((ViewGroup) cButton2.getParent()).removeView(cButton2);
         }
+        if (cButton3 != null && cButton3.getParent() instanceof ViewGroup) {
+            ((ViewGroup) cButton3.getParent()).removeView(cButton3);
+        }
     }
 
     private void showCButton(View pen) {
@@ -1169,6 +1175,41 @@ public class MainActivity extends AppCompatActivity {
         lp2.leftMargin = lp.leftMargin + size + spacing;
         lp2.topMargin = lp.topMargin;
         content.addView(cButton2, lp2);
+
+        // ปุ่มใหม่ (รูป + ชื่อ) อยู่ถัดจากปุ่มเคอร์เซอร์
+        // TODO: วางไฟล์ไอคอนที่แนบมาไว้ที่ res/drawable/ic_pen_extra.png (หรือ .webp) ในโปรเจกต์
+        LinearLayout btn3 = new LinearLayout(this);
+        btn3.setOrientation(LinearLayout.VERTICAL);
+        btn3.setGravity(Gravity.CENTER_HORIZONTAL);
+        btn3.setClickable(true);
+        btn3.setElevation(24 * d);
+
+        ImageView icon3 = new ImageView(this);
+        icon3.setImageResource(R.drawable.ic_pen_extra);
+        icon3.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        icon3.setLayoutParams(new LinearLayout.LayoutParams(size, size));
+        btn3.addView(icon3);
+
+        TextView label3 = new TextView(this);
+        label3.setText("ปุ่มใหม่"); // TODO: เปลี่ยนชื่อปุ่มตรงนี้
+        label3.setTextColor(Color.WHITE);
+        label3.setTextSize(10f);
+        label3.setGravity(Gravity.CENTER);
+        label3.setPadding(0, Math.round(2 * d), 0, 0);
+        btn3.addView(label3);
+
+        btn3.setOnClickListener(v -> {
+            hideCButton();
+            // TODO: ใส่ฟังก์ชันของปุ่มนี้ตรงนี้
+            Toast.makeText(MainActivity.this, "ปุ่มใหม่", Toast.LENGTH_SHORT).show();
+        });
+
+        cButton3 = btn3;
+        FrameLayout.LayoutParams lp3 = new FrameLayout.LayoutParams(
+                size, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
+        lp3.leftMargin = lp2.leftMargin + size + spacing;
+        lp3.topMargin = lp.topMargin;
+        content.addView(cButton3, lp3);
     }
 
     // ===== Terminal: พิมพ์คำสั่ง shell เอง สั่งผ่าน Shizuku =====
