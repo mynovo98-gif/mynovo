@@ -1368,6 +1368,21 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private void checkFirstTimeLaunch() {
+        try {
+            SharedPreferences prefs = getSharedPreferences("MynovoSettings", MODE_PRIVATE);
+            boolean isFirstTime = prefs.getBoolean("is_first_launch", true);
+
+            if (isFirstTime) {
+                handler.postDelayed(() -> {
+                    if (destroyed) return;
+                    showWarningDialog(
+                        Lang.tr("Welcome to Blue Mouse Pro!"),
+                        Lang.tr("For the app to work at full performance:\n\n1. Set battery usage to 'Unrestricted'\n2. Make sure Shizuku permission is granted"),
+                        () -> prefs.edit().putBoolean("is_first_launch", false).apply()
+                    );
+                }, 1500);
+            }
+        } catch (Exception e) {}
     }
 
     // [fix buttons not tappable] This full-screen window used to stay attached with alpha 0.3 even while hidden.
@@ -1872,17 +1887,17 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // [fix: buttons not appearing together] Work out the visibility every button should have, then apply it to
     // ALL buttons in one tight pass on the main thread, so they show/hide in the same frame.
     //   not in the game -> GONE, hidden by hotkey -> INVISIBLE, otherwise VISIBLE
-    private boolean buttonsSoftHidden = false;
-
     private void syncButtonsVisibility() {
-        // hide/show by the hotkey changes only the alpha: the windows stay VISIBLE, so the system does not
-        // have to lay them out again one by one and all buttons change together
-        final int want = isTargetInForeground ? View.VISIBLE : View.GONE;
-        buttonsSoftHidden = buttonsHidden && !isEditModeActive() && toggleBtnsKeyId != -1;
+        int want;
+        if (!isTargetInForeground) {
+            want = View.GONE;
+        } else if (buttonsHidden && !isEditModeActive() && toggleBtnsKeyId != -1) {
+            want = View.INVISIBLE;
+        } else {
+            want = View.VISIBLE;
+        }
         for (View b : mappingButtons) {
             if (b == null) continue;
-            Float own = buttonAlphaMap.get(b);
-            b.setAlpha(buttonsSoftHidden ? 0f : (own != null ? own : globalBtnAlpha));
             if (b.getVisibility() != want) b.setVisibility(want);
         }
         // [REC] the bottom replay bar follows the same rule as the buttons
@@ -2944,7 +2959,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     // [DEBUG TOAST] Shows what the logo code is doing as an on-screen toast (toasts are still visible over Free Fire),
     // so it can be diagnosed without adb. Set LOGO_DEBUG = false to switch it off.
-    private static final boolean LOGO_DEBUG = false;
+    private static final boolean LOGO_DEBUG = true;
     private Toast dbgToast = null;
     private int logoAddCount = 0;
 
@@ -3256,7 +3271,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void checkIdleRest() {
         ensureTouchWatcher();
-        updateTapDots();
         // ไม่นับเวลาตอนอยู่นอกเกม เปิดเมนู หรือกำลังพิมพ์
         if (!isTargetInForeground || isEditModeActive() || isTypingMode) {
             markActivity();
@@ -3945,7 +3959,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private boolean isButtonHit(View container, float x, float y) {
-        if (container == null || buttonsSoftHidden || container.getVisibility() != View.VISIBLE) return false;
+        if (container == null || container.getVisibility() != View.VISIBLE) return false;
         View close = container.findViewWithTag("BTN_CLOSE");
         if (close != null && isViewTouched(close, x, y)) return true;
         TextView tv = buttonTextViewMap.get(container);
@@ -5305,129 +5319,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
     }
 
-    // ===== [SHOW TAPS] dots at the positions the app is touching =====
-    private TapDotsView tapDotsView = null;
-    private WindowManager tapDotsWm = null;
-
-    private boolean showTapsEnabled() {
-        return getSharedPreferences("MynovoSettings", MODE_PRIVATE).getBoolean("show_taps", false);
-    }
-
-    private void updateTapDots() {
-        if (destroyed || !overlayBuilt || windowManager == null || !showTapsEnabled()) {
-            removeTapDots();
-            return;
-        }
-        if (tapDotsView != null && tapDotsWm == windowManager && tapDotsView.getParent() != null) return;
-        removeTapDots();
-        TapDotsView v = new TapDotsView(ui(), dpToPx(14));
-        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.MATCH_PARENT, overlayType(),
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                PixelFormat.TRANSLUCENT);
-        lp.gravity = Gravity.TOP | Gravity.START;
-        lp.alpha = 0.7f; // above 0.8 Android 12+ blocks touches passing through
-        if (Build.VERSION.SDK_INT >= 28) {
-            lp.layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
-        }
-        if (Build.VERSION.SDK_INT >= 30) lp.setFitInsetsTypes(0);
-        try {
-            windowManager.addView(v, lp);
-            tapDotsView = v;
-            tapDotsWm = windowManager;
-            TouchSimulator.setTouchListener(v);
-        } catch (Exception e) {
-            Log.w("TAPS", "add dots failed: " + e);
-        }
-    }
-
-    private void removeTapDots() {
-        if (tapDotsView == null) return;
-        TouchSimulator.setTouchListener(null);
-        try { tapDotsWm.removeView(tapDotsView); } catch (Exception ignored) {}
-        tapDotsView = null;
-        tapDotsWm = null;
-    }
-
-    private static class TapDotsView extends View implements TouchSimulator.TouchListener {
-        private static final long LINGER_MS = 150; // keeps very short taps visible
-        private final android.graphics.Paint paint =
-                new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        // pointer id -> {x, y, release time (0 = still down)}
-        private final HashMap<Integer, float[]> dots = new HashMap<>();
-        private final HashMap<Integer, Long> released = new HashMap<>();
-        private final float radius;
-
-        TapDotsView(Context c, float radius) {
-            super(c);
-            this.radius = radius;
-            paint.setColor(Color.WHITE);
-        }
-
-        @Override public void onTouches(int[] ids, float[] xs, float[] ys) {
-            long now = android.os.SystemClock.uptimeMillis();
-            synchronized (dots) {
-                for (Integer id : dots.keySet()) {
-                    if (!released.containsKey(id)) released.put(id, now);
-                }
-                for (int i = 0; i < ids.length; i++) {
-                    dots.put(ids[i], new float[]{xs[i], ys[i]});
-                    released.remove(ids[i]);
-                }
-            }
-            postInvalidate();
-        }
-
-        @Override protected void onDraw(android.graphics.Canvas canvas) {
-            long now = android.os.SystemClock.uptimeMillis();
-            boolean fading = false;
-            int[] origin = new int[2];
-            getLocationOnScreen(origin);
-            synchronized (dots) {
-                java.util.Iterator<Map.Entry<Integer, float[]>> it = dots.entrySet().iterator();
-                while (it.hasNext()) {
-                    Map.Entry<Integer, float[]> e = it.next();
-                    Long up = released.get(e.getKey());
-                    if (up != null) {
-                        if (now - up >= LINGER_MS) {
-                            released.remove(e.getKey());
-                            it.remove();
-                            continue;
-                        }
-                        fading = true;
-                    }
-                    canvas.drawCircle(e.getValue()[0] - origin[0], e.getValue()[1] - origin[1], radius, paint);
-                }
-            }
-            if (fading) postInvalidateDelayed(30);
-        }
-    }
-
-    // toggle = false: only read the current state and show it on the button
-    private void updatePointerLocation(final Button b, final boolean toggle) {
-        b.setEnabled(false);
-        new Thread(() -> {
-            String cur = runShizukuShell("settings get system pointer_location");
-            boolean on = cur != null && "1".equals(cur.trim());
-            if (toggle) {
-                runShizukuShell("settings put system pointer_location " + (on ? 0 : 1));
-                cur = runShizukuShell("settings get system pointer_location");
-                on = cur != null && "1".equals(cur.trim());
-            }
-            final boolean state = on;
-            handler.post(() -> {
-                b.setText(state ? "เปิดอยู่ (แตะเพื่อปิด)" : "ปิดอยู่ (แตะเพื่อเปิด)");
-                styleModeButton(b, state);
-                b.setEnabled(true);
-            });
-        }).start();
-    }
-
     private void createIconSettingsWindow() {
         try {
             final LinearLayout outer = new LinearLayout(ui());
@@ -5614,30 +5505,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             btnFpsToggleRef.setLayoutParams(new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(44)));
             layout.addView(btnFpsToggleRef);
-
-            // pointer location (same system option as in Developer options), switched through Shizuku
-            layout.addView(createSettingsLabel("ตำแหน่งตัวชี้"));
-            final Button btnPointer = createSubMenuOption("...", "#2E3447", null);
-            btnPointer.setLayoutParams(new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(44)));
-            btnPointer.setOnClickListener(v -> updatePointerLocation(btnPointer, true));
-            layout.addView(btnPointer);
-            updatePointerLocation(btnPointer, false);
-
-            layout.addView(createSettingsLabel("แสดงการแตะ"));
-            final Button btnTaps = createSubMenuOption(
-                    showTapsEnabled() ? "เปิดอยู่ (แตะเพื่อปิด)" : "ปิดอยู่ (แตะเพื่อเปิด)", "#2E3447", null);
-            btnTaps.setLayoutParams(new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(44)));
-            styleModeButton(btnTaps, showTapsEnabled());
-            btnTaps.setOnClickListener(v -> {
-                boolean on = !showTapsEnabled();
-                getSharedPreferences("MynovoSettings", MODE_PRIVATE).edit().putBoolean("show_taps", on).apply();
-                btnTaps.setText(on ? "เปิดอยู่ (แตะเพื่อปิด)" : "ปิดอยู่ (แตะเพื่อเปิด)");
-                styleModeButton(btnTaps, on);
-                updateTapDots();
-            });
-            layout.addView(btnTaps);
 
             // Choose FPS (lock screen refresh rate) 60 / 90 / 120
             layout.addView(createSettingsLabel(Lang.tr("Choose FPS (lock screen refresh rate)")));
@@ -6739,8 +6606,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             mappingButtons.add(mapBtnContainer);
             // [fix: buttons not appearing together] while a whole preset is loading, keep each new button hidden;
             // loadPresetFromCloud() reveals all of them in a single pass afterwards.
-            if (batchLoading) mapBtnContainer.setAlpha(0f);
-            if (!isTargetInForeground) mapBtnContainer.setVisibility(View.GONE);
+            if (batchLoading) mapBtnContainer.setVisibility(View.INVISIBLE);
+            else if (!isTargetInForeground) mapBtnContainer.setVisibility(View.GONE);
 
             if ("FIRE".equals(type) && savedKey == -1) {
                 savedKey = makeKeyId(60001, 0);
@@ -7129,7 +6996,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 batchLoading = false;
             }
             // [fix: buttons not appearing together] reveal every loaded button at once
-            handler.postDelayed(() -> { if (!destroyed) syncButtonsVisibility(); }, 350);
+            syncButtonsVisibility();
             // [LOGO FIX] the buttons that were just added sit above the logo in the window stack:
             // put the logo back on top (the cursor is raised again inside bringLogoToFront)
             bringLogoToFront();
@@ -7477,7 +7344,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 && targetPackage.equals(usage)
                 && now - usageChangedAt > 3000
                 && displayConfirmed;
-        long shizukuInterval = stableOnTarget ? 10000 : 1000; // dumpsys is heavy, run it rarely in game
+        long shizukuInterval = stableOnTarget ? 2500 : 1000;
 
         if (!shizukuBusy && now - lastShizukuCheck >= shizukuInterval) {
             lastShizukuCheck = now;
@@ -7536,7 +7403,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     @Override
     public void onDestroy() {
-        removeTapDots();
         if (LOGO_DEBUG) {
             try { Toast.makeText(getApplicationContext(), "[LOGO] service STOPPED", Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
         }
