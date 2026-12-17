@@ -15,8 +15,30 @@ import java.util.Set;
 
 public class KeyBlockService extends AccessibilityService {
 
+    // The connected service instance. FloatingService uses it to attach the logo as an accessibility overlay
+    // window, which games cannot hide the way they can hide normal overlay windows.
+    public static volatile KeyBlockService instance;
+
     private String lastPkg = "";
     private long lastAutoStart = 0;
+
+    @Override
+    protected void onServiceConnected() {
+        super.onServiceConnected();
+        instance = this;
+    }
+
+    @Override
+    public boolean onUnbind(Intent intent) {
+        if (instance == this) instance = null;
+        return super.onUnbind(intent);
+    }
+
+    @Override
+    public void onDestroy() {
+        if (instance == this) instance = null;
+        super.onDestroy();
+    }
 
     @Override
     protected boolean onKeyEvent(KeyEvent event) {

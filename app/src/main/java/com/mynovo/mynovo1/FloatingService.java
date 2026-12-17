@@ -2918,12 +2918,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // eventually disappear). If it is already attached we only make sure it is visible; it is added again ONLY
     // when it is really detached, and a failed addView is retried a few times instead of being given up on.
     private int logoAddRetry = 0;
+    private static final boolean LOGO_HALF_HIDDEN = false;
     private void bringLogoToFront() {
         if (destroyed || floatingView == null || floatingParams == null || windowManager == null) return;
         if (logoTouching) return;
         try {
             if (floatingView.getParent() == null) {
-                windowManager.addView(floatingView, floatingParams);
+                addLogoView();
                 logoAddRetry = 0;
                 bringCursorToFront();
             }
@@ -2941,6 +2942,65 @@ public class FloatingService extends Service implements MouseController.MouseEve
         } catch (Exception ignored) {}
     }
 
+    // [A11Y LOGO] Some games hide normal overlay windows while they have focus. Windows of type
+    // TYPE_ACCESSIBILITY_OVERLAY (added through the accessibility service this app already enables) are not hidden that way.
+    // The logo is attached through KeyBlockService when it is available (phone screen only) and falls back to the normal
+    // overlay otherwise. Only addView needs the matching WindowManager; update/remove work with any WindowManager.
+    private boolean logoOnA11y = false;
+    private boolean logoMigrationTried = false;
+
+    private android.accessibilityservice.AccessibilityService findA11yService() {
+        return KeyBlockService.instance;
+    }
+
+    // Attaches the logo: accessibility overlay first, normal overlay as the fallback. Throws if both fail.
+    private void addLogoView() throws Exception {
+        if (!onExternalDisplay() && Build.VERSION.SDK_INT >= 22) {
+            android.accessibilityservice.AccessibilityService svc = findA11yService();
+            if (svc != null) {
+                try {
+                    WindowManager awm = (WindowManager) svc.getSystemService(WINDOW_SERVICE);
+                    floatingParams.type = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY;
+                    awm.addView(floatingView, floatingParams);
+                    logoOnA11y = true;
+                    Log.i("LOGO", "attached as accessibility overlay");
+                    return;
+                } catch (Throwable t) {
+                    Log.w("LOGO", "accessibility overlay failed, using normal overlay: " + t);
+                }
+            }
+        }
+        floatingParams.type = overlayType();
+        logoOnA11y = false;
+        windowManager.addView(floatingView, floatingParams);
+    }
+
+    // [DIAG] Logs the logo window state (tag LOGO) only when it changes. If the log says shown=true / attached=true
+    // while nothing is visible on screen, the system or the game is hiding the window, not this app.
+    private String lastLogoState = "";
+    private void logLogoState() {
+        try {
+            View v = floatingView;
+            int[] loc = new int[2];
+            if (v != null) v.getLocationOnScreen(loc);
+            String st = "attached=" + (v != null && v.getParent() != null)
+                    + " shown=" + (v != null && v.isShown())
+                    + " vis=" + (v == null ? -1 : v.getVisibility())
+                    + " alpha=" + (v == null ? -1 : v.getAlpha())
+                    + " winVis=" + (v == null ? -1 : v.getWindowVisibility())
+                    + " size=" + (v == null ? 0 : v.getWidth()) + "x" + (v == null ? 0 : v.getHeight())
+                    + " pos=" + loc[0] + "," + loc[1]
+                    + " fg=" + isTargetInForeground
+                    + " hiddenByUser=" + logoHiddenByUser
+                    + " edit=" + isEditModeActive()
+                    + " display=" + (targetDisplay == null ? -1 : targetDisplay.getDisplayId());
+            if (!st.equals(lastLogoState)) {
+                lastLogoState = st;
+                Log.i("LOGO", st);
+            }
+        } catch (Throwable ignored) {}
+    }
+
     // [LOGO FIX] Watchdog (called from focusGuardRunnable): if the logo was removed by the system, or left hidden
     // while no menu is open, bring it back. Without this the logo could stay gone until the service was restarted.
     private void ensureLogoVisible() {
@@ -2949,10 +3009,17 @@ public class FloatingService extends Service implements MouseController.MouseEve
         long now = android.os.SystemClock.uptimeMillis();
         if (now - lastLogoGuardAt < 1500) return;
         lastLogoGuardAt = now;
+        logLogoState(); // [DIAG] writes to logcat only when the logo state changes
         try {
             if (floatingView.getParent() == null) {
-                windowManager.addView(floatingView, floatingParams);
+                addLogoView();
                 Log.w("OVERLAY", "logo was detached, re-attached");
+                bringCursorToFront();
+            } else if (!logoOnA11y && !logoMigrationTried && !onExternalDisplay() && findA11yService() != null) {
+                // the accessibility service became available after the logo was created: move the logo over once
+                logoMigrationTried = true;
+                try { windowManager.removeViewImmediate(floatingView); } catch (Exception ignored) {}
+                addLogoView();
                 bringCursorToFront();
             }
             if (!isEditModeActive() && !logoHiddenByUser && floatingView.getVisibility() != View.VISIBLE) {
@@ -3006,8 +3073,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
             // [LOGO] resting position: exactly half of the logo is hidden above the top edge.
             // While touched/dragged the logo shows fully (fullY).
-            final int halfY = -(iconSize / 2);
-            final int fullY = 0;
+            // [FREE FIRE FIX] LOGO_HALF_HIDDEN = true restores the old behaviour (half of the logo above the screen edge).
+            // On Free Fire the half that sits above the edge (y < 0) made the whole logo vanish, so by default the
+            // logo now rests fully on screen, a few dp below the top edge.
+            final int halfY = LOGO_HALF_HIDDEN ? -(iconSize / 2) : dpToPx(6);
+            final int fullY = LOGO_HALF_HIDDEN ? 0 : dpToPx(6);
             floatingParams.y = halfY;
 
             logoHiddenByUser = false;
@@ -3091,7 +3161,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 }
             });
 
-            if (windowManager != null) windowManager.addView(floatingView, floatingParams);
+            logoOnA11y = false;
+            logoMigrationTried = false;
+            if (windowManager != null) addLogoView();
         } catch (Exception e) {
             Log.e("OVERLAY", "createFloatingIcon failed", e);
         }
