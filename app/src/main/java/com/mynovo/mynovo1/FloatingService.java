@@ -2921,7 +2921,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // eventually disappear). If it is already attached we only make sure it is visible; it is added again ONLY
     // when it is really detached, and a failed addView is retried a few times instead of being given up on.
     private int logoAddRetry = 0;
-    private static final boolean LOGO_HALF_HIDDEN = false;
+    private static final boolean LOGO_HALF_HIDDEN = true;
     private void bringLogoToFront() {
         if (destroyed || floatingView == null || floatingParams == null || windowManager == null) return;
         if (logoTouching) return;
@@ -3112,8 +3112,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
             // [FREE FIRE FIX] LOGO_HALF_HIDDEN = true restores the old behaviour (half of the logo above the screen edge).
             // On Free Fire the half that sits above the edge (y < 0) made the whole logo vanish, so by default the
             // logo now rests fully on screen, a few dp below the top edge.
-            final int halfY = LOGO_HALF_HIDDEN ? -(iconSize / 2) : dpToPx(6);
-            final int fullY = LOGO_HALF_HIDDEN ? 0 : dpToPx(6);
+            // the window never goes above the screen (y < 0 hid the whole logo on Free Fire);
+            // only the picture inside it is shifted up by half
+            final int halfY = LOGO_HALF_HIDDEN ? 0 : dpToPx(6);
+            final int fullY = halfY;
+            final float restShift = LOGO_HALF_HIDDEN ? -(iconSize / 2f) : 0f;
+            imgOverlayIcon.setTranslationY(restShift);
             floatingParams.y = halfY;
 
             logoHiddenByUser = false;
@@ -3132,6 +3136,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     switch (event.getAction()) {
                         case MotionEvent.ACTION_DOWN:
                             logoTouching = true;
+                            v.setTranslationY(0f); // show the whole logo while touched
                             initialX = floatingParams.x;
                             initialY = fullY;
                             initialTouchX = event.getRawX();
@@ -3166,6 +3171,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         case MotionEvent.ACTION_UP:
                         case MotionEvent.ACTION_CANCEL:
                             logoTouching = false;
+                            v.setTranslationY(restShift);
                             handler.removeCallbacks(logoLongPressRunnable);
                             if (!isMoved && !logoLongPressFired) {
                                 if (isTypingMode) {
@@ -3347,6 +3353,46 @@ public class FloatingService extends Service implements MouseController.MouseEve
         restInfoTick = null;
     }
 
+    private TextView restInfoLine() {
+        TextView t = new TextView(ui());
+        t.setTextColor(Color.parseColor("#CCFFFFFF"));
+        t.setTextSize(13f);
+        t.setShadowLayer(6f, 0f, 0f, Color.BLACK);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(0, dpToPx(4), 0, 0);
+        return t;
+    }
+
+    // keyboards, mice, gamepads and headphones currently connected (no extra permission needed)
+    private String connectedDevicesText() {
+        java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>();
+        for (int id : android.view.InputDevice.getDeviceIds()) {
+            android.view.InputDevice d = android.view.InputDevice.getDevice(id);
+            if (d == null || d.isVirtual()) continue;
+            if (Build.VERSION.SDK_INT >= 29 && !d.isExternal()) continue;
+            if (d.getKeyboardType() == android.view.InputDevice.KEYBOARD_TYPE_ALPHABETIC)
+                names.add("คีย์บอร์ด: " + d.getName());
+            if (d.supportsSource(android.view.InputDevice.SOURCE_MOUSE))
+                names.add("เมาส์: " + d.getName());
+            if (d.supportsSource(android.view.InputDevice.SOURCE_GAMEPAD))
+                names.add("จอย: " + d.getName());
+        }
+        android.media.AudioManager am =
+                (android.media.AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        if (am != null) {
+            for (android.media.AudioDeviceInfo a :
+                    am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)) {
+                int type = a.getType();
+                if (type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET
+                        || type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                        || type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET
+                        || type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+                    names.add("เสียง: " + a.getProductName());
+            }
+        }
+        return names.isEmpty() ? "ไม่มีอุปกรณ์ที่เชื่อมต่อ" : android.text.TextUtils.join("\n", names);
+    }
+
     private View buildRestInfoPanel() {
         final LinearLayout panel = new LinearLayout(ui());
         panel.setOrientation(LinearLayout.VERTICAL);
@@ -3388,6 +3434,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
         batRow.addView(tvBat);
         panel.addView(batRow);
 
+        final TextView tvTemp = restInfoLine();
+        panel.addView(tvTemp);
+        final TextView tvDev = restInfoLine();
+        panel.addView(tvDev);
+
         restInfoTick = new Runnable() {
             @Override public void run() {
                 if (destroyed || restView == null) return;
@@ -3405,6 +3456,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         int pct = (level >= 0 && scale > 0) ? Math.round(level * 100f / scale) : 0;
                         pct = Math.max(0, Math.min(100, pct));
                         tvBat.setText(pct + "%");
+                        int t10 = b.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, -1);
+                        if (t10 > 0) {
+                            tvTemp.setText(String.format(java.util.Locale.US,
+                                    "อุณหภูมิแบต %.1f°C", t10 / 10f));
+                            tvTemp.setTextColor(Color.parseColor(t10 >= 450 ? "#FF5555"
+                                    : t10 >= 400 ? "#FFB86C" : "#CCFFFFFF"));
+                        }
                         int color = charging ? Color.parseColor("#50FA7B")
                                 : pct <= 20 ? Color.parseColor("#FF5555")
                                 : Color.parseColor("#8BE9FD");
@@ -3416,6 +3474,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         flp.width = Math.round(dpToPx(120) * pct / 100f);
                         barFill.setLayoutParams(flp);
                     }
+                    tvDev.setText(connectedDevicesText());
                 } catch (Throwable t) {
                     Log.w("REST", "info tick failed: " + t);
                 }
