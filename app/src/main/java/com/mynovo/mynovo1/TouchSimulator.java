@@ -329,6 +329,7 @@ public class TouchSimulator {
             cacheValid = false;
             gestureDownTime = 0;
         }
+        notifyTouches();
         clearPending();
     }
 
@@ -418,6 +419,29 @@ public class TouchSimulator {
             }
         }
     };
+
+    // [SHOW TAPS] reports every finger currently held down (called from whichever thread injects)
+    public interface TouchListener { void onTouches(int[] ids, float[] xs, float[] ys); }
+    private static volatile TouchListener touchListener = null;
+    public static void setTouchListener(TouchListener l) { touchListener = l; }
+
+    private static synchronized void notifyTouches() {
+        final TouchListener l = touchListener;
+        if (l == null) return;
+        final int n = activePointers.size();
+        final int[] ids = new int[n];
+        final float[] xs = new float[n];
+        final float[] ys = new float[n];
+        int i = 0;
+        for (Map.Entry<Integer, PointerState> e : activePointers.entrySet()) {
+            if (i >= n) break;
+            ids[i] = e.getKey();
+            xs[i] = e.getValue().x;
+            ys[i] = e.getValue().y;
+            i++;
+        }
+        l.onTouches(ids, xs, ys);
+    }
 
     private static synchronized void injectSyncState(int targetPointerId, int action, float x, float y) {
         try {
@@ -524,6 +548,7 @@ public class TouchSimulator {
             if (activePointers.isEmpty()) {
                 gestureDownTime = 0;
             }
+            notifyTouches();
 
         } catch (Exception e) {
             Log.e(TAG, "multi-touch injection error", rootCause(e));
