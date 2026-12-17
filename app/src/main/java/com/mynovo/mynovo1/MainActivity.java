@@ -103,6 +103,13 @@ public class MainActivity extends AppCompatActivity {
                 onGifPicked(uri);
             });
 
+    // [CURSOR] ตัวเลือกรูปเคอร์เซอร์ (ปุ่มรูปเคอร์เซอร์ในเมนูกดแล้วเรียกตัวนี้)
+    private final ActivityResultLauncher<String[]> cursorPickerLauncher =
+            registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
+                if (uri == null) return; // ผู้ใช้กดยกเลิก
+                onCursorPicked(uri);
+            });
+
     // wizard Wireless activation (ใช้ WirelessAdbWizardManager ภายใน)
     private WirelessActivationDialog wirelessDialog;
 
@@ -1176,8 +1183,22 @@ public class MainActivity extends AppCompatActivity {
         cButton2.setClickable(true);
         cButton2.setOnClickListener(v -> {
             hideCButton();
-            // TODO: ใส่ฟังก์ชันของปุ่มนี้ตรงนี้
-            Toast.makeText(MainActivity.this, "Click", Toast.LENGTH_SHORT).show();
+            try {
+                cursorPickerLauncher.launch(new String[]{"image/png", "image/jpeg", "image/webp"});
+            } catch (Exception e) {
+                Toast.makeText(MainActivity.this, Lang.tr("Cannot open the file picker"), Toast.LENGTH_LONG).show();
+            }
+        });
+        // กดค้าง = คืนเคอร์เซอร์เดิม (ลบรูปที่อัปไว้)
+        cButton2.setOnLongClickListener(v -> {
+            hideCButton();
+            java.io.File f = new java.io.File(getFilesDir(), "custom_cursor.png");
+            boolean had = f.exists();
+            if (had) f.delete();
+            Toast.makeText(MainActivity.this,
+                    had ? "คืนเคอร์เซอร์เดิมแล้ว" : "ยังไม่ได้อัปรูปเคอร์เซอร์",
+                    Toast.LENGTH_SHORT).show();
+            return true;
         });
 
         FrameLayout.LayoutParams lp2 = new FrameLayout.LayoutParams(
@@ -1223,6 +1244,49 @@ public class MainActivity extends AppCompatActivity {
         lp3.leftMargin = lp2.leftMargin + size + spacing;
         lp3.topMargin = lp.topMargin;
         content.addView(cButton3, lp3);
+    }
+
+    // [CURSOR] เรียกเมื่อผู้ใช้เลือกรูปเคอร์เซอร์ ย่อรูปไม่เกิน 256px แล้วเก็บเป็น filesDir/custom_cursor.png
+    // (รูปโปร่งใส PNG ใช้ได้ดีที่สุด) กดค้างที่ปุ่มเพื่อคืนเคอร์เซอร์เดิม
+    private void onCursorPicked(final Uri uri) {
+        new Thread(() -> {
+            boolean ok = false;
+            try {
+                android.graphics.BitmapFactory.Options bounds = new android.graphics.BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+                    android.graphics.BitmapFactory.decodeStream(in, null, bounds);
+                }
+                int sample = 1;
+                while (Math.max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 256) sample *= 2;
+
+                android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+                o.inSampleSize = sample;
+                android.graphics.Bitmap bmp;
+                try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+                    bmp = android.graphics.BitmapFactory.decodeStream(in, null, o);
+                }
+                if (bmp != null) {
+                    int w = bmp.getWidth(), h = bmp.getHeight();
+                    int max = Math.max(w, h);
+                    if (max > 256) {
+                        float k = 256f / max;
+                        bmp = android.graphics.Bitmap.createScaledBitmap(bmp,
+                                Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)), true);
+                    }
+                    java.io.File out = new java.io.File(getFilesDir(), "custom_cursor.png");
+                    try (java.io.OutputStream os = new java.io.FileOutputStream(out)) {
+                        ok = bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, os);
+                    }
+                }
+            } catch (Throwable t) {
+                Log.w("CURSOR", "onCursorPicked failed: " + t);
+            }
+            final boolean done = ok;
+            runOnUiThread(() -> Toast.makeText(this,
+                    done ? "อัปรูปเคอร์เซอร์สำเร็จ (กดปุ่มค้างเพื่อคืนค่าเดิม)" : "อัปรูปเคอร์เซอร์ไม่สำเร็จ",
+                    done ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show());
+        }).start();
     }
 
     // เรียกเมื่อผู้ใช้เลือกไฟล์ GIF จากตัวเลือกไฟล์ของระบบเสร็จแล้ว

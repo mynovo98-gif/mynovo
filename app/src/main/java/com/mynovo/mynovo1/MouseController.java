@@ -848,8 +848,8 @@ public class MouseController {
         // [แก้ เคอร์เซอร์ไม่ขึ้นตอนเข้าเกม] สร้างและแสดงเคอร์เซอร์ทันที ไม่รอ post ด้านบน
         ensureCursorView();
         if (customCursorView != null) {
-            customCursorView.setTranslationX(cursorX);
-            customCursorView.setTranslationY(cursorY);
+            customCursorView.setTranslationX(cursorX - hotX);
+            customCursorView.setTranslationY(cursorY - hotY);
             customCursorView.setVisibility(View.VISIBLE);
         }
     }
@@ -1345,8 +1345,8 @@ public class MouseController {
                     } catch (Exception ignored) {}
 
                     if (customCursorView != null) {
-                        customCursorView.setTranslationX(cursorX);
-                        customCursorView.setTranslationY(cursorY);
+                        customCursorView.setTranslationX(cursorX - hotX);
+                        customCursorView.setTranslationY(cursorY - hotY);
                     }
 
                     boolean uiHandled = eventListener.onMouseClickUI(cursorX, cursorY, MotionEvent.ACTION_MOVE);
@@ -1416,12 +1416,72 @@ public class MouseController {
     }
 
     // [ใหม่] สร้างตัวเคอร์เซอร์ครั้งเดียว ใช้ซ้ำตลอด
+    // [CURSOR HOTSPOT] จุดคลิกจริงของเคอร์เซอร์ = ปลายลูกศร ไม่ใช่มุมซ้ายบนของกรอบรูป
+    // (รูปที่มีขอบโปร่งใสรอบๆ ทำให้ภาพเคอร์เซอร์เยื้องจากจุดที่คลิกจริง) hotX/hotY = ระยะจากมุมซ้ายบนของกรอบถึงปลายลูกศร (px)
+    private float hotX = 0f, hotY = 0f;
+    private int hotSrcW = 0, hotSrcH = 0, hotMinX = 0, hotMinY = 0;
+
+    private void computeDefaultHotspot(android.graphics.drawable.Drawable d) {
+        hotSrcW = 0; hotSrcH = 0; hotMinX = 0; hotMinY = 0;
+        try {
+            if (d == null) return;
+            int w = d.getIntrinsicWidth() > 0 ? d.getIntrinsicWidth() : 128;
+            int h = d.getIntrinsicHeight() > 0 ? d.getIntrinsicHeight() : 128;
+            float k = Math.min(1f, 128f / Math.max(w, h));
+            w = Math.max(1, Math.round(w * k));
+            h = Math.max(1, Math.round(h * k));
+            android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas c = new android.graphics.Canvas(bmp);
+            d.setBounds(0, 0, w, h);
+            d.draw(c);
+            int minX = w, minY = h;
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    if (android.graphics.Color.alpha(bmp.getPixel(x, y)) > 40) {
+                        if (x < minX) minX = x;
+                        if (y < minY) minY = y;
+                    }
+                }
+            }
+            bmp.recycle();
+            if (minX >= w || minY >= h) return; // ว่างเปล่า ไม่ปรับ
+            hotSrcW = w; hotSrcH = h; hotMinX = minX; hotMinY = minY;
+        } catch (Throwable ignored) {}
+    }
+
+    private void applyHotspot() {
+        if (hotSrcW <= 0 || hotSrcH <= 0) { hotX = 0f; hotY = 0f; return; }
+        float scale = cursorSize / (float) Math.max(hotSrcW, hotSrcH);
+        hotX = (cursorSize - hotSrcW * scale) / 2f + hotMinX * scale;
+        hotY = (cursorSize - hotSrcH * scale) / 2f + hotMinY * scale;
+    }
+
     private void ensureCursorView() {
         if (customCursorView != null || cursorLayer == null) return;
         customCursorView = new ImageView(context);
+        // [CURSOR] รูปเคอร์เซอร์ที่ผู้ใช้อัปไว้ (filesDir/custom_cursor.png) ใช้ก่อน ถ้าไม่มีใช้ ic_cursor เดิม
+        boolean customLoaded = false;
+        try {
+            java.io.File cf = new java.io.File(context.getFilesDir(), "custom_cursor.png");
+            if (cf.exists()) {
+                android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeFile(cf.getAbsolutePath());
+                if (bmp != null) {
+                    customCursorView.setImageBitmap(bmp);
+                    // รูปที่อัปเอง: ปลายลูกศร/จุดคลิก = มุมซ้ายบนของรูป
+                    customCursorView.setScaleType(ImageView.ScaleType.FIT_START);
+                    hotSrcW = 0; hotSrcH = 0;
+                    customLoaded = true;
+                }
+            }
+        } catch (Throwable ignored) {}
         int cursorId = context.getResources().getIdentifier("ic_cursor", "drawable", context.getPackageName());
-        if (cursorId != 0) {
+        if (customLoaded) {
+            // loaded above
+        } else if (cursorId != 0) {
             customCursorView.setImageResource(cursorId);
+            try {
+                computeDefaultHotspot(context.getResources().getDrawable(cursorId, null).mutate());
+            } catch (Throwable ignored) {}
         } else {
             GradientDrawable fallbackCursor = new GradientDrawable();
             fallbackCursor.setShape(GradientDrawable.OVAL);
@@ -1433,6 +1493,7 @@ public class MouseController {
         cursorParams.gravity = Gravity.TOP | Gravity.START;
         customCursorView.setLayoutParams(cursorParams);
         cursorLayer.addView(customCursorView);
+        applyHotspot();
     }
 
     // [ใหม่] บังคับให้เคอร์เซอร์ขึ้นทันที (FloatingService เรียกตอนเข้าเกม)
@@ -1442,8 +1503,8 @@ public class MouseController {
         if (cursorLayer != null) cursorLayer.setVisibility(View.VISIBLE);
         if (customCursorView != null) {
             customCursorView.setVisibility(View.VISIBLE);
-            customCursorView.setTranslationX(cursorX);
-            customCursorView.setTranslationY(cursorY);
+            customCursorView.setTranslationX(cursorX - hotX);
+            customCursorView.setTranslationY(cursorY - hotY);
         }
         bringCursorToFront();
         try {
@@ -1530,8 +1591,8 @@ public class MouseController {
 
             if (customCursorView != null) {
                 customCursorView.setVisibility(typingMode ? View.GONE : View.VISIBLE);
-                customCursorView.setTranslationX(cursorX);
-                customCursorView.setTranslationY(cursorY);
+                customCursorView.setTranslationX(cursorX - hotX);
+                customCursorView.setTranslationY(cursorY - hotY);
             }
 
             if (!typingMode) requestCaptureFast();
@@ -1612,6 +1673,11 @@ public class MouseController {
             params.width = cursorSize;
             params.height = cursorSize;
             customCursorView.setLayoutParams(params);
+        }
+        applyHotspot();
+        if (customCursorView != null) {
+            customCursorView.setTranslationX(cursorX - hotX);
+            customCursorView.setTranslationY(cursorY - hotY);
         }
     }
 
