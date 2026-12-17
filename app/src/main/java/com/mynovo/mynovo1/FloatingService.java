@@ -648,6 +648,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // [FIX] Remove whatever was added to the WindowManager if buildOverlay() failed halfway,
     // so a retry from tryBuild() starts clean instead of stacking duplicate windows.
     private void teardownPartialOverlay() {
+        dbg("TEARDOWN (buildOverlay failed, will retry)");
         try { removeViewSafely(editModeBackgroundView); } catch (Throwable ignored) {}
         try { removeViewSafely(floatingView); } catch (Throwable ignored) {}
         try { removeViewSafely(menuView); } catch (Throwable ignored) {}
@@ -858,6 +859,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         long nowRb = android.os.SystemClock.uptimeMillis();
         if (lastRebuildAt != 0 && nowRb - lastRebuildAt < REBUILD_COOLDOWN_MS) return;
         lastRebuildAt = nowRb;
+        dbg("REBUILD overlay -> display " + newDisplay.getDisplayId());
 
         hideRestScreen(); // [REST]
         removeTouchWatcher();
@@ -1797,6 +1799,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             forcedDisplayId = intent.getIntExtra("GAME_DISPLAY", -1);
             Log.i("OVERLAY", "onStartCommand pkg=" + targetPackage + " display=" + forcedDisplayId
                     + " sdk=" + Build.VERSION.SDK_INT);
+            dbg("onStartCommand overlayInit=" + overlayInitialized + " built=" + overlayBuilt);
             targetSeen = false;
             ownAppCount = 0;
             awaySince = 0;
@@ -2930,6 +2933,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             }
         } catch (Exception e) {
             Log.w("OVERLAY", "bringLogoToFront addView failed: " + e);
+            dbg("re-add failed: " + e.getClass().getSimpleName());
             if (logoAddRetry < 6 && handler != null) {
                 logoAddRetry++;
                 handler.postDelayed(this::bringLogoToFront, 700);
@@ -2953,8 +2957,32 @@ public class FloatingService extends Service implements MouseController.MouseEve
         return KeyBlockService.instance;
     }
 
+    // [DEBUG TOAST] Shows what the logo code is doing as an on-screen toast (toasts are still visible over Free Fire),
+    // so it can be diagnosed without adb. Set LOGO_DEBUG = false to switch it off.
+    private static final boolean LOGO_DEBUG = true;
+    private Toast dbgToast = null;
+    private int logoAddCount = 0;
+
+    private void dbg(final String m) {
+        if (!LOGO_DEBUG) return;
+        Log.i("LOGO", m);
+        try {
+            if (handler == null) return;
+            handler.post(() -> {
+                try {
+                    if (dbgToast != null) dbgToast.cancel();
+                    dbgToast = Toast.makeText(FloatingService.this, "[LOGO] " + m, Toast.LENGTH_SHORT);
+                    dbgToast.show();
+                } catch (Throwable ignored) {}
+            });
+        } catch (Throwable ignored) {}
+    }
+
     // Attaches the logo: accessibility overlay first, normal overlay as the fallback. Throws if both fail.
     private void addLogoView() throws Exception {
+        logoAddCount++;
+        final int n = logoAddCount;
+        String why = "";
         if (!onExternalDisplay() && Build.VERSION.SDK_INT >= 22) {
             android.accessibilityservice.AccessibilityService svc = findA11yService();
             if (svc != null) {
@@ -2963,16 +2991,22 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     floatingParams.type = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY;
                     awm.addView(floatingView, floatingParams);
                     logoOnA11y = true;
-                    Log.i("LOGO", "attached as accessibility overlay");
+                    dbg("add #" + n + " = A11Y overlay OK");
                     return;
                 } catch (Throwable t) {
+                    why = "A11Y failed: " + t.getClass().getSimpleName();
                     Log.w("LOGO", "accessibility overlay failed, using normal overlay: " + t);
                 }
+            } else {
+                why = "A11Y service not connected";
             }
+        } else {
+            why = onExternalDisplay() ? "external display" : "sdk<22";
         }
         floatingParams.type = overlayType();
         logoOnA11y = false;
         windowManager.addView(floatingView, floatingParams);
+        dbg("add #" + n + " = normal overlay (" + why + ")");
     }
 
     // [DIAG] Logs the logo window state (tag LOGO) only when it changes. If the log says shown=true / attached=true
@@ -2997,6 +3031,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (!st.equals(lastLogoState)) {
                 lastLogoState = st;
                 Log.i("LOGO", st);
+                dbg("state shown=" + (v != null && v.isShown()) + " vis=" + (v == null ? -1 : v.getVisibility())
+                        + " a11y=" + logoOnA11y + " fg=" + isTargetInForeground);
             }
         } catch (Throwable ignored) {}
     }
@@ -7308,6 +7344,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     @Override
     public void onDestroy() {
+        if (LOGO_DEBUG) {
+            try { Toast.makeText(getApplicationContext(), "[LOGO] service STOPPED", Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
+        }
         hideRestScreen(); // [REST]
         removeTouchWatcher();
         destroyed = true;
