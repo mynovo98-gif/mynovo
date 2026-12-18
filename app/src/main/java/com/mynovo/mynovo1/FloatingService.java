@@ -428,6 +428,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void restoreNavBlocking() {
         restoreRefreshRate();
+        runShizukuShell("appops set " + getPackageName() + " PROJECT_MEDIA default"); // [REC]
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             runShizukuShell("settings delete global block_untrusted_touches");
             runShizukuShell("settings delete global maximum_obscuring_opacity_for_touch");
@@ -1497,6 +1498,19 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }, "UnblockTouches").start();
     }
 
+    // [REC] Skip the screen-capture consent dialog: with Shizuku the PROJECT_MEDIA appop can be set to allow,
+    // so the system grants the MediaProjection without asking (Android 14+ asks again for every recording otherwise).
+    private void allowProjectionSync() {
+        try {
+            runShizukuShell("appops set " + getPackageName() + " PROJECT_MEDIA allow");
+            runShizukuShell("cmd appops set --user 0 " + getPackageName() + " PROJECT_MEDIA allow");
+        } catch (Throwable ignored) {}
+    }
+
+    private void allowProjectionViaShizuku() {
+        new Thread(this::allowProjectionSync, "AllowProjection").start();
+    }
+
     // Apply the current btnWindowAlpha to every button window that already exists
     private void applyButtonWindowAlpha() {
         if (destroyed || windowManager == null) return;
@@ -1823,6 +1837,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             }
 
             unblockUntrustedTouches();
+            allowProjectionViaShizuku(); // [REC] no consent dialog on every recording
 
             if (!overlayInitialized) {
                 overlayInitialized = true;
@@ -2445,6 +2460,14 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (rec().hasProjection()) { action.run(); return; }
         pendingCaptureAction = action;
         pickerOpen = true; // the monitor must not think the game was closed while the system dialog is open
+        // set the appop first (off the main thread), then open the consent activity: it now returns by itself on most phones
+        new Thread(() -> {
+            allowProjectionSync();
+            handler.post(() -> { if (!destroyed) launchCaptureConsent(); });
+        }, "CaptureAllow").start();
+    }
+
+    private void launchCaptureConsent() {
         try {
             Intent i = new Intent(this, CaptureConsentActivity.class);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
