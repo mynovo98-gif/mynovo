@@ -196,6 +196,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private long awaySince = 0;
     private static final long AWAY_STOP_MS = 8000;
 
+    // [ENTRY DELAY] wait a moment after entering the game before grabbing keyboard/mouse input,
+    // otherwise the game loses focus while starting and the screen stays black
+    private static final long ENTRY_DELAY_MS = 2500;
+    private long kbGrabNotBefore = 0;
+
     private volatile boolean isTargetInForeground = true;
 
     private boolean isTypingMode = false;
@@ -1785,7 +1790,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (destroyed) return;
                 displayConfirmed = finalId >= 0;
                 gameDisplayId = (finalId > 0) ? finalId : -1;
-                tryBuild(0);
+                handler.postDelayed(() -> tryBuild(0), ENTRY_DELAY_MS);
             });
         }).start();
     }
@@ -1827,7 +1832,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     // instead of waiting up to 4 s for dumpsys polling
                     gameDisplayId = -1;
                     displayConfirmed = true;
-                    tryBuild(0);
+                    handler.postDelayed(() -> tryBuild(0), ENTRY_DELAY_MS);
                 } else {
                     waitForGameDisplayThenBuild(targetPackage);
                 }
@@ -2155,8 +2160,20 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 Toast.LENGTH_LONG).show();
     }
 
+    private final Runnable kbGrabRetry = new Runnable() {
+        @Override public void run() { if (!destroyed) updateKbGrab(); }
+    };
+
     // Work out whether we should grab right now, and issue the command when the state changes
     private void updateKbGrab() {
+        // [ENTRY DELAY] do not grab the keyboard right after entering the game
+        long nowGrab = android.os.SystemClock.uptimeMillis();
+        if (kbGrabNotBefore == 0) kbGrabNotBefore = nowGrab + ENTRY_DELAY_MS;
+        if (nowGrab < kbGrabNotBefore) {
+            handler.removeCallbacks(kbGrabRetry);
+            handler.postDelayed(kbGrabRetry, kbGrabNotBefore - nowGrab + 50);
+            return;
+        }
         boolean want = kbGrabEnabled && !kbEscaped && !destroyed && overlayBuilt
                 && isTargetInForeground && !isTypingMode && !settingsTextEditing;
         if (want == kbGrabRequested) {
@@ -7558,6 +7575,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             TouchSimulator.releaseTouch();
             mouseLeftToken = 0;
             kbEscaped = false; // [KB] back in the game, grab the keyboard again
+            kbGrabNotBefore = android.os.SystemClock.uptimeMillis() + ENTRY_DELAY_MS; // [ENTRY DELAY]
         }
         updateKbGrab(); // [KB] leaving the game = release the keyboard to the system
 
