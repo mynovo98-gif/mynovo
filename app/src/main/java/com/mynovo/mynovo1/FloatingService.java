@@ -2626,8 +2626,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void createReplayBar() {
         try {
-            final int barW = Math.round(maxScreenWidth * 0.32f);
-            final int barH = Math.round(barW * 263f / 1024f);   // same ratio as bar_bottom.png
+            // height/icon size stay as before (based on 0.32 of the screen width); the bar itself is wider to fit 4 icons
+            final int barH = Math.round(Math.round(maxScreenWidth * 0.32f) * 263f / 1024f);   // same ratio as bar_bottom.png
+            final int barW = Math.round(maxScreenWidth * 0.38f);
 
             FrameLayout bar = new FrameLayout(ui());
             // one single dark layer (stacking bar_bottom.png on a base looked like two overlapping bars)
@@ -2639,8 +2640,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
             ImageView btn = new ImageView(ui());
             btn.setScaleType(ImageView.ScaleType.FIT_CENTER);
             int iconSize = Math.round(barH * 0.86f);
+            // 4 icons evenly spaced around the center: rest | camera | aim | 16:9
+            final int step = Math.round(iconSize * 1.4f);
             FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(iconSize, iconSize);
             ilp.gravity = Gravity.CENTER;
+            ilp.rightMargin = Math.round(step * 0.5f);
             btn.setLayoutParams(ilp);
             btn.setClickable(true);
             btn.setOnClickListener(v -> onReplayBarClick());
@@ -2654,12 +2658,28 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 aim.setImageResource(aimRes);
                 FrameLayout.LayoutParams alp = new FrameLayout.LayoutParams(iconSize, iconSize);
                 alp.gravity = Gravity.CENTER;
-                alp.leftMargin = Math.round(iconSize * 1.4f);
+                alp.leftMargin = Math.round(step * 0.5f);
                 aim.setLayoutParams(alp);
                 aim.setClickable(true);
                 aim.setContentDescription("เป้ากลางจอ");
                 aim.setOnClickListener(v -> openCrosshairSettings()); // [AIM]
                 bar.addView(aim);
+            }
+
+            // [RATIO] 16:9 button at the far right (image: res/drawable/btn_ratio_169.png). Only shown once the image exists.
+            int ratioRes = getDrawableId("btn_ratio_169", 0);
+            if (ratioRes != 0) {
+                ImageView ratio = new ImageView(ui());
+                ratio.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                ratio.setImageResource(ratioRes);
+                FrameLayout.LayoutParams qlp = new FrameLayout.LayoutParams(iconSize, iconSize);
+                qlp.gravity = Gravity.CENTER;
+                qlp.leftMargin = Math.round(step * 1.5f);
+                ratio.setLayoutParams(qlp);
+                ratio.setClickable(true);
+                ratio.setContentDescription("16:9");
+                ratio.setOnClickListener(v -> onRatioClick());
+                bar.addView(ratio);
             }
 
             // [REST] ปุ่มตั้งค่าพักหน้าจอ ทางซ้ายของกล้อง (res/drawable/btn_rest.png)
@@ -2669,7 +2689,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             restBtn.setContentDescription("พักหน้าจอ");
             FrameLayout.LayoutParams rlp = new FrameLayout.LayoutParams(iconSize, iconSize);
             rlp.gravity = Gravity.CENTER;
-            rlp.rightMargin = Math.round(iconSize * 1.4f);
+            rlp.rightMargin = Math.round(step * 1.5f);
             restBtn.setLayoutParams(rlp);
             restBtn.setOnClickListener(v -> openRestSettings());
             bar.addView(restBtn);
@@ -2716,6 +2736,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
             }
             replayBarBtn.setAlpha(1f); // dim = instant replay is OFF
         } catch (Throwable ignored) {}
+    }
+
+    // [RATIO] TODO: put what the 16:9 button should do here (for now it only shows a toast)
+    private void onRatioClick() {
+        Toast.makeText(this, "16:9", Toast.LENGTH_SHORT).show();
     }
 
     private void onReplayBarClick() {
