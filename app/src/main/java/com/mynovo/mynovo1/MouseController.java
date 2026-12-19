@@ -349,8 +349,10 @@ public class MouseController {
     //   0 = แบบเดิม            1 / (1 + k*d)                       (เชิงเส้นในตัวหาร, d = หน่วยจอ)
     //   1 = กำลังสอง [ค่าเริ่มต้น] floor + (1-floor) / (1 + k*d^2)  (ใกล้จุดวางแทบไม่ลด แล้วตกเร็วเมื่อไกล, มีพื้นขั้นต่ำ)
     //   2 = อิงระยะจริง/DPI    1 / (1 + (326/dpi) * ระยะพิกเซล / DIV)  (เส้นโค้งชันมาก เป็นแบบเดียวกันทุกขนาดจอ)
+    //   3 = สูตรต้นฉบับ yc3.b  (xc3.c เมื่อ J6 == true) อิง DPI + ระยะจากจุดวาง + ขนาดก้าว dx
+    //       ** ตัวคูณ ~3.2 ที่จุดวาง (ไม่ใช่ 1.0) แล้วลดลงตามระยะ -> ปรับด้วย X_DIST_YC3_GAIN **
     // ถ้ารู้สึกแย่กว่าเดิม ตั้งเป็น 0 เพื่อกลับไปใช้ของเดิมทุกอย่าง
-    private static final int X_DIST_MODEL = 1;
+    private static final int X_DIST_MODEL = 3;
 
     // แบบ 1: k ฝั่งซ้ายคงอัตราส่วนซ้าย:ขวา เดิม (0.50 : 0.30) ไว้ = ซ้ายยังช้ากว่าขวาเหมือนที่จูนไว้
     private static final float X_DIST_QUAD_K_RIGHT = 5.6f;
@@ -361,6 +363,10 @@ public class MouseController {
     // แบบ 2: ตัวหารระยะ (ยิ่งมาก = ลดช้าลง) ฝั่งซ้ายคูณระยะเพิ่มตามอัตราส่วนซ้าย:ขวาเดิม
     private static final float X_DIST_HYP_DIV = 100f;
     private static final float X_DIST_HYP_REF_DPI = 326f;
+    // แบบ 3: คงที่ที่ได้จาก bm2.a(35, 15, 0.65, 15) = (35-15)*0.65+15 = 28
+    private static final float X_DIST_YC3_SPEED = 28f;
+    // ตัวคูณรวมของแบบ 3 (1.0 = ตามต้นฉบับ xc3 เป๊ะ / ถ้าไวเกินไปให้ลด เช่น 0.5)
+    private static final float X_DIST_YC3_GAIN = 1.0f;
     private float cachedDensityDpi = 0f;
 
     private float densityDpi() {
@@ -373,7 +379,28 @@ public class MouseController {
         return cachedDensityDpi;
     }
 
-    private float xDistFactor(double x) {
+    // แบบ 3: ถอดจาก yc3.b (ค่าที่คืน) * 3.0 ตามที่ xc3.c คูณ แล้วเอาไปคูณ dx
+    // dx ต้องเป็นค่าเมาส์ดิบ (ต้นฉบับ po1.F ส่ง us6.b เป็น float เข้า xc3.c ก่อนคูณ G6)
+    // pointF  = u()  -> anchorX (จุดวางนิ้ว)   pointF2.x = x (ตอนนี้)   pointF3.x = x + dx
+    private float yc3Factor(double x, float dx) {
+        if (dx == 0f) return 1f;
+        final float dpi = Math.max(1f, densityDpi());
+        final float fromAnchor = (float) ((x + dx) - anchorX);
+        final float dpiTerm = Math.abs((326f / dpi) * (fromAnchor - dx * 0.5f)) / 300f;
+        final float clamped = Math.max(-1f, Math.min(1f, dx / 300f));
+        // หมายเหตุ: ต้นฉบับคูณ 3.0 อยู่ในตัว speedTerm ด้วย
+        final float speedTerm = (X_DIST_YC3_SPEED * clamped) * 3.0f;
+        final float denom = (((dpiTerm * 3.0f) + 1.0f) * speedTerm * 0.2f) / 0.6f;
+        if (Math.abs(denom) < 1e-6f) return 1f; // กัน NaN/Infinity
+        final double ratio = Math.abs((dx * 0.1f) / denom);
+        final float f = (float) (ratio * 3.0d) * X_DIST_YC3_GAIN;
+        return (Float.isNaN(f) || Float.isInfinite(f)) ? 1f : f;
+    }
+
+    private float xDistFactor(double x) { return xDistFactor(x, 0f); }
+
+    private float xDistFactor(double x, float dx) {
+        if (X_DIST_MODEL == 3) return yc3Factor(x, dx);
         final double dpx = x - anchorX;
         final double d = dpx / Math.max(1f, maxScreenWidth); // หน่วย: จอ
         final boolean right = d >= 0.0;
@@ -659,6 +686,20 @@ public class MouseController {
     // true = ระบบบิต (เฉพาะ VIP) / false = ระบบคงที่ (โซนความเร็วคงที่ ทั้ง X และ Y)
     // ค่าเริ่มต้น = คงที่ เพราะ MouseController ใหม่เริ่มที่ล็อค VIP เสมอ
     private volatile boolean viewFlickAccel = false;
+
+    // [ต้นฉบับ] ความไวแกน X ของโหมดคงที่ = horizontalSensitivity / 500 (tb2: G6 = V1/500, หลังสลับ gga.c = n6/500)
+    // ใช้เฉพาะเมื่อ X_DIST_MODEL == 3 และ X_USE_ORIG_SENS = true (แกน Y ไม่เกี่ยว)
+    private static final boolean X_USE_ORIG_SENS = true;
+    private volatile float xOrigSens = 350f / 500f; // ค่าเริ่มต้น V1 = 350 -> 0.7
+
+    // true = โมเดล 3 ใช้ผลรวม dx ดิบของเฟรม (sumDx) ข้ามฟิลเตอร์/StraightLine/เพดาน เหมือนต้นฉบับ (rs6 รวม REL_X ดิบ -> po1 -> xc3.c)
+    // false = ใช้ dx ที่ผ่านฟิลเตอร์แล้ว (นุ่มกว่า แต่ต่างจากต้นฉบับ) ยังคงเพดาน MAX_FRAME_DELTA_X เพื่อกันค่าพุ่ง
+    private static final boolean X_YC3_RAW_INPUT = true;
+
+    // เรียกด้วยค่า config ตรงๆ: ปกติ = mainview:horizontalSensitivity (350), หลังสลับความไว = horizontalSensitivityAfterSwitch (300)
+    public void setViewXOriginalSens(int horizontalSensitivity) {
+        this.xOrigSens = horizontalSensitivity / 500f;
+    }
 
     // [เลิกใช้] เก็บ setter ไว้กันพรีเซ็ตเก่าพัง (ไม่มีผล)
     private volatile float lockMaxV = 0.8f;
@@ -1283,7 +1324,13 @@ public class MouseController {
 
                     if (useZone) {
                         // ===== โซนความเร็วคงที่ =====
-                        final float mvX = dx * gain * viewSensX * CONST_X_SPEED_SCALE;
+                        // โมเดล 3 + X_USE_ORIG_SENS: ความไวแกน X ตามต้นฉบับ (V1/500) แทน gain*viewSensX*scale
+                        final float dxIn = (X_DIST_MODEL == 3 && X_YC3_RAW_INPUT)
+                                ? Math.max(-MAX_FRAME_DELTA_X, Math.min(MAX_FRAME_DELTA_X, sumDx))
+                                : dx;
+                        final float mvX = (X_DIST_MODEL == 3 && X_USE_ORIG_SENS)
+                                ? dxIn * xOrigSens
+                                : dx * gain * viewSensX * CONST_X_SPEED_SCALE;
 
                         // แกน Y: ชะลอเฉพาะตอนนิ้วเสมือนอยู่นอกจอ
                         viewY += dy * gain * (dy > 0f ? viewSensYDown : viewSensY)
@@ -1296,8 +1343,9 @@ public class MouseController {
 
                         // แกน X ลากทะลุขอบจอได้
                         if (VIEW_X_FREE_IN_ZONE) {
-                            viewX += mvX * xDistFactor(viewX)
-                                    * constOffscreenFactor((float) viewX, maxScreenWidth, CONST_OFFSCREEN_GAIN_X);
+                            viewX += mvX * xDistFactor(viewX, dxIn) // dx ดิบ (ก่อนคูณ sensitivity) ตรงกับต้นฉบับ po1 -> xc3.c
+                                    * (X_DIST_MODEL == 3 ? 1f // โมเดล 3 (ต้นฉบับ xc3) ความไวในจอ/นอกจอใช้สูตรเดียวกันตามระยะ ไม่มีตัวหน่วงขอบจอ
+                                       : constOffscreenFactor((float) viewX, maxScreenWidth, CONST_OFFSCREEN_GAIN_X));
                             final double xLim = maxScreenWidth * VIEW_X_LIMIT_SCREENS;
                             if (viewX < -xLim) viewX = -xLim;
                             else if (viewX > maxScreenWidth + xLim) viewX = maxScreenWidth + xLim;
