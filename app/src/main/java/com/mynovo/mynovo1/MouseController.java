@@ -595,6 +595,7 @@ public class MouseController {
     // ความเร็วแยกแกนของโหมดมุมมอง
     private float viewSensX = 1f;
     private float viewSensY = 1f;
+    private float viewSensYDown = 1f; // [Y-DOWN] ความไวแกน Y ตอนเมาส์ขยับลง (dy > 0); viewSensY = ตอนขยับขึ้น
 
     // ===== ระบบสบัดเมาส์: คงที่ / บิต =====
     // true = ระบบบิต (เฉพาะ VIP) / false = ระบบคงที่ (โซนความเร็วคงที่ ทั้ง X และ Y)
@@ -652,6 +653,8 @@ public class MouseController {
         void onMouseExtraButton(int code, boolean down);
         // [เพิ่ม] ลูกกลิ้งเมาส์เลื่อนขึ้น/ลง: amount > 0 = เลื่อนขึ้น (ล้อหมุนไปข้างหน้า), < 0 = เลื่อนลง
         void onMouseScroll(float amount);
+        // [BONGO] เมาส์ขยับตอนล็อค (โหมดมุมมอง): dx, dy ดิบ ก่อนคูณความไว  (default = ไม่ทำอะไร จึงไม่กระทบคลาสอื่น)
+        default void onMouseMoved(float dx, float dy) {}
     }
 
     public MouseController(Context context, WindowManager windowManager, float maxWidth, float maxHeight, int cursorSize, float sensitivity, MouseEventListener listener) {
@@ -691,8 +694,14 @@ public class MouseController {
     }
 
     public void setViewSensitivity(float sx, float sy) {
+        setViewSensitivity(sx, sy, sy); // ไม่ได้แยก = ลงเท่ากับขึ้น (พฤติกรรมเดิม)
+    }
+
+    // [Y-DOWN] syDown = ความไวแกน Y ตอนเลื่อนเมาส์ลง
+    public void setViewSensitivity(float sx, float sy, float syDown) {
         this.viewSensX = softenViewSens(sx, VIEW_SENS_PIVOT_X, VIEW_SPEED_SCALE_X);
         this.viewSensY = softenViewSens(sy, VIEW_SENS_PIVOT_Y, VIEW_SPEED_SCALE_Y);
+        this.viewSensYDown = softenViewSens(syDown, VIEW_SENS_PIVOT_Y, VIEW_SPEED_SCALE_Y);
     }
 
     // ตั้งความถี่ส่งตำแหน่งของโหมดมุมมอง (Hz) 0 = ซิงค์กับเฟรมจอ
@@ -1122,6 +1131,10 @@ public class MouseController {
                     sumDy += e.getHistoricalY(h);
                 }
 
+                if (isMouseMode) {
+                    try { eventListener.onMouseMoved(sumDx, sumDy); } catch (Throwable ignored) {} // [BONGO]
+                }
+
                 float speed = (float) Math.hypot(sumDx, sumDy);
                 // โหมดมุมมอง: ความเร็วคงที่ไม่มีความเร่ง / โหมดเคอร์เซอร์ปกติ: มีความเร่งเหมือนเดิม
                 float gain = isMouseMode
@@ -1219,7 +1232,7 @@ public class MouseController {
                         final float mvX = dx * gain * viewSensX * CONST_X_SPEED_SCALE;
 
                         // แกน Y: ชะลอเฉพาะตอนนิ้วเสมือนอยู่นอกจอ
-                        viewY += dy * gain * viewSensY
+                        viewY += dy * gain * (dy > 0f ? viewSensYDown : viewSensY)
                                 * constOffscreenFactor((float) viewY, maxScreenHeight, CONST_OFFSCREEN_GAIN_Y);
                         if (VIEW_Y_FREE_IN_ZONE) {
                             final double yLim = maxScreenHeight * VIEW_Y_LIMIT_SCREENS;
@@ -1303,7 +1316,7 @@ public class MouseController {
 
                     // ===== ระบบบิต / พฤติกรรมเดิม =====
                     viewX += dx * gain * viewSensX * factorX((float) viewX);
-                    viewY += dy * gain * viewSensY * offscreenFactorY((float) viewY, maxScreenHeight, OFFSCREEN_GAIN_Y);
+                    viewY += dy * gain * (dy > 0f ? viewSensYDown : viewSensY) * offscreenFactorY((float) viewY, maxScreenHeight, OFFSCREEN_GAIN_Y);
 
                     armIdleRecenter();
 
