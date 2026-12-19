@@ -203,10 +203,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private volatile boolean isTargetInForeground = true;
 
-    // ===== [BONGO] Bongo Cat: shown only while the game is in the foreground, reacts only in lock (view) mode =====
-    private BongoCatOverlay bongo;
-    private WindowManager bongoWm;
-
     private boolean isTypingMode = false;
     private boolean batchLoading = false;
     // [NO-BLINK] true from the moment a preset starts loading until every button window has been laid out and drawn once.
@@ -741,7 +737,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             createAddMenuWindow();
             createIconSettingsWindow();
             createCloudWindow();
-            refreshCrosshair(); refreshBongo(); // [AIM][BONGO]
+            refreshCrosshair(); // [AIM]
 
             // [FIX] the create*() helpers swallow their own exceptions, so verify that the floating icon
             // really got attached. If not, fail loudly (logged) and let tryBuild() retry.
@@ -956,7 +952,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             createAddMenuWindow();
             createIconSettingsWindow();
             createCloudWindow();
-            refreshCrosshair(); refreshBongo(); // [AIM][BONGO]
+            refreshCrosshair(); // [AIM]
 
             mouseController = new MouseController(ui(), windowManager, maxScreenWidth, maxScreenHeight,
                     cursorSize, mouseSensitivity, this);
@@ -1056,7 +1052,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         markActivity(); // [REST]
         if (restView != null) { hideRestScreen(); return; }
         if (destroyed || isEditModeActive() || !isTargetInForeground || !isMouseMode) return;
-        bongoMouse(); // [BONGO]
 
         startRecoil(); // [RECOIL] fire held -> start pulling the view
 
@@ -1120,7 +1115,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         markActivity(); // [REST]
         if (restView != null) { hideRestScreen(); return; }
         if (destroyed || amount == 0f) return;
-        bongoMouse(); // [BONGO]
         final int code = amount > 0f ? KEY_WHEEL_UP : KEY_WHEEL_DOWN;
         if (isWaitingForKey && pendingMappingButton != null) {
             assignMouseCodeToPending(code);
@@ -2143,8 +2137,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             // [lag fix] drop key-repeat frames (value==2) at the source, no need to post to the main thread
             // (mapped buttons only use down/up anyway)
             if (value == 2) return;
-            final boolean bongoDown = value == 1; // [BONGO]
-            handler.post(() -> bongoKey(scanCode, bongoDown));
             handler.post(() -> onKbKey(scanCode, value));
         }
         @Override public void onEscape() {
@@ -3996,45 +3988,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         } catch (Throwable t) {
             Log.e("AIM", "refreshCrosshair failed", t);
         }
-    }
-
-    // ===== [BONGO] =====
-    private void refreshBongo() {
-        if (destroyed || windowManager == null) return;
-        try {
-            if (bongo != null && bongoWm != windowManager) { bongo.hide(); bongo = null; } // ย้ายจอ
-            boolean want = isTargetInForeground;
-            if (!want) {
-                if (bongo != null) { bongo.hide(); bongo = null; }
-                return;
-            }
-            if (bongo == null) {
-                bongo = new BongoCatOverlay(ui(), windowManager, overlayType());
-                bongoWm = windowManager;
-                bongo.show();
-                if (!bongo.isShowing()) { bongo = null; return; }
-                bringCursorToFront(); // ให้เคอร์เซอร์อยู่หน้าแมว
-            }
-        } catch (Throwable t) {
-            Log.e("BONGO", "refreshBongo failed", t);
-        }
-    }
-
-    // แมวกดคีย์บอร์ดเฉพาะตอนล็อคเมาส์ (โหมดมุมมอง) ออกจากโหมดแล้วให้ยกมือ
-    private void bongoKey(int scanCode, boolean down) {
-        try {
-            if (bongo == null) return;
-            if (isMouseMode) bongo.onKey(scanCode, down); else bongo.releaseAll();
-        } catch (Throwable ignored) {}
-    }
-
-    private void bongoMouse() {
-        try { if (bongo != null && isMouseMode) bongo.onMouse(); } catch (Throwable ignored) {}
-    }
-
-    @Override
-    public void onMouseMoved(float dx, float dy) {
-        try { if (bongo != null && isMouseMode) bongo.onMouseMove(dx, dy); } catch (Throwable ignored) {}
     }
 
     private void closeCrosshairSettings() {
@@ -7707,7 +7660,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         if (floatingView == null) return;
 
-        refreshCrosshair(); refreshBongo(); // [AIM][BONGO] โชว์เฉพาะตอนอยู่ในเกม
+        refreshCrosshair(); // [AIM] โชว์เฉพาะตอนอยู่ในเกม
 
         if (nowForeground) {
             if (!isEditModeActive() && floatingView.getVisibility() != View.VISIBLE) {
@@ -7959,7 +7912,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     @Override
     public void onDestroy() {
-        try { if (bongo != null) { bongo.hide(); bongo = null; } } catch (Throwable ignored) {} // [BONGO]
         removeTapDots();
         hideRestScreen(); // [REST]
         removeTouchWatcher();
