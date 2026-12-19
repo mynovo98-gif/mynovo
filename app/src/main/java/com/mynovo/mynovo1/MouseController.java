@@ -345,9 +345,51 @@ public class MouseController {
     // ตำแหน่ง X ที่วางนิ้วเสมือนล่าสุด (อัปเดตทุกครั้งที่ simulateDown ในโหมดมุมมอง)
     private double anchorX = 0.0;
 
+    // [ใหม่] เลือกรูปทรงเส้นโค้งชดเชยแกน X (ตัวคูณ = 1.0 ที่จุดวางนิ้วเสมอ ทุกแบบ):
+    //   0 = แบบเดิม            1 / (1 + k*d)                       (เชิงเส้นในตัวหาร, d = หน่วยจอ)
+    //   1 = กำลังสอง [ค่าเริ่มต้น] floor + (1-floor) / (1 + k*d^2)  (ใกล้จุดวางแทบไม่ลด แล้วตกเร็วเมื่อไกล, มีพื้นขั้นต่ำ)
+    //   2 = อิงระยะจริง/DPI    1 / (1 + (326/dpi) * ระยะพิกเซล / DIV)  (เส้นโค้งชันมาก เป็นแบบเดียวกันทุกขนาดจอ)
+    // ถ้ารู้สึกแย่กว่าเดิม ตั้งเป็น 0 เพื่อกลับไปใช้ของเดิมทุกอย่าง
+    private static final int X_DIST_MODEL = 1;
+
+    // แบบ 1: k ฝั่งซ้ายคงอัตราส่วนซ้าย:ขวา เดิม (0.50 : 0.30) ไว้ = ซ้ายยังช้ากว่าขวาเหมือนที่จูนไว้
+    private static final float X_DIST_QUAD_K_RIGHT = 5.6f;
+    private static final float X_DIST_QUAD_K_LEFT = X_DIST_QUAD_K_RIGHT * (X_DIST_COMP_LEFT / X_DIST_COMP_RIGHT);
+    // ตัวคูณต่ำสุดเมื่อไกลมากๆ (0 = ลดจนเกือบหยุด)
+    private static final float X_DIST_QUAD_FLOOR = 0.02f;
+
+    // แบบ 2: ตัวหารระยะ (ยิ่งมาก = ลดช้าลง) ฝั่งซ้ายคูณระยะเพิ่มตามอัตราส่วนซ้าย:ขวาเดิม
+    private static final float X_DIST_HYP_DIV = 100f;
+    private static final float X_DIST_HYP_REF_DPI = 326f;
+    private float cachedDensityDpi = 0f;
+
+    private float densityDpi() {
+        if (cachedDensityDpi <= 0f) {
+            try {
+                cachedDensityDpi = context.getResources().getDisplayMetrics().densityDpi;
+            } catch (Exception ignored) {}
+            if (cachedDensityDpi <= 0f) cachedDensityDpi = X_DIST_HYP_REF_DPI;
+        }
+        return cachedDensityDpi;
+    }
+
     private float xDistFactor(double x) {
-        final double d = (x - anchorX) / Math.max(1f, maxScreenWidth); // หน่วย: จอ
-        final double k = d >= 0.0 ? X_DIST_COMP_RIGHT : X_DIST_COMP_LEFT;
+        final double dpx = x - anchorX;
+        final double d = dpx / Math.max(1f, maxScreenWidth); // หน่วย: จอ
+        final boolean right = d >= 0.0;
+
+        if (X_DIST_MODEL == 1) {
+            final double k = right ? X_DIST_QUAD_K_RIGHT : X_DIST_QUAD_K_LEFT;
+            return (float) (X_DIST_QUAD_FLOOR + (1.0 - X_DIST_QUAD_FLOOR) / (1.0 + k * d * d));
+        }
+        if (X_DIST_MODEL == 2) {
+            final double side = right ? 1.0 : (X_DIST_COMP_LEFT / X_DIST_COMP_RIGHT);
+            final double t = (X_DIST_HYP_REF_DPI / densityDpi()) * Math.abs(dpx) * side;
+            return (float) (1.0 / (1.0 + t / X_DIST_HYP_DIV));
+        }
+
+        // แบบเดิม
+        final double k = right ? X_DIST_COMP_RIGHT : X_DIST_COMP_LEFT;
         return (float) (1.0 / (1.0 + k * Math.abs(d)));
     }
 
