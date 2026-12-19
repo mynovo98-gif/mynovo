@@ -75,15 +75,15 @@ public class MouseController {
     // true = แกน X ลากทะลุขอบจอได้ ไม่ยก-วางนิ้วใหม่
     private static final boolean VIEW_X_FREE_IN_ZONE = true;
     // ลอยไกลสุดของแกน X กี่เท่าของความกว้างจอ
-    private static final float VIEW_X_LIMIT_SCREENS = 5f;
+    private static final float VIEW_X_LIMIT_SCREENS = 20f;
 
     // ซีกซ้ายของจอช้ากว่าซีกขวา (ระบบคงที่ แกน X)
-    private static final float CONST_LEFT_HALF_GAIN = 0.70f;
+    private static final float CONST_LEFT_HALF_GAIN = 1.0f; // [ไม่ใช้แล้ว] แกน X ใช้ xDistFactor() แทน (เดิม 0.70)
     private static final float CONST_LEFT_HALF_X = 0.5f;
     private static final float CONST_LEFT_HALF_BAND = 0.2f;
 
     // ความเร็วตอนนิ้วเสมือนอยู่นอกจอ (ระบบคงที่) 1.0 = ไม่ลด
-    private static final float CONST_OFFSCREEN_GAIN_X = 0.20f;
+    private static final float CONST_OFFSCREEN_GAIN_X = 1.0f; // [ไม่ใช้แล้ว] แกน X ใช้ xDistFactor() แทน (เดิม 0.20)
     private static final float CONST_OFFSCREEN_GAIN_Y = 1.0f;
     private static final float CONST_OFFSCREEN_BAND = 1.0f;
 
@@ -336,6 +336,21 @@ public class MouseController {
         return offscreenFactor(x, maxScreenWidth, OFFSCREEN_GAIN_X);
     }
 
+    // ===== ตัวชดเชยแกน X ตามระยะจากจุดที่วางนิ้วเสมือน (ระบบคงที่) =====
+    // เกมเร่งความเร็วหมุนยิ่งนิ้วอยู่ไกลจากจุดที่วางนิ้ว (ทั้งในจอและนอกจอ ทั้งซ้ายและขวา)
+    // factor = 1 / (1 + k * ระยะ(หน่วย: จอ)) -> ต่อเนื่อง ไม่มีขั้น ไม่ขึ้นกับครึ่งจอ
+    // k = 0 ปิดชดเชย / ยังเร็วขึ้นตามระยะ = เพิ่ม k / ช้าลงตามระยะ = ลด k (จูนทีละ 0.05)
+    private static final float X_DIST_COMP_RIGHT = 0.30f; // นิ้วอยู่ขวาของจุดที่วาง
+    private static final float X_DIST_COMP_LEFT = 0.30f;  // นิ้วอยู่ซ้ายของจุดที่วาง
+    // ตำแหน่ง X ที่วางนิ้วเสมือนล่าสุด (อัปเดตทุกครั้งที่ simulateDown ในโหมดมุมมอง)
+    private double anchorX = 0.0;
+
+    private float xDistFactor(double x) {
+        final double d = (x - anchorX) / Math.max(1f, maxScreenWidth); // หน่วย: จอ
+        final double k = d >= 0.0 ? X_DIST_COMP_RIGHT : X_DIST_COMP_LEFT;
+        return (float) (1.0 / (1.0 + k * Math.abs(d)));
+    }
+
     // ตัวคูณซีกซ้าย (ระบบคงที่ แกน X): ซ้ายสุด = CONST_LEFT_HALF_GAIN, ขวา = 1.0 (smoothstep)
     private float constLeftHalfFactorX(float x) {
         float mid = CONST_LEFT_HALF_X * maxScreenWidth;
@@ -452,6 +467,7 @@ public class MouseController {
         viewX = nx;
         viewY = ny;
         mouseMoveToken = TouchSimulator.simulateDown(2, Math.round((float) viewX), Math.round((float) viewY));
+        anchorX = viewX;
     }
 
     private void sendViewMoveClamped() {
@@ -725,6 +741,7 @@ public class MouseController {
             if (mouseMoveToken == 0) return;
             viewX = sx;
             viewY = sy;
+            anchorX = sx;
         }
 
         viewX += dx;
@@ -1153,6 +1170,7 @@ public class MouseController {
                         viewX = Math.max(0.0, Math.min(maxScreenWidth - 1, viewX));
                         viewY = Math.max(0.0, Math.min(maxScreenHeight - 1, viewY));
                         mouseMoveToken = TouchSimulator.simulateDown(2, Math.round((float) viewX), Math.round((float) viewY));
+                        anchorX = viewX;
                     }
 
                     // คำนวณ dt เสมอ เพื่อใช้ตรวจจับ "ช่วงเงียบ" ของระบบคงที่ด้วย
@@ -1236,8 +1254,7 @@ public class MouseController {
 
                         // แกน X ลากทะลุขอบจอได้
                         if (VIEW_X_FREE_IN_ZONE) {
-                            viewX += mvX * constLeftHalfFactorX((float) viewX)
-                                    * constOffscreenFactor((float) viewX, maxScreenWidth, CONST_OFFSCREEN_GAIN_X);
+                            viewX += mvX * xDistFactor(viewX);
                             final double xLim = maxScreenWidth * VIEW_X_LIMIT_SCREENS;
                             if (viewX < -xLim) viewX = -xLim;
                             else if (viewX > maxScreenWidth + xLim) viewX = maxScreenWidth + xLim;
@@ -1337,6 +1354,7 @@ public class MouseController {
                         viewX = startX;
                         viewY = startY;
                         mouseMoveToken = TouchSimulator.simulateDown(2, Math.round((float) viewX), Math.round((float) viewY));
+                        anchorX = viewX;
                     } else {
                         scheduleViewInject();
                     }
@@ -1572,6 +1590,7 @@ public class MouseController {
                 viewY = hasCustomTarget ? targetBtnY : maxScreenHeight * 0.5f;
 
                 mouseMoveToken = TouchSimulator.simulateDown(2, Math.round((float) viewX), Math.round((float) viewY));
+                anchorX = viewX;
             }
 
             // แค่ซ่อนเคอร์เซอร์ ไม่ลบ view ทิ้ง
