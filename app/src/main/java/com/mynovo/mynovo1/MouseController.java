@@ -70,7 +70,10 @@ public class MouseController {
     // true = แกน Y ลากทะลุขอบจอได้ ไม่ยก-วางนิ้วใหม่
     private static final boolean VIEW_Y_FREE_IN_ZONE = true;
     // ลอยไกลสุดของแกน Y กี่เท่าของความสูงจอ
-    private static final float VIEW_Y_LIMIT_SCREENS = 50f;
+    // [แก้อาการหน่วงแกน Y] เดิม 50f: ยกเมาส์ขึ้น/ลงจนนิ้วเสมือนหลุดขอบจอไปไกล พอกลับทิศต้อง "ลากกลับเข้าจอก่อน"
+    // กล้องถึงจะขยับ (รู้สึกหน่วง/ค้าง) -> จำกัดให้เลยขอบได้นิดเดียว ไม่ได้แตะความไว Y
+    // ถ้ายังรู้สึกว่าหน่วงเหมือนเดิม ไม่ใช่สาเหตุนี้ ปรับกลับเป็น 50f ได้
+    private static final float VIEW_Y_LIMIT_SCREENS = 0.15f;
 
     // true = แกน X ลากทะลุขอบจอได้ ไม่ยก-วางนิ้วใหม่
     private static final boolean VIEW_X_FREE_IN_ZONE = true;
@@ -1285,7 +1288,8 @@ public class MouseController {
                     if (!viewFlickAccel && dtMsFull > POST_GAP_MS) {
                         float capPx = POST_GAP_MAX_V * Math.min(dtMsFull, POST_GAP_CAP_DT_MS);
                         dx = Math.max(-capPx, Math.min(capPx, dx));
-                        dy = Math.max(-capPx, Math.min(capPx, dy));
+                        // [แก้อาการหน่วงแกน Y] ไม่บีบ dy: แกน X ข้ามเพดานนี้อยู่แล้ว (ใช้ sumDx ดิบ) และต้นฉบับ
+                        // (xc3 -> pw7) ก็ไม่บีบ ทำให้ Y ช้ากว่า X ตอนเริ่มขยับหลังหยุดนิ่ง >150ms
                     }
 
                     // ระบบคงที่เท่านั้น: เพดานความเร็วดิบ (ตอนนี้ปิดอยู่ = 0)
