@@ -653,8 +653,6 @@ public class MouseController {
         void onMouseExtraButton(int code, boolean down);
         // [เพิ่ม] ลูกกลิ้งเมาส์เลื่อนขึ้น/ลง: amount > 0 = เลื่อนขึ้น (ล้อหมุนไปข้างหน้า), < 0 = เลื่อนลง
         void onMouseScroll(float amount);
-        // [BONGO] เมาส์ขยับตอนล็อค (โหมดมุมมอง): dx, dy ดิบ ก่อนคูณความไว  (default = ไม่ทำอะไร จึงไม่กระทบคลาสอื่น)
-        default void onMouseMoved(float dx, float dy) {}
     }
 
     public MouseController(Context context, WindowManager windowManager, float maxWidth, float maxHeight, int cursorSize, float sensitivity, MouseEventListener listener) {
@@ -1129,10 +1127,6 @@ public class MouseController {
                 for (int h = 0; h < e.getHistorySize(); h++) {
                     sumDx += e.getHistoricalX(h);
                     sumDy += e.getHistoricalY(h);
-                }
-
-                if (isMouseMode) {
-                    try { eventListener.onMouseMoved(sumDx, sumDy); } catch (Throwable ignored) {} // [BONGO]
                 }
 
                 float speed = (float) Math.hypot(sumDx, sumDy);
