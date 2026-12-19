@@ -203,6 +203,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private volatile boolean isTargetInForeground = true;
 
+    // ===== [BONGO] Bongo Cat: shown only while the game is in the foreground, reacts only in lock (view) mode =====
+    private BongoCatOverlay bongo;
+    private WindowManager bongoWm;
+
     private boolean isTypingMode = false;
     private boolean batchLoading = false;
     // [NO-BLINK] true from the moment a preset starts loading until every button window has been laid out and drawn once.
@@ -228,6 +232,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private Map<View, Float> buttonAlphaMap = new HashMap<>();
     private Map<View, Float> buttonSensXMap = new HashMap<>();
     private Map<View, Float> buttonSensYMap = new HashMap<>();
+    private Map<View, Float> buttonSensYDownMap = new HashMap<>(); // [Y-DOWN] ไม่มีค่า = ใช้เท่ากับ Y ขึ้น
+    private Map<View, Boolean> buttonSensYDownOnMap = new HashMap<>(); // [Y-DOWN] สวิตช์เปิด/ปิด (ไม่มีค่า = ปิด)
     private Map<View, Integer> buttonHzMap = new HashMap<>();
     private Map<View, float[]> buttonFlickMap = new HashMap<>();
 
@@ -735,7 +741,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             createAddMenuWindow();
             createIconSettingsWindow();
             createCloudWindow();
-            refreshCrosshair(); // [AIM]
+            refreshCrosshair(); refreshBongo(); // [AIM][BONGO]
 
             // [FIX] the create*() helpers swallow their own exceptions, so verify that the floating icon
             // really got attached. If not, fail loudly (logged) and let tryBuild() retry.
@@ -925,7 +931,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             buttonSizeDpMap.clear();
             buttonAlphaMap.clear();
             buttonSensXMap.clear();
-            buttonSensYMap.clear();
+            buttonSensYMap.clear(); buttonSensYDownMap.clear(); buttonSensYDownOnMap.clear();
             buttonHzMap.clear();
             buttonFlickMap.clear();
             clearAllRapidData();
@@ -950,7 +956,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             createAddMenuWindow();
             createIconSettingsWindow();
             createCloudWindow();
-            refreshCrosshair(); // [AIM]
+            refreshCrosshair(); refreshBongo(); // [AIM][BONGO]
 
             mouseController = new MouseController(ui(), windowManager, maxScreenWidth, maxScreenHeight,
                     cursorSize, mouseSensitivity, this);
@@ -1050,6 +1056,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         markActivity(); // [REST]
         if (restView != null) { hideRestScreen(); return; }
         if (destroyed || isEditModeActive() || !isTargetInForeground || !isMouseMode) return;
+        bongoMouse(); // [BONGO]
 
         startRecoil(); // [RECOIL] fire held -> start pulling the view
 
@@ -1113,6 +1120,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         markActivity(); // [REST]
         if (restView != null) { hideRestScreen(); return; }
         if (destroyed || amount == 0f) return;
+        bongoMouse(); // [BONGO]
         final int code = amount > 0f ? KEY_WHEEL_UP : KEY_WHEEL_DOWN;
         if (isWaitingForKey && pendingMappingButton != null) {
             assignMouseCodeToPending(code);
@@ -2135,6 +2143,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             // [lag fix] drop key-repeat frames (value==2) at the source, no need to post to the main thread
             // (mapped buttons only use down/up anyway)
             if (value == 2) return;
+            final boolean bongoDown = value == 1; // [BONGO]
+            handler.post(() -> bongoKey(scanCode, bongoDown));
             handler.post(() -> onKbKey(scanCode, value));
         }
         @Override public void onEscape() {
@@ -2626,9 +2636,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void createReplayBar() {
         try {
-            // height/icon size stay as before (based on 0.32 of the screen width); the bar itself is wider to fit 4 icons
-            final int barH = Math.round(Math.round(maxScreenWidth * 0.32f) * 263f / 1024f);   // same ratio as bar_bottom.png
-            final int barW = Math.round(maxScreenWidth * 0.38f);
+            final int barW = Math.round(maxScreenWidth * 0.32f);
+            final int barH = Math.round(barW * 263f / 1024f);   // same ratio as bar_bottom.png
 
             FrameLayout bar = new FrameLayout(ui());
             // one single dark layer (stacking bar_bottom.png on a base looked like two overlapping bars)
@@ -2640,11 +2649,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             ImageView btn = new ImageView(ui());
             btn.setScaleType(ImageView.ScaleType.FIT_CENTER);
             int iconSize = Math.round(barH * 0.86f);
-            // 4 icons evenly spaced around the center: rest | camera | aim | 16:9
-            final int step = Math.round(iconSize * 1.4f);
             FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(iconSize, iconSize);
             ilp.gravity = Gravity.CENTER;
-            ilp.rightMargin = Math.round(step * 0.5f);
             btn.setLayoutParams(ilp);
             btn.setClickable(true);
             btn.setOnClickListener(v -> onReplayBarClick());
@@ -2658,28 +2664,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 aim.setImageResource(aimRes);
                 FrameLayout.LayoutParams alp = new FrameLayout.LayoutParams(iconSize, iconSize);
                 alp.gravity = Gravity.CENTER;
-                alp.leftMargin = Math.round(step * 0.5f);
+                alp.leftMargin = Math.round(iconSize * 1.4f);
                 aim.setLayoutParams(alp);
                 aim.setClickable(true);
                 aim.setContentDescription("เป้ากลางจอ");
                 aim.setOnClickListener(v -> openCrosshairSettings()); // [AIM]
                 bar.addView(aim);
-            }
-
-            // [RATIO] 16:9 button at the far right (image: res/drawable/btn_ratio_169.png). Only shown once the image exists.
-            int ratioRes = getDrawableId("btn_ratio_169", 0);
-            if (ratioRes != 0) {
-                ImageView ratio = new ImageView(ui());
-                ratio.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                ratio.setImageResource(ratioRes);
-                FrameLayout.LayoutParams qlp = new FrameLayout.LayoutParams(iconSize, iconSize);
-                qlp.gravity = Gravity.CENTER;
-                qlp.leftMargin = Math.round(step * 1.5f);
-                ratio.setLayoutParams(qlp);
-                ratio.setClickable(true);
-                ratio.setContentDescription("16:9");
-                ratio.setOnClickListener(v -> onRatioClick());
-                bar.addView(ratio);
             }
 
             // [REST] ปุ่มตั้งค่าพักหน้าจอ ทางซ้ายของกล้อง (res/drawable/btn_rest.png)
@@ -2689,7 +2679,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             restBtn.setContentDescription("พักหน้าจอ");
             FrameLayout.LayoutParams rlp = new FrameLayout.LayoutParams(iconSize, iconSize);
             rlp.gravity = Gravity.CENTER;
-            rlp.rightMargin = Math.round(step * 1.5f);
+            rlp.rightMargin = Math.round(iconSize * 1.4f);
             restBtn.setLayoutParams(rlp);
             restBtn.setOnClickListener(v -> openRestSettings());
             bar.addView(restBtn);
@@ -2736,11 +2726,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             }
             replayBarBtn.setAlpha(1f); // dim = instant replay is OFF
         } catch (Throwable ignored) {}
-    }
-
-    // [RATIO] TODO: put what the 16:9 button should do here (for now it only shows a toast)
-    private void onRatioClick() {
-        Toast.makeText(this, "16:9", Toast.LENGTH_SHORT).show();
     }
 
     private void onReplayBarClick() {
@@ -4013,6 +3998,45 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
     }
 
+    // ===== [BONGO] =====
+    private void refreshBongo() {
+        if (destroyed || windowManager == null) return;
+        try {
+            if (bongo != null && bongoWm != windowManager) { bongo.hide(); bongo = null; } // ย้ายจอ
+            boolean want = isTargetInForeground;
+            if (!want) {
+                if (bongo != null) { bongo.hide(); bongo = null; }
+                return;
+            }
+            if (bongo == null) {
+                bongo = new BongoCatOverlay(ui(), windowManager, overlayType());
+                bongoWm = windowManager;
+                bongo.show();
+                if (!bongo.isShowing()) { bongo = null; return; }
+                bringCursorToFront(); // ให้เคอร์เซอร์อยู่หน้าแมว
+            }
+        } catch (Throwable t) {
+            Log.e("BONGO", "refreshBongo failed", t);
+        }
+    }
+
+    // แมวกดคีย์บอร์ดเฉพาะตอนล็อคเมาส์ (โหมดมุมมอง) ออกจากโหมดแล้วให้ยกมือ
+    private void bongoKey(int scanCode, boolean down) {
+        try {
+            if (bongo == null) return;
+            if (isMouseMode) bongo.onKey(scanCode, down); else bongo.releaseAll();
+        } catch (Throwable ignored) {}
+    }
+
+    private void bongoMouse() {
+        try { if (bongo != null && isMouseMode) bongo.onMouse(); } catch (Throwable ignored) {}
+    }
+
+    @Override
+    public void onMouseMoved(float dx, float dy) {
+        try { if (bongo != null && isMouseMode) bongo.onMouseMove(dx, dy); } catch (Throwable ignored) {}
+    }
+
     private void closeCrosshairSettings() {
         removeViewSafely(crosshairSetView);
         crosshairSetView = null;
@@ -5019,7 +5043,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         loc[1] + b.getHeight() / 2f);
                 Float sx = buttonSensXMap.get(b);
                 Float sy = buttonSensYMap.get(b);
-                mouseController.setViewSensitivity(sx != null ? sx : 1f, sy != null ? sy : 1f);
+                Float syd = buttonSensYDownMap.get(b); // [Y-DOWN]
+                Boolean sydOn = buttonSensYDownOnMap.get(b);
+                float syUp = sy != null ? sy : 1f;
+                boolean sepDown = sydOn != null && sydOn && syd != null; // ปิดสวิตช์ = ลงใช้ค่าเดียวกับขึ้น
+                mouseController.setViewSensitivity(sx != null ? sx : 1f, syUp, sepDown ? syd : syUp);
                 Integer hz = buttonHzMap.get(b);
                 mouseController.setViewHz(hz != null ? hz : 500);
                 float[] fc = flickCfg(b);
@@ -5045,10 +5073,17 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private void addSensRow(LinearLayout layout, final View container, final boolean isX) {
+        addSensRow(layout, container, isX ? 0 : 1);
+    }
+
+    // axis: 0 = X, 1 = Y ขึ้น, 2 = Y ลง  [Y-DOWN]
+    private void addSensRow(LinearLayout layout, final View container, final int axis) {
         final float MIN = 0.01f, MAX = 10.0f;
-        final Map<View, Float> map = isX ? buttonSensXMap : buttonSensYMap;
-        final String name = isX ? Lang.tr("X axis speed: ") : Lang.tr("Y axis speed: ");
+        final Map<View, Float> map = axis == 0 ? buttonSensXMap : (axis == 1 ? buttonSensYMap : buttonSensYDownMap);
+        final String name = axis == 0 ? Lang.tr("X axis speed: ")
+                : (axis == 1 ? "\u2191 " + Lang.tr("Y axis speed: ") : "\u2193 " + Lang.tr("Y axis speed: "));
         Float saved = map.get(container);
+        if (saved == null && axis == 2) saved = buttonSensYMap.get(container); // ค่าเริ่มต้นของ "ลง" = เท่ากับ Y ขึ้น
         float cur = saved != null ? saved : 1.0f;
         cur = Math.max(MIN, Math.min(MAX, cur));
 
@@ -5090,6 +5125,39 @@ public class FloatingService extends Service implements MouseController.MouseEve
         row.addView(bar);
         row.addView(plus);
         layout.addView(row);
+    }
+
+    // [Y-DOWN] สวิตช์เปิด/ปิด แกน Y ลงแยก (ปิด = ลงใช้ค่าเดียวกับขึ้น เหมือนเดิม)
+    private void addYDownSettings(LinearLayout layout, final View container) {
+        layout.addView(createSettingsLabel("\u2193 Y axis down - separate speed"));
+        LinearLayout modeRow = new LinearLayout(ui());
+        modeRow.setOrientation(LinearLayout.HORIZONTAL);
+        modeRow.setGravity(Gravity.CENTER);
+        final Button btnOff = createSubMenuOption(Lang.tr("Off"), "#2E3447", null);
+        final Button btnOn = createSubMenuOption(Lang.tr("On"), "#2E3447", null);
+        modeRow.addView(btnOff);
+        modeRow.addView(btnOn);
+        layout.addView(modeRow);
+
+        final LinearLayout group = new LinearLayout(ui());
+        group.setOrientation(LinearLayout.VERTICAL);
+        addSensRow(group, container, 2);
+        layout.addView(group);
+
+        final Runnable refresh = () -> {
+            Boolean o = buttonSensYDownOnMap.get(container);
+            boolean on = o != null && o;
+            styleModeButton(btnOff, !on);
+            styleModeButton(btnOn, on);
+            group.setVisibility(on ? View.VISIBLE : View.GONE);
+        };
+        btnOff.setOnClickListener(v -> {
+            buttonSensYDownOnMap.put(container, false); refresh.run(); applyViewSettingsFromButton(); savePresetToCloud();
+        });
+        btnOn.setOnClickListener(v -> {
+            buttonSensYDownOnMap.put(container, true); refresh.run(); applyViewSettingsFromButton(); savePresetToCloud();
+        });
+        refresh.run();
     }
 
     private String hzLabel(int hz) {
@@ -6056,7 +6124,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         buttonSizeDpMap.clear();
         buttonAlphaMap.clear();
         buttonSensXMap.clear();
-        buttonSensYMap.clear();
+        buttonSensYMap.clear(); buttonSensYDownMap.clear(); buttonSensYDownOnMap.clear();
         buttonHzMap.clear();
         buttonFlickMap.clear();
         clearAllRapidData();
@@ -7001,6 +7069,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     buttonAlphaMap.remove(mapBtnContainer);
                     buttonSensXMap.remove(mapBtnContainer);
                     buttonSensYMap.remove(mapBtnContainer);
+                    buttonSensYDownMap.remove(mapBtnContainer);
+                    buttonSensYDownOnMap.remove(mapBtnContainer);
                     buttonHzMap.remove(mapBtnContainer);
                     buttonFlickMap.remove(mapBtnContainer);
                     savePresetToCloud();
@@ -7240,6 +7310,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if ("HIDE_MOUSE".equals(type)) {
                 addSensRow(layout, container, true);
                 addSensRow(layout, container, false);
+                addYDownSettings(layout, container); // [Y-DOWN]
 
                 // [removed] the "X axis boost" and "stickiness" rows were removed from the View settings.
                 // An empty group is kept only because addFlickSettings() needs it for the Constant/Bit switch.
@@ -7345,6 +7416,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (sxv != null) obj.put("sx", (double) sxv);
                 Float syv = buttonSensYMap.get(btn);
                 if (syv != null) obj.put("sy", (double) syv);
+                Float sydv = buttonSensYDownMap.get(btn); // [Y-DOWN]
+                if (sydv != null) obj.put("syd", (double) sydv);
+                Boolean sydonv = buttonSensYDownOnMap.get(btn);
+                if (sydonv != null) obj.put("sydon", (boolean) sydonv);
                 Integer hzv = buttonHzMap.get(btn);
                 if (hzv != null) obj.put("hz", (int) hzv);
                 float[] fc = buttonFlickMap.get(btn);
@@ -7400,7 +7475,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 buttonSizeDpMap.clear();
                 buttonAlphaMap.clear();
                 buttonSensXMap.clear();
-                buttonSensYMap.clear();
+                buttonSensYMap.clear(); buttonSensYDownMap.clear(); buttonSensYDownOnMap.clear();
                 buttonHzMap.clear();
                 buttonFlickMap.clear();
                 clearAllRapidData();
@@ -7429,6 +7504,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
                             View added = mappingButtons.get(mappingButtons.size() - 1);
                             if (obj.has("sx")) buttonSensXMap.put(added, (float) obj.getDouble("sx"));
                             if (obj.has("sy")) buttonSensYMap.put(added, (float) obj.getDouble("sy"));
+                            if (obj.has("syd")) buttonSensYDownMap.put(added, (float) obj.getDouble("syd")); // [Y-DOWN]
+                            if (obj.has("sydon")) buttonSensYDownOnMap.put(added, obj.getBoolean("sydon"));
+                            else if (obj.has("syd")) buttonSensYDownOnMap.put(added, true); // พรีเซ็ตที่เซฟค่าลงไว้ก่อนมีสวิตช์ = เปิด
                             if (obj.has("hz")) buttonHzMap.put(added, obj.getInt("hz"));
                             if (obj.has("fm")) {
                                 final float sl0 = (float) obj.optDouble("sl", 0.0);
@@ -7629,7 +7707,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         if (floatingView == null) return;
 
-        refreshCrosshair(); // [AIM] โชว์เฉพาะตอนอยู่ในเกม
+        refreshCrosshair(); refreshBongo(); // [AIM][BONGO] โชว์เฉพาะตอนอยู่ในเกม
 
         if (nowForeground) {
             if (!isEditModeActive() && floatingView.getVisibility() != View.VISIBLE) {
@@ -7881,6 +7959,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     @Override
     public void onDestroy() {
+        try { if (bongo != null) { bongo.hide(); bongo = null; } } catch (Throwable ignored) {} // [BONGO]
         removeTapDots();
         hideRestScreen(); // [REST]
         removeTouchWatcher();
