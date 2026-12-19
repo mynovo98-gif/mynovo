@@ -83,7 +83,7 @@ public class MouseController {
     private static final float CONST_LEFT_HALF_BAND = 0.2f;
 
     // ความเร็วตอนนิ้วเสมือนอยู่นอกจอ (ระบบคงที่) 1.0 = ไม่ลด
-    private static final float CONST_OFFSCREEN_GAIN_X = 1.0f; // [ไม่ใช้แล้ว] แกน X ใช้ xDistFactor() แทน (เดิม 0.20)
+    private static final float CONST_OFFSCREEN_GAIN_X = 0.30f; // ความเร็วแกน X เมื่อนิ้วอยู่ห่างขอบจอ >= CONST_OFFSCREEN_BAND จอ (1.0 = ไม่หน่วง) ใช้ร่วมกับ xDistFactor()
     private static final float CONST_OFFSCREEN_GAIN_Y = 1.0f;
     private static final float CONST_OFFSCREEN_BAND = 1.0f;
 
@@ -341,7 +341,7 @@ public class MouseController {
     // factor = 1 / (1 + k * ระยะ(หน่วย: จอ)) -> ต่อเนื่อง ไม่มีขั้น ไม่ขึ้นกับครึ่งจอ
     // k = 0 ปิดชดเชย / ยังเร็วขึ้นตามระยะ = เพิ่ม k / ช้าลงตามระยะ = ลด k (จูนทีละ 0.05)
     private static final float X_DIST_COMP_RIGHT = 0.30f; // นิ้วอยู่ขวาของจุดที่วาง
-    private static final float X_DIST_COMP_LEFT = 0.30f;  // นิ้วอยู่ซ้ายของจุดที่วาง
+    private static final float X_DIST_COMP_LEFT = 0.50f;  // นิ้วอยู่ซ้ายของจุดที่วาง (มากกว่าขวา = ซ้ายช้ากว่า)
     // ตำแหน่ง X ที่วางนิ้วเสมือนล่าสุด (อัปเดตทุกครั้งที่ simulateDown ในโหมดมุมมอง)
     private double anchorX = 0.0;
 
@@ -1254,7 +1254,8 @@ public class MouseController {
 
                         // แกน X ลากทะลุขอบจอได้
                         if (VIEW_X_FREE_IN_ZONE) {
-                            viewX += mvX * xDistFactor(viewX);
+                            viewX += mvX * xDistFactor(viewX)
+                                    * constOffscreenFactor((float) viewX, maxScreenWidth, CONST_OFFSCREEN_GAIN_X);
                             final double xLim = maxScreenWidth * VIEW_X_LIMIT_SCREENS;
                             if (viewX < -xLim) viewX = -xLim;
                             else if (viewX > maxScreenWidth + xLim) viewX = maxScreenWidth + xLim;
