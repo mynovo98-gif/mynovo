@@ -136,6 +136,22 @@ public class MouseController {
     // จึงน่าจะมีผลเฉพาะตอนกดปุ่มค้าง ทำให้จังหวะ event ตอนยิงต่างจากตอนไม่ยิง)
     private static final boolean UNBUFFERED_WHILE_PRESSING = true;
 
+    // [ลดอาการสั่นตอนหัน] true = (Android 12 / API 31 ขึ้นไป) ขอ unbuffered dispatch ระดับ "แหล่งอินพุต" ของเมาส์ที่ถูก capture
+    // เหตุผล: requestUnbufferedDispatch(MotionEvent) ผูกกับสตรีม ACTION_DOWN จึงน่าจะมีผลเฉพาะตอนกดปุ่มค้าง
+    // ตอนไม่กดปุ่ม event ถูกรวมเป็นก้อนตามเฟรมจอ -> ตำแหน่งที่ส่งให้เกมเก่าสุดได้ถึง 1 เฟรมจอและจังหวะไม่ตรงกับเฟรมเกม (สั่น)
+    // แบบนี้ขอครั้งเดียวตอนได้ capture ใช้ได้ทั้งตอนกดและไม่กดปุ่ม / false = พฤติกรรมเดิม
+    private static final boolean UNBUFFERED_SOURCE = true;
+    private boolean unbufferedSourceOn = false;
+
+    private void setUnbufferedSource(boolean on) {
+        if (!UNBUFFERED_SOURCE || Build.VERSION.SDK_INT < 31 || mouseLockView == null) return;
+        if (unbufferedSourceOn == on) return;
+        try {
+            mouseLockView.requestUnbufferedDispatch(on ? android.view.InputDevice.SOURCE_MOUSE_RELATIVE : 0);
+            unbufferedSourceOn = on;
+        } catch (Throwable ignored) {}
+    }
+
     // [ใหม่] นิ้วเสมือนถูกล้างโดย TouchSimulator นานแค่ไหน (จำนวน MOVE ติดกัน) ถึงจะวางกลับ
     // วางกลับที่ "ตำแหน่งปัจจุบัน" ไม่ใช่จุดเริ่มต้น / ค่าสูง = ไม่ตื่นตูมกับการสะดุดชั่วคราว
     private static final int LOST_POINTER_STREAK_LIMIT = 30;
@@ -535,6 +551,7 @@ public class MouseController {
                 ok = false;
             }
             if (ok) {
+                setUnbufferedSource(true);
                 captureTries = 0;
                 captureForceCount = 0;
                 injectHandler.postDelayed(this, CAPTURE_WATCH_MS);
@@ -791,6 +808,7 @@ public class MouseController {
             @Override
             public void onPointerCaptureChange(boolean hasCapture) {
                 super.onPointerCaptureChange(hasCapture);
+                setUnbufferedSource(hasCapture);
                 if (!hasCapture && !destroyed && !isPaused && !typingMode) {
                     requestCaptureFast();
                 }
