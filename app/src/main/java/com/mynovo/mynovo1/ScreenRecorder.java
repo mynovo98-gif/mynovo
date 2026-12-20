@@ -112,14 +112,14 @@ public class ScreenRecorder {
     private int vdW, vdH;
     // when nothing is recording / replaying for this long, the capture session is released (privacy icon goes away)
     private static final long IDLE_RELEASE_MS = 10 * 60_000L;
-    private final Runnable idleRelease = () -> {
-        synchronized (ScreenRecorder.this) {
-            if (!recording && !replayOn && !running) {
-                stopPipeline(true);
-                fireState();
-            }
+    private final Runnable idleRelease = this::idleReleaseNow;
+
+    private synchronized void idleReleaseNow() {
+        if (!recording && !replayOn && !running) {
+            stopPipeline(true);
+            fireState();
         }
-    };
+    }
 
     // ---- audio (settings take effect the next time the pipeline starts) ----
     private boolean audioInternal = false;
