@@ -3,6 +3,19 @@ plugins {
     id 'com.google.gms.google-services'
 }
 
+// ---- Release signing: อ่านจาก environment (CI) หรือ keystore.properties (เครื่องตัวเอง) ----
+// ห้ามใส่รหัสผ่านหรือไฟล์ .jks ลง git
+def keystoreProps = new Properties()
+def keystorePropsFile = rootProject.file("keystore.properties")
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+def ksPath    = System.getenv("KEYSTORE_PATH")     ?: keystoreProps.getProperty("storeFile")
+def ksPass    = System.getenv("KEYSTORE_PASSWORD") ?: keystoreProps.getProperty("storePassword")
+def ksAlias   = System.getenv("KEY_ALIAS")         ?: keystoreProps.getProperty("keyAlias")
+def ksKeyPass = System.getenv("KEY_PASSWORD")      ?: keystoreProps.getProperty("keyPassword")
+def hasReleaseSigning = ksPath && ksPass && ksAlias && ksKeyPass
+
 android {
     namespace 'com.mynovo.mynovo1'
     compileSdk 35
@@ -29,20 +42,24 @@ android {
     }
 
     signingConfigs {
-        shared {
-            storeFile file("mynovo.jks")
-            storePassword "mynovo1234"
-            keyAlias "mynovo"
-            keyPassword "mynovo1234"
+        if (hasReleaseSigning) {
+            release {
+                storeFile rootProject.file(ksPath)
+                storePassword ksPass
+                keyAlias ksAlias
+                keyPassword ksKeyPass
+            }
         }
     }
 
     buildTypes {
         debug {
-            signingConfig signingConfigs.shared
+            // ใช้ debug keystore มาตรฐานของ Android Studio (ไม่ใช้คีย์ release)
         }
         release {
-            signingConfig signingConfigs.shared
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
