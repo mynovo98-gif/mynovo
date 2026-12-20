@@ -67,6 +67,8 @@ public class TouchSimulator {
     private static long downSeq = 0;
     private static final int MAX_P = 10;
     private static final MotionEvent.PointerProperties[] PROPS = new MotionEvent.PointerProperties[MAX_P];
+    // [SIZE FIX] ขนาดพื้นที่แตะ (0..1) ปกตินิ้วจริงอยู่ราว 0.02-0.1 ถ้านิ้วเสมือนกว้างไป เกมบางตัวอาจแปลผลต่างไป
+    private static final float TOUCH_SIZE = 0.02f;
     private static final MotionEvent.PointerCoords[] COORDS = new MotionEvent.PointerCoords[MAX_P];
     private static final int[] cacheIds = new int[MAX_P];
     private static final PointerState[] cacheStates = new PointerState[MAX_P];
@@ -527,7 +529,7 @@ public class TouchSimulator {
                 COORDS[i].x = state.x;
                 COORDS[i].y = state.y;
                 COORDS[i].pressure = 1.0f;
-                COORDS[i].size = 1.0f;
+                COORDS[i].size = TOUCH_SIZE; // [SIZE FIX] เดิม 1.0f (นิ้วใหญ่ผิดปกติ) -> 0.02f ขนาดนิ้วปกติ
 
                 if (cacheIds[i] == targetPointerId) actionPointerIndex = i;
             }
