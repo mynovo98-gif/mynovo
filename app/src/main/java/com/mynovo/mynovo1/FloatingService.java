@@ -1053,6 +1053,43 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (restView != null) { hideRestScreen(); return; }
         if (destroyed || isEditModeActive() || !isTargetInForeground || !isMouseMode) return;
 
+        // [SCOPE->FIRE FIX] right click (scope) and fire used to overlap within a few ms: the game lost the look finger.
+        // If the scope tap was just sent, wait until SCOPE_FIRE_GAP_MS has passed before pressing fire.
+        final long waitMs = lastScopeClickAt + SCOPE_FIRE_GAP_MS - android.os.SystemClock.uptimeMillis();
+        if (waitMs > 0) {
+            cancelPendingFire();
+            pendingFireReleased = false;
+            pendingFireDown = () -> {
+                pendingFireDown = null;
+                if (destroyed || isEditModeActive() || !isTargetInForeground || !isMouseMode) {
+                    pendingFireReleased = false;
+                    return;
+                }
+                performFireDown();
+                if (pendingFireReleased) { // the button was already let go: send a short tap
+                    pendingFireReleased = false;
+                    handler.postDelayed(this::onMouseLockedLeftUp, 30);
+                }
+            };
+            handler.postDelayed(pendingFireDown, waitMs);
+            return;
+        }
+        performFireDown();
+    }
+
+    // [SCOPE->FIRE FIX] a fire press that is waiting for the scope tap to finish
+    private static final long SCOPE_FIRE_GAP_MS = 150L; // raise (e.g. 300) if it still fails, lower if fire feels late
+    private volatile long lastScopeClickAt = 0;
+    private Runnable pendingFireDown = null;
+    private boolean pendingFireReleased = false;
+
+    private void cancelPendingFire() {
+        if (pendingFireDown != null) handler.removeCallbacks(pendingFireDown);
+        pendingFireDown = null;
+        pendingFireReleased = false;
+    }
+
+    private void performFireDown() {
         startRecoil(); // [RECOIL] fire held -> start pulling the view
 
         View fireBtn = findFireButton();
@@ -1082,6 +1119,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     @Override
     public void onMouseLockedLeftUp() {
+        // [SCOPE->FIRE FIX] released while fire was still waiting: remember it, the waiting press sends a short tap
+        if (pendingFireDown != null) { pendingFireReleased = true; return; }
         // [RECOIL] stop pulling, then put the virtual finger back where it was before the recoil
         boolean wasRecoil = recoilRunning;
         stopRecoil();
@@ -1218,6 +1257,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 int[] loc = new int[2];
                 b.getLocationOnScreen(loc);
                 // [FIX] use a pooled pointer id (like every other path) instead of pointer 0
+                lastScopeClickAt = android.os.SystemClock.uptimeMillis(); // [SCOPE->FIRE FIX]
                 int rptr = TAP_PTR_BASE + (tapPtrCounter++ % TAP_PTR_POOL);
                 TouchSimulator.simulateClick(rptr, loc[0] + b.getWidth() / 2, loc[1] + b.getHeight() / 2);
             }
@@ -1259,6 +1299,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     @Override
     public void onWindowFocusLost() {
+        cancelPendingFire(); // [SCOPE->FIRE FIX]
         stopRecoil(); // [RECOIL]
         releaseAllTapHolds();
         if (dPadController != null) dPadController.release();
