@@ -118,7 +118,8 @@ public class MouseController {
     private static final float CONST_CAP_DT_MAX_MS = 16f;
 
     // ความถี่ส่งตำแหน่งเริ่มต้น (Hz) ก่อนที่หน้าตั้งค่าจะเรียก setViewHz()
-    // [แก้] เดิม 0 (ซิงค์เฟรมจอผ่าน Choreographer) -> เปลี่ยนเป็นความถี่คงที่ 250Hz
+    // [แก้] เดิม 0 (ซิงค์เฟรมจอผ่าน Choreographer) -> เปลี่ยนเป็นความถี่คงที่ (ตอนนี้ตั้ง 1000 = ส่งทุก event)
+    // หมายเหตุ: ตอนนี้ VIEW_HZ_BYPASS = true ระบบ Hz ทั้งหมดถูกข้าม setViewHz() จึงไม่มีผลจริง
     // เหตุผล: การซิงค์กับเฟรมจอทำให้ถ้าเฟรมเรตจอ/เกมตกหรือไม่สม่ำเสมอ การส่งตำแหน่งเมาส์จะกระตุกตามไปด้วย
     // ความถี่คงที่จะเดินตามเวลาจริง ไม่ขึ้นกับเฟรมเรต ลดอาการกระตุกตอนเฟรมเรตต่ำ/ไม่คงที่
     // หมายเหตุ: ถ้าหน้าตั้งค่าเรียก setViewHz(...) ค่าที่ตั้งไว้ในนั้นจะทับค่านี้ ต้องไปแก้ที่หน้าตั้งค่าด้วย
@@ -128,6 +129,12 @@ public class MouseController {
     // ไม่สนค่าที่หน้าตั้งค่าส่งมาทาง setViewHz() (เช่นค่าเก่า 0 = ซิงค์เฟรมจอ หรือค่าต่ำๆ ที่ทำให้หน่วง)
     // false = กลับไปใช้ระบบ Hz ตามที่ตั้งไว้
     private static final boolean VIEW_HZ_BYPASS = true;
+
+    // [ทดสอบ] true = ขอ unbuffered dispatch ทุก MOVE ของโหมดมุมมอง (พฤติกรรมเดิม)
+    // false = ไม่ขอตอนกดยิงค้าง (pressing) -> ระบบส่ง event เป็นก้อนตามเฟรมจอเหมือนตอนไม่กดปุ่ม
+    // ใช้ทดสอบอาการ "กดยิงแล้วลากหันไม่ลื่น" (เอกสาร Android: unbuffered ผูกกับสตรีมที่เริ่มด้วย ACTION_DOWN
+    // จึงน่าจะมีผลเฉพาะตอนกดปุ่มค้าง ทำให้จังหวะ event ตอนยิงต่างจากตอนไม่ยิง)
+    private static final boolean UNBUFFERED_WHILE_PRESSING = true;
 
     // [ใหม่] นิ้วเสมือนถูกล้างโดย TouchSimulator นานแค่ไหน (จำนวน MOVE ติดกัน) ถึงจะวางกลับ
     // วางกลับที่ "ตำแหน่งปัจจุบัน" ไม่ใช่จุดเริ่มต้น / ค่าสูง = ไม่ตื่นตูมกับการสะดุดชั่วคราว
@@ -1238,15 +1245,21 @@ public class MouseController {
                     final boolean useZone = VIEW_CONSTANT_ZONE || !viewFlickAccel;
 
                     // ขอให้ระบบส่ง event เมาส์มาทันที ไม่รอรวมตามเฟรม
-                    try {
-                        mouseLockView.requestUnbufferedDispatch(e);
-                    } catch (Exception ignored) {}
+                    if (UNBUFFERED_WHILE_PRESSING || !pressing) {
+                        try {
+                            mouseLockView.requestUnbufferedDispatch(e);
+                        } catch (Exception ignored) {}
+                    }
 
                     if (useZone) {
                         // ===== โซนความเร็วคงที่ =====
                         // โมเดล 3 + X_USE_ORIG_SENS: ความไวแกน X ตามต้นฉบับ (V1/500) แทน gain*viewSensX*scale
+                        // [แก้] เมื่อเปิด SLC แกน Y ใช้ dx ที่ผ่าน SLC (slcOut[0]) แทน sumDx ดิบ
+                        // (เดิมแกน X ใช้ sumDx ดิบเสมอ ค่าที่ SLC แก้จึงถูกทิ้ง) ใช้ slcOut[0] เพื่อไม่ให้โดนเพดาน POST_GAP
                         final float dxIn = (X_DIST_MODEL == 3 && X_YC3_RAW_INPUT)
-                                ? Math.max(-MAX_FRAME_DELTA_X, Math.min(MAX_FRAME_DELTA_X, sumDx))
+                                ? (slcYEnabled
+                                        ? slcOut[0]
+                                        : Math.max(-MAX_FRAME_DELTA_X, Math.min(MAX_FRAME_DELTA_X, sumDx)))
                                 : dx;
                         final float mvX = (X_DIST_MODEL == 3 && X_USE_ORIG_SENS)
                                 ? dxIn * xOrigSens
@@ -1255,7 +1268,8 @@ public class MouseController {
                         // แกน Y: ชะลอเฉพาะตอนนิ้วเสมือนอยู่นอกจอ
                         if (Y_USE_ORIG_SENS && yOrigSens > 0f) {
                             // แบบต้นฉบับ: dy ดิบ x (verticalSensitivity/500) เหมือนแกน X
-                            final float dyIn = slcYEnabled
+                            // [แก้] ใช้ dy ที่ผ่าน SLC เมื่อเปิด SLC แกนใดแกนหนึ่ง (เดิมเช็คแค่ slcYEnabled ทำให้ SLC แกน X ไม่มีผลต่อ Y)
+                            final float dyIn = (slcXEnabled || slcYEnabled)
                                     ? dy
                                     : Math.max(-1_000_000f, Math.min(1_000_000f, sumDy));
                             final float yDownRatio = viewSensY > 0f ? viewSensYDown / viewSensY : 1f;
