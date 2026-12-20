@@ -8,7 +8,6 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.widget.ImageView;
 
-import java.util.Random;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -23,7 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * ปุ่มที่กดทีหลังจะชนะทันที และเมื่อปล่อยปุ่มนั้น ถ้าปุ่มเดิมยังค้างอยู่จะกลับไปทางเดิม
  *
  * จังหวะ/การเคลื่อนไหวทำตามโปรไฟล์ default ของ ZJX:
- *  - แตะลงใกล้กึ่งกลาง (สุ่มเล็กน้อย) แล้วลากไปขอบเป็น RAMP_STEPS สเต็ป ห่างกัน RAMP_INTERVAL_MS
+ *  - แตะลงที่กึ่งกลางพอดี (ไม่สุ่ม) แล้วลากไปขอบเป็น RAMP_STEPS สเต็ป ห่างกัน RAMP_INTERVAL_MS
  *  - เปลี่ยนทิศระหว่างค้างอยู่ = ลากต่อจากตำแหน่งนิ้วปัจจุบันไปทิศใหม่ (ไม่กระโดด)
  *  - ปล่อยแล้วกดใหม่ ต้องห่างกันอย่างน้อย REPRESS_GAP_MS
  *  - สั่งนิ้วทั้งหมดผ่านเธรดเดียว (single worker) ไม่มี race ระหว่างปุ่มกับ timer
@@ -65,19 +64,11 @@ public class DPadController {
     /** หน่วงหลังแตะลง ก่อนเริ่มลากสเต็ปแรก (ms) */
     private static final long FIRST_MOVE_DELAY_MS = 0L;
 
-    // ---------------- สุ่มเล็กน้อยให้เหมือนมือจริง ----------------
+    // ---------------- ระบบสุ่มค่า: ถูกเอาออกแล้ว ----------------
+    // จุดแตะ / จุดระหว่างทาง / รัศมี / มุม ใช้ค่าตรงเป๊ะทุกครั้ง
 
-    /** สุ่มจุดแตะลงรอบกึ่งกลาง ± px */
-    private static final float START_JITTER_PX = 13f;
-
-    /** สุ่มจุดระหว่างทาง ± px (จุดสุดท้ายตรงเป๊ะ) */
-    private static final float STEP_JITTER_PX = 3f;
-
-    /** สุ่มรัศมีปลายทาง ± px */
-    private static final float RADIUS_JITTER_PX = 10f;
-
-    /** ค่าเริ่มต้นของการสุ่มมุมปลายทาง 0..ค่านี้ องศา (เครื่องหมายสุ่ม) ปรับได้ด้วย setAngleJitterDeg */
-    public static final float DEFAULT_ANGLE_JITTER_DEG = 3f;
+    /** คงค่าไว้กันไฟล์อื่นอ้างถึงแล้ว compile ไม่ผ่าน (ไม่มีผลแล้ว) */
+    public static final float DEFAULT_ANGLE_JITTER_DEG = 0f;
 
     // ---------------- ของเดิมคุณ ----------------
 
@@ -94,7 +85,6 @@ public class DPadController {
 
     private final View containerView;
     private final Host host;
-    private final Random rnd = new Random();
 
     /** เธรดเดียวสำหรับสั่ง TouchSimulator ทุกอย่าง */
     private final ThreadPoolExecutor worker;
@@ -111,7 +101,6 @@ public class DPadController {
 
     // ---- ค่าที่ปรับจากหน้าตั้งค่า (อ่านจาก worker thread จึงเป็น volatile) ----
     private volatile float radiusRatio = DEFAULT_RADIUS_RATIO;
-    private volatile float angleJitterDeg = DEFAULT_ANGLE_JITTER_DEG;
     private volatile float angleOffsetDeg = 0f;
 
     // ---- สถานะนิ้ว (แตะเฉพาะใน worker thread) ----
@@ -150,9 +139,8 @@ public class DPadController {
         radiusRatio = Math.max(0.05f, Math.min(2.0f, ratio));
     }
 
-    /** สุ่มมุมปลายทางไม่เกินกี่องศา (0 = ไม่สุ่ม) */
+    /** [เลิกใช้] ระบบสุ่มมุมถูกเอาออกแล้ว เก็บเมธอดไว้กันโค้ดเก่าพัง (ไม่มีผล) */
     public void setAngleJitterDeg(float deg) {
-        angleJitterDeg = Math.max(0f, Math.min(45f, deg));
     }
 
     /** หมุนทิศทั้งหมดกี่องศา (+ = ตามเข็มนาฬิกา) เช่น กด W แล้วลากเฉียงขวา */
@@ -291,8 +279,8 @@ public class DPadController {
             if (wait > 0 && !sleepUnlessCancelled(wait, gen)) return;
             if (cancelled(gen)) return;
 
-            float sx = cx + jitter(START_JITTER_PX);
-            float sy = cy + jitter(START_JITTER_PX);
+            float sx = cx;
+            float sy = cy;
             long t = TouchSimulator.simulateDown(POINTER_ID, Math.round(sx), Math.round(sy));
             if (t == 0) return;
 
@@ -309,9 +297,8 @@ public class DPadController {
         float tx = cx, ty = cy;
         if (dx != 0 || dy != 0) {
             double base = Math.toDegrees(Math.atan2(dx, -dy)) + angleOffsetDeg;
-            double sign = rnd.nextBoolean() ? 1 : -1;
-            double ang = Math.toRadians(base + sign * rnd.nextFloat() * angleJitterDeg);
-            float rad = Math.max(MIN_RADIUS_PX, r + jitter(RADIUS_JITTER_PX));
+            double ang = Math.toRadians(base);
+            float rad = Math.max(MIN_RADIUS_PX, r);
             tx = cx + (float) (Math.sin(ang) * rad);
             ty = cy - (float) (Math.cos(ang) * rad);
         }
@@ -326,10 +313,6 @@ public class DPadController {
                 float f = i / (float) RAMP_STEPS;
                 float x = sx + (tx - sx) * f;
                 float y = sy + (ty - sy) * f;
-                if (i < RAMP_STEPS) {
-                    x += jitter(STEP_JITTER_PX);
-                    y += jitter(STEP_JITTER_PX);
-                }
                 TouchSimulator.simulateMove(token, POINTER_ID, Math.round(x), Math.round(y));
                 curX = x;
                 curY = y;
@@ -396,10 +379,6 @@ public class DPadController {
             }
         }
         return false;
-    }
-
-    private float jitter(float amplitude) {
-        return (rnd.nextFloat() * 2f - 1f) * amplitude;
     }
 
     private void postVisual(final boolean active) {
