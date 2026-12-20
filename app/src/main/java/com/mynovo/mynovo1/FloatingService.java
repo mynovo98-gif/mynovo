@@ -2540,6 +2540,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (destroyed) return;
         if (rec().hasProjection()) { action.run(); return; }
         pendingCaptureAction = action;
+        recConsentAsked = true;
+        if (REC_DEBUG && action != null) {
+            Toast.makeText(this, "[debug] ขอสิทธิ์จับจอใหม่ (เกมจะโดนดันออกชั่วคราว)", Toast.LENGTH_SHORT).show();
+        }
         pickerOpen = true; // the monitor must not think the game was closed while the system dialog is open
         // set the appop first (off the main thread), then open the consent activity: it now returns by itself on most phones
         new Thread(() -> {
@@ -2601,6 +2605,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private volatile boolean recStopping = false;
+    // [REC DEBUG] shows small toasts so a screen recording tells us what happened at the moment recording starts.
+    // Set to false when the "game stops at start of recording" problem is solved.
+    private static final boolean REC_DEBUG = true;
+    private volatile boolean recConsentAsked = false;
 
     private void toggleRecording() {
         if (destroyed || recStopping) return;
@@ -2622,16 +2630,30 @@ public class FloatingService extends Service implements MouseController.MouseEve
             }, "RecStop").start();
             return;
         }
-        withCapture(() -> {
-            rec().startRecording();
-            RecordBanner.show(FloatingService.this); // slide-in "Bluemousepro" banner
-        });
+        // [GAME PAUSE FIX] starting the encoder / virtual display / audio takes a few hundred ms. It used to run on the
+        // main thread of this service, which also handles every key and mouse event, so input froze while it ran.
+        // Now it runs on its own thread and only the banner is shown on the main thread.
+        withCapture(() -> new Thread(() -> {
+            final boolean asked = recConsentAsked;
+            recConsentAsked = false;
+            final long t0 = android.os.SystemClock.uptimeMillis();
+            final boolean ok = rec().startRecording();
+            final long took = android.os.SystemClock.uptimeMillis() - t0;
+            handler.post(() -> {
+                if (destroyed) return;
+                if (ok) RecordBanner.show(FloatingService.this); // slide-in "Bluemousepro" banner
+                if (REC_DEBUG) {
+                    Toast.makeText(FloatingService.this, "[debug] เริ่มอัดใช้ " + took + " ms | "
+                            + (asked ? "ขอสิทธิ์ใหม่" : "ใช้สิทธิ์เดิม"), Toast.LENGTH_LONG).show();
+                }
+            });
+        }, "RecStart").start());
     }
 
     private void toggleReplay() {
         if (destroyed) return;
         if (rec().isReplayOn()) { rec().setReplayEnabled(false); return; }
-        withCapture(() -> rec().setReplayEnabled(true));
+        withCapture(() -> new Thread(() -> rec().setReplayEnabled(true), "ReplayStart").start());
     }
 
     private void saveReplayNow() {
