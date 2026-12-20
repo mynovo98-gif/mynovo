@@ -178,6 +178,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     // [FLASH TAP] on/off for the D-Pad (saved permanently)
     private boolean flashTapOn = true;
+    // [DPAD SPEED] walk button speed level 1-10 (saved permanently)
+    private int dpadSpeedLevel = DPadController.DEFAULT_SPEED_LEVEL;
     private Button btnFlashOn = null;
     private Button btnFlashOff = null;
 
@@ -656,6 +658,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             fpsTargetHz = cp.getInt("fps_target_hz", 0);
             presetSlot = Math.max(0, Math.min(2, cp.getInt("preset_slot", 0)));
             flashTapOn = cp.getBoolean("flash_tap", true); // [FLASH TAP]
+            dpadSpeedLevel = Math.max(DPadController.MIN_SPEED_LEVEL, Math.min(DPadController.MAX_SPEED_LEVEL,
+                    cp.getInt("dpad_speed", DPadController.DEFAULT_SPEED_LEVEL))); // [DPAD SPEED]
             loadRestPreset(cp.getInt("rest_preset", 0)); // [REST]
             // [RECOIL]
             recoilOn = cp.getBoolean("recoil_on", false);
@@ -4723,7 +4727,66 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     // Walk-key section of the D-Pad button settings
+    // ===== [DPAD SPEED] walk button speed (1 = slow ... 10 = fastest) =====
+    private String dpadSpeedText(int level) {
+        String tag = level >= DPadController.MAX_SPEED_LEVEL ? " (MAX)"
+                : level == DPadController.DEFAULT_SPEED_LEVEL ? " (" + Lang.tr("Default") + ")" : "";
+        return Lang.tr("ความเร็วปุ่มเดิน: ") + level + " / " + DPadController.MAX_SPEED_LEVEL + tag;
+    }
+
+    private void setDpadSpeed(int level) {
+        dpadSpeedLevel = Math.max(DPadController.MIN_SPEED_LEVEL, Math.min(DPadController.MAX_SPEED_LEVEL, level));
+        if (dPadController != null) dPadController.setSpeedLevel(dpadSpeedLevel);
+        try {
+            getSharedPreferences("MynovoCore", MODE_PRIVATE).edit()
+                    .putInt("dpad_speed", dpadSpeedLevel).apply();
+        } catch (Exception ignored) {}
+    }
+
+    private void addDpadSpeedSettings(LinearLayout layout) {
+        final int min = DPadController.MIN_SPEED_LEVEL;
+        final int max = DPadController.MAX_SPEED_LEVEL;
+        final TextView tv = createSettingsLabel(dpadSpeedText(dpadSpeedLevel));
+        layout.addView(tv);
+
+        LinearLayout row = new LinearLayout(ui());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        final SeekBar bar = new SeekBar(ui());
+        bar.setMax(max - min);
+        bar.setProgress(dpadSpeedLevel - min);
+        bar.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int progress, boolean fromUser) {
+                setDpadSpeed(min + progress);
+                tv.setText(dpadSpeedText(dpadSpeedLevel));
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {}
+        });
+
+        TextView minus = createStepButton("-");
+        minus.setOnClickListener(v -> bar.setProgress(Math.max(0, bar.getProgress() - 1)));
+        TextView plus = createStepButton("+");
+        plus.setOnClickListener(v -> bar.setProgress(Math.min(bar.getMax(), bar.getProgress() + 1)));
+
+        row.addView(minus);
+        row.addView(bar);
+        row.addView(plus);
+        layout.addView(row);
+
+        Button reset = createSubMenuOption(Lang.tr("รีเซ็ตความเร็ว"), "#2E3447", v ->
+                bar.setProgress(DPadController.DEFAULT_SPEED_LEVEL - min));
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(40));
+        rlp.setMargins(dpToPx(4), dpToPx(4), dpToPx(4), dpToPx(3));
+        reset.setLayoutParams(rlp);
+        layout.addView(reset);
+    }
+
     private void addDpadKeySettings(LinearLayout layout) {
+        addDpadSpeedSettings(layout); // [DPAD SPEED]
         layout.addView(createSettingsLabel(Lang.tr("Walk keys (D-Pad)")));
         LinearLayout row1 = cloudRow();
         LinearLayout row2 = cloudRow();
@@ -6038,6 +6101,22 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(44)));
             layout.addView(btnFpsToggleRef);
 
+            // Choose FPS (lock screen refresh rate) 60 / 90 / 120
+            layout.addView(createSettingsLabel(Lang.tr("Choose FPS (lock screen refresh rate)")));
+            LinearLayout rateRow = new LinearLayout(ui());
+            rateRow.setOrientation(LinearLayout.HORIZONTAL);
+            rateRow.setGravity(Gravity.CENTER);
+            for (int i = 0; i < 3; i++) {
+                final int hz = RATE_STEPS[i];
+                btnRateOpt[i] = createSubMenuOption(hz + "", "#2E3447", v -> onRateButtonClick(hz));
+                LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(0, dpToPx(44), 1f);
+                rp.setMargins(dpToPx(4), 0, dpToPx(4), 0);
+                btnRateOpt[i].setLayoutParams(rp);
+                rateRow.addView(btnRateOpt[i]);
+            }
+            layout.addView(rateRow);
+            refreshRateButtons();
+
             // pointer location (same system option as in Developer options), switched through Shizuku
             layout.addView(createSettingsLabel("ตำแหน่งตัวชี้"));
             final Button btnPointer = createSubMenuOption("...", "#2E3447", null);
@@ -6062,21 +6141,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             });
             layout.addView(btnTaps);
 
-            // Choose FPS (lock screen refresh rate) 60 / 90 / 120
-            layout.addView(createSettingsLabel(Lang.tr("Choose FPS (lock screen refresh rate)")));
-            LinearLayout rateRow = new LinearLayout(ui());
-            rateRow.setOrientation(LinearLayout.HORIZONTAL);
-            rateRow.setGravity(Gravity.CENTER);
-            for (int i = 0; i < 3; i++) {
-                final int hz = RATE_STEPS[i];
-                btnRateOpt[i] = createSubMenuOption(hz + "", "#2E3447", v -> onRateButtonClick(hz));
-                LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(0, dpToPx(44), 1f);
-                rp.setMargins(dpToPx(4), 0, dpToPx(4), 0);
-                btnRateOpt[i].setLayoutParams(rp);
-                rateRow.addView(btnRateOpt[i]);
-            }
-            layout.addView(rateRow);
-            refreshRateButtons();
 
             // [REC] screen recording + instant replay
 
@@ -6998,6 +7062,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 });
                 // [FLASH TAP] apply the saved on/off state
                 dPadController.setFlashTap(flashTapOn);
+                dPadController.setSpeedLevel(dpadSpeedLevel); // [DPAD SPEED]
             }
 
             TextView mapBtn = new TextView(ui());

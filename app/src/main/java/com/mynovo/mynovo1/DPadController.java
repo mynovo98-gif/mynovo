@@ -22,9 +22,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * ปุ่มที่กดทีหลังจะชนะทันที และเมื่อปล่อยปุ่มนั้น ถ้าปุ่มเดิมยังค้างอยู่จะกลับไปทางเดิม
  *
  * จังหวะ/การเคลื่อนไหวทำตามโปรไฟล์ default ของ ZJX:
- *  - แตะลงที่กึ่งกลางพอดี (ไม่สุ่ม) แล้วลากไปขอบเป็น RAMP_STEPS สเต็ป ห่างกัน RAMP_INTERVAL_MS
+ *  - แตะลงที่กึ่งกลางพอดี (ไม่สุ่ม) แล้วลากไปขอบเป็น rampSteps สเต็ป ห่างกัน rampIntervalMs (ตามระดับความเร็ว)
  *  - เปลี่ยนทิศระหว่างค้างอยู่ = ลากต่อจากตำแหน่งนิ้วปัจจุบันไปทิศใหม่ (ไม่กระโดด)
- *  - ปล่อยแล้วกดใหม่ ต้องห่างกันอย่างน้อย REPRESS_GAP_MS
+ *  - ปล่อยแล้วกดใหม่ ต้องห่างกันอย่างน้อย repressGapMs
  *  - สั่งนิ้วทั้งหมดผ่านเธรดเดียว (single worker) ไม่มี race ระหว่างปุ่มกับ timer
  *
  * ต้องเรียก shutdown() ตอน service ถูกทำลาย
@@ -50,16 +50,20 @@ public class DPadController {
     /** ระยะลากขั้นต่ำ (px) กันเล็กจนเกมมองว่าไม่ได้ขยับ (deadzone) */
     private static final int MIN_RADIUS_PX = 14;
 
-    // ---------------- จังหวะ (ค่า default ของซอต) ----------------
+    // ---------------- ความเร็วปุ่มเดิน (ปรับได้จากหน้าตั้งค่าปุ่มเดิน) ----------------
+    // ระดับ 1 = ช้าสุด ... 10 = เร็วสุด (แตะแล้วกระโดดไปขอบทันที)
+    // แต่ละระดับกำหนด: จำนวนสเต็ปที่ลากจากกลางไปขอบ / เวลาระหว่างสเต็ป (ms) /
+    //                  ห่างจากตอนปล่อยครั้งก่อนถึงแตะใหม่ได้ (ms) / เวลาค้างนิ้วขั้นต่ำเพิ่มเติม (ms)
+    public static final int MIN_SPEED_LEVEL = 1;
+    public static final int MAX_SPEED_LEVEL = 10;
+    /** ค่าเริ่มต้นใหม่ เร็วกว่าของเดิม (เดิม = ระดับ 4) */
+    public static final int DEFAULT_SPEED_LEVEL = 7;
 
-    /** จำนวนสเต็ปที่ลากจากกลางไปขอบ */
-    private static final int RAMP_STEPS = 4;
-
-    /** เวลาระหว่างสเต็ป (ms) ลากเต็มทางใช้ (RAMP_STEPS-1) * ค่านี้ */
-    private static final long RAMP_INTERVAL_MS = 8L;
-
-    /** ห่างจากตอนปล่อยครั้งก่อน ถึงจะแตะลงใหม่ได้ (ms) */
-    private static final long REPRESS_GAP_MS = 20L;
+    //                                        L1  L2  L3  L4  L5  L6  L7  L8  L9  L10
+    private static final int[]  SPEED_STEPS  = {6,  5,  5,  4,  4,  3,  3,  2,  2,  1};
+    private static final long[] SPEED_INTERVAL = {14, 12, 10, 8,  6,  5,  4,  4,  2,  0};
+    private static final long[] SPEED_GAP    = {24, 22, 20, 20, 14, 12, 10, 8,  6,  4};
+    private static final long[] SPEED_HOLD   = {25, 25, 25, 25, 20, 18, 16, 14, 12, 10};
 
     /** หน่วงหลังแตะลง ก่อนเริ่มลากสเต็ปแรก (ms) */
     private static final long FIRST_MOVE_DELAY_MS = 0L;
@@ -73,13 +77,11 @@ public class DPadController {
     // ---------------- ของเดิมคุณ ----------------
 
     /**
-     * ถ้าปล่อยปุ่มระหว่างยังลากไม่ถึงขอบ ให้ลากจนสุดก่อนแล้วค้างไว้ให้ครบ MIN_HOLD_MS ค่อยปล่อย
+     * ถ้าปล่อยปุ่มระหว่างยังลากไม่ถึงขอบ ให้ลากจนสุดก่อนแล้วค้างไว้ให้ครบ minHoldMs ค่อยปล่อย
      * (กันกดสั้นๆ แล้วเกมไม่เห็นการขยับ) ปิดได้ถ้าอยากให้ปล่อยทันทีเหมือนซอต
      */
     private static final boolean FINISH_RAMP_ON_RELEASE = true;
 
-    /** เวลาถือนิ้วขั้นต่ำนับจากแตะลง ก่อนปล่อย */
-    private static final long MIN_HOLD_MS = (RAMP_STEPS - 1) * RAMP_INTERVAL_MS + 25L;
 
     // =====================================================================
 
@@ -102,6 +104,14 @@ public class DPadController {
     // ---- ค่าที่ปรับจากหน้าตั้งค่า (อ่านจาก worker thread จึงเป็น volatile) ----
     private volatile float radiusRatio = DEFAULT_RADIUS_RATIO;
     private volatile float angleOffsetDeg = 0f;
+
+    // ---- จังหวะการลาก (คำนวณจากระดับความเร็ว) ----
+    private volatile int speedLevel = DEFAULT_SPEED_LEVEL;
+    private volatile int rampSteps = SPEED_STEPS[DEFAULT_SPEED_LEVEL - 1];
+    private volatile long rampIntervalMs = SPEED_INTERVAL[DEFAULT_SPEED_LEVEL - 1];
+    private volatile long repressGapMs = SPEED_GAP[DEFAULT_SPEED_LEVEL - 1];
+    private volatile long minHoldMs = (SPEED_STEPS[DEFAULT_SPEED_LEVEL - 1] - 1)
+            * SPEED_INTERVAL[DEFAULT_SPEED_LEVEL - 1] + SPEED_HOLD[DEFAULT_SPEED_LEVEL - 1];
 
     // ---- สถานะนิ้ว (แตะเฉพาะใน worker thread) ----
     private boolean touching = false;
@@ -132,6 +142,21 @@ public class DPadController {
 
     public void setFlashTap(boolean on) {
         flashTap = on;
+    }
+
+    /** ความเร็วปุ่มเดิน 1 (ช้า) - 10 (เร็วสุด) มีผลทันทีกับการกดครั้งถัดไป */
+    public void setSpeedLevel(int level) {
+        int l = Math.max(MIN_SPEED_LEVEL, Math.min(MAX_SPEED_LEVEL, level));
+        int i = l - 1;
+        speedLevel = l;
+        rampSteps = SPEED_STEPS[i];
+        rampIntervalMs = SPEED_INTERVAL[i];
+        repressGapMs = SPEED_GAP[i];
+        minHoldMs = (SPEED_STEPS[i] - 1) * SPEED_INTERVAL[i] + SPEED_HOLD[i];
+    }
+
+    public int getSpeedLevel() {
+        return speedLevel;
     }
 
     /** ระยะลากจากกึ่งกลาง เป็นสัดส่วนของขนาด D-pad (0.10 - 1.50) */
@@ -275,7 +300,7 @@ public class DPadController {
 
         if (!touching) {
             // ห่างจากการปล่อยครั้งก่อนให้พอ (delayResponseTime ของซอต)
-            long wait = REPRESS_GAP_MS - (SystemClock.uptimeMillis() - lastUpTime);
+            long wait = repressGapMs - (SystemClock.uptimeMillis() - lastUpTime);
             if (wait > 0 && !sleepUnlessCancelled(wait, gen)) return;
             if (cancelled(gen)) return;
 
@@ -305,19 +330,21 @@ public class DPadController {
 
         // ลากจาก "ตำแหน่งนิ้วตอนนี้" ไปปลายทาง เป็นสเต็ปๆ
         final float sx = curX, sy = curY;
+        final int steps = rampSteps;
+        final long interval = rampIntervalMs;
         rampRunning = true;
         try {
-            for (int i = 1; i <= RAMP_STEPS; i++) {
+            for (int i = 1; i <= steps; i++) {
                 if (cancelled(gen) || host.isDestroyed()) return;
 
-                float f = i / (float) RAMP_STEPS;
+                float f = i / (float) steps;
                 float x = sx + (tx - sx) * f;
                 float y = sy + (ty - sy) * f;
                 TouchSimulator.simulateMove(token, POINTER_ID, Math.round(x), Math.round(y));
                 curX = x;
                 curY = y;
 
-                if (i < RAMP_STEPS && !sleepUnlessCancelled(RAMP_INTERVAL_MS, gen)) return;
+                if (i < steps && interval > 0 && !sleepUnlessCancelled(interval, gen)) return;
             }
             execDx = dx;
             execDy = dy;
@@ -331,7 +358,7 @@ public class DPadController {
         if (!touching || cancelled(gen)) return;
 
         // ค้างให้ครบเวลาขั้นต่ำก่อนปล่อย
-        long wait = MIN_HOLD_MS - (SystemClock.uptimeMillis() - downTime);
+        long wait = minHoldMs - (SystemClock.uptimeMillis() - downTime);
         if (wait > 0 && !sleepUnlessCancelled(wait, gen)) return;
         if (cancelled(gen)) return;
 
