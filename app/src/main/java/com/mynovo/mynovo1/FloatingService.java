@@ -2081,7 +2081,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (dpadWaitSlot >= 0) cancelDpadWait();
         isWaitingToggleKey = true;
         refreshToggleKeyButton();
-        if (menuView != null) menuView.requestFocus();
+        syncKeyListening(); // [GAME PAUSE FIX] take window focus only while waiting for a key press
         if (cancelToggleKeyRunnable != null) handler.removeCallbacks(cancelToggleKeyRunnable);
         cancelToggleKeyRunnable = this::cancelToggleKeyWait;
         handler.postDelayed(cancelToggleKeyRunnable, 10000);
@@ -2092,6 +2092,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         cancelToggleKeyRunnable = null;
         isWaitingToggleKey = false;
         refreshToggleKeyButton();
+        syncKeyListening();
     }
 
     private void setToggleKey(int id) {
@@ -2814,7 +2815,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (dpadWaitSlot >= 0) cancelDpadWait();
         hkWait = which;
         refreshRecUi();
-        if (menuView != null) menuView.requestFocus();
+        syncKeyListening(); // [GAME PAUSE FIX] take window focus only while waiting for a key press
         if (cancelHkWaitRunnable != null) handler.removeCallbacks(cancelHkWaitRunnable);
         cancelHkWaitRunnable = this::cancelHkWait;
         handler.postDelayed(cancelHkWaitRunnable, 10000);
@@ -2826,6 +2827,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         cancelHkWaitRunnable = null;
         hkWait = 0;
         refreshRecUi();
+        syncKeyListening();
     }
 
     private void assignHkKey(KeyEvent e) {
@@ -2954,7 +2956,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         // [fix buttons not tappable] alpha 0 + not touchable when not editing
         setEditBgActive(editMode);
 
-        setListeningForKey(editMode);
+        setListeningForKey(editMode && waitingForAnyKey()); // [GAME PAUSE FIX]
 
         for (View container : mappingButtons) {
             if (container == null) continue;
@@ -4463,6 +4465,18 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
     }
 
+    // [GAME PAUSE FIX] While any overlay menu was open (edit mode), the menu window was made focusable all the time.
+    // A focusable overlay takes the window focus away from the game, and the game (Free Fire) pauses its rendering
+    // and animations until the menu closes. That is the "game stops" seen when starting a recording from the menu.
+    // Now the focus is taken only while the app is really waiting for a key press (assigning a key / hotkey).
+    private boolean waitingForAnyKey() {
+        return isWaitingForKey || isWaitingToggleKey || dpadWaitSlot >= 0 || hkWait != 0;
+    }
+
+    private void syncKeyListening() {
+        setListeningForKey(isEditModeActive() && waitingForAnyKey());
+    }
+
     private void setListeningForKey(boolean listening) {
         try {
             if (menuView != null) {
@@ -4504,7 +4518,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         TextView tv = buttonTextViewMap.get(container);
         if (tv != null) tv.setText("...");
 
-        if (menuView != null) menuView.requestFocus();
+        syncKeyListening(); // [GAME PAUSE FIX] take window focus only while waiting for a key press
 
         cancelWaitingRunnable = () -> {
             if (isWaitingForKey && pendingMappingButton == container) cancelKeyWait();
@@ -4518,6 +4532,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         isWaitingForKey = false;
         pendingMappingButton = null;
         if (c != null) restoreLabel(c);
+        syncKeyListening();
     }
 
     private String keyLabelOf(int keyCode) {
@@ -4652,7 +4667,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (isWaitingToggleKey) cancelToggleKeyWait();
         dpadWaitSlot = slot;
         refreshDpadKeyButtons();
-        if (menuView != null) menuView.requestFocus();
+        syncKeyListening(); // [GAME PAUSE FIX] take window focus only while waiting for a key press
         if (cancelDpadWaitRunnable != null) handler.removeCallbacks(cancelDpadWaitRunnable);
         cancelDpadWaitRunnable = this::cancelDpadWait;
         handler.postDelayed(cancelDpadWaitRunnable, 10000);
@@ -4664,6 +4679,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         cancelDpadWaitRunnable = null;
         dpadWaitSlot = -1;
         refreshDpadKeyButtons();
+        syncKeyListening();
     }
 
     // Assign the pressed key to the walk slot we are waiting on. Duplicates are refused.
