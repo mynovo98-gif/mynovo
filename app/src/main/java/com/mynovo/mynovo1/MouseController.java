@@ -46,6 +46,14 @@ public class MouseController {
         }
     }
 
+    // [แก้ข้อ 3] true = หน้าต่างล็อคเมาส์เป็นจุดเล็ก 1x1 px (pointer capture ต้องการแค่ focus ไม่ต้องเต็มจอ)
+    // ลดชั้นโปร่งแสงเต็มจอที่ทำให้ระบบต้อง composite เพิ่ม / ถ้า capture ไม่ติดนานผิดปกติ จะขยายเต็มจออัตโนมัติ
+    // false = เต็มจอเหมือนเดิม
+    private static final boolean LOCK_WINDOW_TINY = true;
+    private static final int LOCK_WINDOW_TINY_PX = 1;
+    private static final int LOCK_WINDOW_FALLBACK_TRIES = 60;
+    private boolean lockWindowEnlarged = false;
+
     // ความทึบของหน้าต่างล็อคเมาส์ (รับ input การขยับ/คลิก) - ถ้าเพิ่มแล้ว D-pad/ปุ่มแตะกลับมากดไม่ลง ให้ลดลง
     private static final float MOUSE_LOCK_ALPHA = 0.05f;
     // ความทึบของหน้าต่างเคอร์เซอร์ (ชั้นที่วาดไอคอนเมาส์)
@@ -118,8 +126,8 @@ public class MouseController {
     private static final float CONST_CAP_DT_MAX_MS = 16f;
 
     // ความถี่ส่งตำแหน่งเริ่มต้น (Hz) ก่อนที่หน้าตั้งค่าจะเรียก setViewHz()
-    // [แก้] เดิม 0 (ซิงค์เฟรมจอผ่าน Choreographer) -> เปลี่ยนเป็นความถี่คงที่ (ตอนนี้ตั้ง 1000 = ส่งทุก event)
-    // หมายเหตุ: ตอนนี้ VIEW_HZ_BYPASS = true ระบบ Hz ทั้งหมดถูกข้าม setViewHz() จึงไม่มีผลจริง
+    // [แก้] เดิม 0 (ซิงค์เฟรมจอผ่าน Choreographer) -> เปลี่ยนเป็นความถี่คงที่ (ตอนนี้ตั้ง 240)
+    // หมายเหตุ: ตอนนี้ VIEW_HZ_BYPASS = false ระบบ Hz ทำงานตามที่ setViewHz()/setViewHzAuto() ตั้ง
     // เหตุผล: การซิงค์กับเฟรมจอทำให้ถ้าเฟรมเรตจอ/เกมตกหรือไม่สม่ำเสมอ การส่งตำแหน่งเมาส์จะกระตุกตามไปด้วย
     // ความถี่คงที่จะเดินตามเวลาจริง ไม่ขึ้นกับเฟรมเรต ลดอาการกระตุกตอนเฟรมเรตต่ำ/ไม่คงที่
     // หมายเหตุ: ถ้าหน้าตั้งค่าเรียก setViewHz(...) ค่าที่ตั้งไว้ในนั้นจะทับค่านี้ ต้องไปแก้ที่หน้าตั้งค่าด้วย
@@ -152,6 +160,19 @@ public class MouseController {
             mouseLockView.requestUnbufferedDispatch(on ? android.view.InputDevice.SOURCE_MOUSE_RELATIVE : 0);
             unbufferedSourceOn = on;
         } catch (Throwable ignored) {}
+    }
+
+    // [แก้ข้อ 2] ขอ unbuffered ต่อ event เฉพาะที่จำเป็น
+    // - API 31+ และขอระดับ source ไว้แล้ว (unbufferedSourceOn) = ครอบคลุมตอนไม่กดปุ่ม ไม่ต้องขอซ้ำทุก MOVE
+    // - ตอนกดปุ่มค้าง ยังขอตามสตรีมเหมือนเดิม (ตาม UNBUFFERED_WHILE_PRESSING)
+    // - API ต่ำกว่า 31 ไม่มีระดับ source จึงขอต่อ event เหมือนเดิม (ระบบอาจยังรวม event ตามเฟรมจอ ซึ่งแก้ที่ฝั่งแอปไม่ได้)
+    private void requestUnbufferedForEvent(MotionEvent e) {
+        if (mouseLockView == null) return;
+        if (pressing && !UNBUFFERED_WHILE_PRESSING) return;
+        if (!pressing && unbufferedSourceOn) return;
+        try {
+            mouseLockView.requestUnbufferedDispatch(e);
+        } catch (Exception ignored) {}
     }
 
     // [ใหม่] นิ้วเสมือนถูกล้างโดย TouchSimulator นานแค่ไหน (จำนวน MOVE ติดกัน) ถึงจะวางกลับ
@@ -560,6 +581,9 @@ public class MouseController {
                 return;
             }
             captureTries++;
+            if (LOCK_WINDOW_TINY && !lockWindowEnlarged && captureTries >= LOCK_WINDOW_FALLBACK_TRIES) {
+                enlargeLockWindow(); // หน้าต่างเล็กจับ capture ไม่ติด (บางรอม) -> กลับเป็นเต็มจอ
+            }
             if (captureTries % CAPTURE_FORCE_EVERY == 0 && captureForceCount < FORCE_REFOCUS_MAX_ATTEMPTS) {
                 long nowMs = android.os.SystemClock.uptimeMillis();
                 if (nowMs - lastForceTime > FORCE_REFOCUS_MIN_GAP_MS) {
@@ -572,6 +596,16 @@ public class MouseController {
                     captureTries < CAPTURE_RETRY_FAST_COUNT ? CAPTURE_RETRY_FAST_MS : CAPTURE_RETRY_SLOW_MS);
         }
     };
+
+    private void enlargeLockWindow() {
+        lockWindowEnlarged = true;
+        try {
+            if (mouseLockParams == null || windowManager == null || mouseLockView == null) return;
+            mouseLockParams.width = WindowManager.LayoutParams.MATCH_PARENT;
+            mouseLockParams.height = WindowManager.LayoutParams.MATCH_PARENT;
+            windowManager.updateViewLayout(mouseLockView, mouseLockParams);
+        } catch (Exception ignored) {}
+    }
 
     private void requestCaptureFast() {
         injectHandler.removeCallbacks(captureRunnable);
@@ -730,12 +764,39 @@ public class MouseController {
     }
 
     // ตั้งความถี่ส่งตำแหน่งของโหมดมุมมอง (Hz) 0 = ซิงค์กับเฟรมจอ
+    // เรียกตรงๆ = กำหนดเอง (ปิดโหมด Auto)
     public void setViewHz(int hz) {
+        autoHz = false;
+        applyViewHz(hz);
+    }
+
+    private void applyViewHz(int hz) {
         int newHz = (hz <= 0) ? 0 : Math.max(30, Math.min(1000, hz));
         if (newHz == this.viewInjectHz) return;
         // สลับโหมดส่ง (Hz <-> ซิงค์เฟรม) ต้องเคลียร์งานที่นัดไว้ของโหมดเก่าก่อน
         cancelViewInject();
         this.viewInjectHz = newHz;
+    }
+
+    // [แก้ข้อ 4] โหมด Auto: ความถี่ส่ง = 2 เท่าของรีเฟรชเรตจอ (60->120, 120->240, 144->288)
+    // เกมอ่านตำแหน่งนิ้วต่อเฟรมเดียว ~2 เท่าของเฟรมเรตได้ผลเกือบเต็มโดยไม่เปลือง CPU แบบ 1000Hz
+    // อัปเดตซ้ำตอน resume() และตอนเข้าโหมดมุมมอง เผื่อจอสลับรีเฟรชเรตเอง / เรียก setViewHz(n) = กลับเป็นกำหนดเอง
+    private boolean autoHz = false;
+
+    public void setViewHzAuto() {
+        autoHz = true;
+        updateAutoHz();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void updateAutoHz() {
+        if (!autoHz) return;
+        float rr = 60f;
+        try {
+            rr = windowManager.getDefaultDisplay().getRefreshRate();
+        } catch (Throwable ignored) {}
+        if (rr < 30f || rr > 500f) rr = 60f;
+        applyViewHz(Math.round(rr * 2f));
     }
 
     // [แก้] รีคอย์: ขยับนิ้วเสมือนของโหมดมุมมองแบบสัมพัทธ์ (เรียกจาก main thread)
@@ -832,7 +893,8 @@ public class MouseController {
         }
 
         mouseLockParams = new WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+                LOCK_WINDOW_TINY ? LOCK_WINDOW_TINY_PX : WindowManager.LayoutParams.MATCH_PARENT,
+                LOCK_WINDOW_TINY ? LOCK_WINDOW_TINY_PX : WindowManager.LayoutParams.MATCH_PARENT,
                 getOverlayType(),
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE |
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN |
@@ -978,6 +1040,7 @@ public class MouseController {
         focusMissCount = 0;
         captureForceCount = 0;
         refreshScreenSize();
+        updateAutoHz();
         if (mouseLockView != null) {
             mouseLockView.setVisibility(View.VISIBLE);
             if (cursorLayer != null) cursorLayer.setVisibility(isMouseMode ? View.GONE : View.VISIBLE); // [PATCH C]
@@ -1097,9 +1160,10 @@ public class MouseController {
             }
             doViewInject();
         } else if (!injectScheduled) {
-            // ปัดเวลารอ "ขึ้น" เป็น ms กันจังหวะส่งเหวี่ยงและคลาดสะสม
+            // [แก้ข้อ 1] ปัดเวลารอ "ลง" เป็น ms (เดิมปัดขึ้น: 240Hz = 4.17ms กลายเป็น 5ms ~ 200Hz)
+            // ไม่คลาดสะสม เพราะ doViewInject เดินตามตาราง lastInjectNs + interval อยู่แล้ว (ส่งเร็วกว่าตารางไม่เกิน 1ms)
             injectScheduled = true;
-            injectHandler.postDelayed(injectRunnable, Math.max(1L, (waitNs + 999_999L) / 1_000_000L));
+            injectHandler.postDelayed(injectRunnable, Math.max(1L, waitNs / 1_000_000L));
         }
     }
 
@@ -1265,11 +1329,7 @@ public class MouseController {
                     final boolean useZone = VIEW_CONSTANT_ZONE || !viewFlickAccel;
 
                     // ขอให้ระบบส่ง event เมาส์มาทันที ไม่รอรวมตามเฟรม
-                    if (UNBUFFERED_WHILE_PRESSING || !pressing) {
-                        try {
-                            mouseLockView.requestUnbufferedDispatch(e);
-                        } catch (Exception ignored) {}
-                    }
+                    requestUnbufferedForEvent(e);
 
                     if (useZone) {
                         // ===== โซนความเร็วคงที่ =====
@@ -1418,9 +1478,7 @@ public class MouseController {
                     cursorX = Math.max(0f, Math.min(maxScreenWidth - 1, cursorX));
                     cursorY = Math.max(0f, Math.min(maxScreenHeight - 1, cursorY));
 
-                    try {
-                        mouseLockView.requestUnbufferedDispatch(e);
-                    } catch (Exception ignored) {}
+                    requestUnbufferedForEvent(e);
 
                     if (customCursorView != null) {
                         customCursorView.setTranslationX(cursorX - hotX);
@@ -1646,6 +1704,7 @@ public class MouseController {
 
         if (isMouseMode) {
             if (!wasMouseMode) {
+                updateAutoHz();
                 lastMoveNs = 0;
                 // [เพิ่ม] เคลียร์งานส่งตำแหน่งที่ค้างและรีเซ็ตเวลา กันหน่วงหลังสลับโหมด
                 cancelViewInject();
