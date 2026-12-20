@@ -27,7 +27,7 @@ import rikka.shizuku.ShizukuBinderWrapper;
 public class TouchSimulator {
     private static final String TAG = "TouchSimulator";
     private static final boolean DEBUG_LOG = false;
-    private static final boolean LOG_INJECT_TIMING = true;
+    private static final boolean LOG_INJECT_TIMING = false; // [lag fix] ปิด log จับเวลาทุก inject
     private static final long LOG_SLOW_INJECT_MS = 3L;
     private static final long LOG_SLOW_SUMMARY_MS = 2000L;
     private static int slowCount = 0;
@@ -79,7 +79,7 @@ public class TouchSimulator {
         }
     }
 
-    private static int touchDeviceId = 0;
+    private static volatile int touchDeviceId = 0;
     private static volatile boolean touchDeviceResolved = false;
     private static final String PREF_NAME = "MynovoPrefs";
     private static final String KEY_SHIZUKU_DISABLED = "shizukuDisabled";
@@ -157,6 +157,7 @@ public class TouchSimulator {
                     .getBoolean(KEY_SHIZUKU_DISABLED, false);
             ShellServerClient.setContext(c);
             ShellServerClient.ensureConnectedAsync();
+            initBackendAsync(); // [lag fix] อุ่นเครื่องล่วงหน้า ไม่ต้องไปตั้งต้นตอนแตะครั้งแรก
         }
     }
 
@@ -214,7 +215,8 @@ public class TouchSimulator {
         return 0;
     }
 
-    private static synchronized void initIInputManager() {
+    // [lag fix] ไม่ synchronized แล้ว: ทำงานบนเธรดเบื้องหลังเท่านั้น (ดู initBackendAsync) ไม่ล็อก class ค้างตอนคุยกับ Shizuku
+    private static void initIInputManager() {
         if (!shizukuEnabled) return;
         long now = SystemClock.uptimeMillis();
         if (iInputManager != null && injectInputEventMethod != null) return;
@@ -261,11 +263,27 @@ public class TouchSimulator {
         }
     }
 
-    private static synchronized void initBackend() {
+    // [lag fix] เดิม initBackend() เรียก Shizuku (binder) บน main thread ใต้ล็อก class ถ้า Shizuku ช้าแอปจะสะดุด/ค้าง
+    // ตอนนี้ย้ายไปเธรดเบื้องหลัง (single-flight) และอุ่นเครื่องไว้ตั้งแต่ setContext()
+    private static final java.util.concurrent.atomic.AtomicBoolean initRunning =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    private static void initBackendAsync() {
         if (backendReady()) return;
         ShellServerClient.ensureConnectedAsync();
         if (ShellServerClient.isConnected()) return;
-        initIInputManager();
+        if (!shizukuEnabled) return;
+        if (!initRunning.compareAndSet(false, true)) return;
+        Thread th = new Thread(() -> {
+            try {
+                initIInputManager();
+            } catch (Throwable ignored) {
+            } finally {
+                initRunning.set(false);
+            }
+        }, "TouchSimInit");
+        th.setDaemon(true);
+        th.start();
     }
 
     private static int lowestFreeEventId() {
@@ -423,6 +441,7 @@ public class TouchSimulator {
     // [SHOW TAPS] reports every finger currently held down (called from whichever thread injects)
     public interface TouchListener { void onTouches(int[] ids, float[] xs, float[] ys); }
     private static volatile TouchListener touchListener = null;
+    private static long lastNotifyUptime = 0L;
     public static void setTouchListener(TouchListener l) { touchListener = l; }
 
     private static synchronized void notifyTouches() {
@@ -453,7 +472,7 @@ public class TouchSimulator {
 
             if (!backendReady()) {
                 if (!isDown) return;
-                initBackend();
+                initBackendAsync();
             }
             if (!backendReady()) {
                 Log.w(TAG, "DOWN dropped: ยังไม่มีทางส่ง event (activate.sh ยังไม่รัน และ Shizuku ยังไม่พร้อม)");
@@ -548,7 +567,15 @@ public class TouchSimulator {
             if (activePointers.isEmpty()) {
                 gestureDownTime = 0;
             }
-            notifyTouches();
+            // [lag fix] MOVE แจ้ง listener (show taps) ไม่เกินทุก 16ms เดิมแจ้งทุก event (สูงสุด ~1000 ครั้ง/วินาที)
+            // DOWN/UP/CANCEL แจ้งทันทีเหมือนเดิม
+            if (action != MotionEvent.ACTION_MOVE) {
+                lastNotifyUptime = now;
+                notifyTouches();
+            } else if (touchListener != null && now - lastNotifyUptime >= 16L) {
+                lastNotifyUptime = now;
+                notifyTouches();
+            }
 
         } catch (Exception e) {
             Log.e(TAG, "multi-touch injection error", rootCause(e));

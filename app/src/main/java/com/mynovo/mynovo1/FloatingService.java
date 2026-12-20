@@ -1586,6 +1586,33 @@ public class FloatingService extends Service implements MouseController.MouseEve
         return result[0];
     }
 
+    // [lag fix] ตรวจจอเกมแบบไม่มี timeout สำหรับเรียกจากเธรดเบื้องหลังเท่านั้น
+    private int detectInitialDisplayBlocking(final String pkg) {
+        int result = android.view.Display.DEFAULT_DISPLAY;
+        if (pkg == null || pkg.isEmpty()) return result;
+        try {
+            int q = queryGameDisplay(pkg);
+            if (q >= 0) {
+                int m = mapDisplay(q);
+                if (m > 0) result = m;
+            }
+        } catch (Throwable ignored) {}
+        return result;
+    }
+
+    // ส่วนท้ายของ onStartCommand (เรียกบน main thread หลังรู้ว่าเกมอยู่จอไหน)
+    private void finishRestartAfterDisplayKnown() {
+        if (targetDisplay != null) {
+            android.view.Display want = findTargetDisplay();
+            if (want != null && want.getDisplayId() != targetDisplay.getDisplayId()) {
+                rebuildOverlayForDisplay(want);
+            }
+        }
+
+        startAppMonitor();
+        handler.post(this::loadPresetFromCloud);
+    }
+
     private volatile boolean displayConfirmed = false;
 
     // [changed] returns ONLY "the display the game is actually resumed on"
@@ -1866,19 +1893,20 @@ public class FloatingService extends Service implements MouseController.MouseEve
             } else if (forcedDisplayId == 0) {
                 gameDisplayId = -1;
             } else {
-                int detected = detectInitialDisplaySync(targetPackage);
-                gameDisplayId = (detected != android.view.Display.DEFAULT_DISPLAY) ? detected : -1;
+                // [lag fix] เดิมรอผลตรวจจอบน main thread (join 400ms) ตอนนี้ตรวจในเธรดแยกแล้วค่อยกลับมาทำต่อ
+                final String pkgDetect = targetPackage;
+                new Thread(() -> {
+                    final int detected = detectInitialDisplayBlocking(pkgDetect);
+                    handler.post(() -> {
+                        if (destroyed) return;
+                        gameDisplayId = (detected != android.view.Display.DEFAULT_DISPLAY) ? detected : -1;
+                        finishRestartAfterDisplayKnown();
+                    });
+                }, "DetectDisplay").start();
+                return START_NOT_STICKY;
             }
 
-            if (targetDisplay != null) {
-                android.view.Display want = findTargetDisplay();
-                if (want != null && want.getDisplayId() != targetDisplay.getDisplayId()) {
-                    rebuildOverlayForDisplay(want);
-                }
-            }
-
-            startAppMonitor();
-            handler.post(this::loadPresetFromCloud);
+            finishRestartAfterDisplayKnown();
         }
         return START_NOT_STICKY;
     }

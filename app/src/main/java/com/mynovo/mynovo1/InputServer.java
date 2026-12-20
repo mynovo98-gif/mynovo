@@ -103,7 +103,8 @@ public class InputServer {
             pendingInject.addLast(new QueuedEvent(s, ev));
             int size = pendingInject.size();
             queueLock.notifyAll();
-            if (size >= QUEUE_WARN_SIZE) {
+            // [lag fix] println ในเส้นทางที่ร้อนทำให้คิวยิ่งค้าง เปิดเฉพาะตอน debug
+            if (LOG_INJECT_TIMING && size >= QUEUE_WARN_SIZE) {
                 System.out.println("inject queue backlog: " + size + " pending");
             }
         }
@@ -133,6 +134,22 @@ public class InputServer {
     private static final Object kbLock = new Object();
     private static Process kbProc;          // เข้าถึงใน synchronized (kbLock)
     private static OutputStream kbIn;       // stdin ของตัวช่วย
+    // [lag fix] คำสั่ง grab/ปล่อย grab ทำในเธรดแยก (เดิมสตาร์ท process ตัวช่วยบนเธรดอ่านทัช ทำให้ทัชสะดุด)
+    private static final java.util.concurrent.ExecutorService kbExec =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "kb-cmd");
+                t.setDaemon(true);
+                return t;
+            });
+
+    private static void kbSetGrabAsync(final boolean on) {
+        try {
+            kbExec.execute(() -> kbSetGrab(on));
+        } catch (Throwable t) {
+            kbSetGrab(on);
+        }
+    }
+
     private static final Object outLock = new Object();
     private static DataOutputStream currentOut; // ท่อส่งกลับไปหา client ปัจจุบัน
     private static Socket outSocket;
@@ -216,7 +233,7 @@ public class InputServer {
                 current = s;
             }
             // [KB] client ใหม่เริ่มจากสถานะไม่ grab (ถ้าอยาก grab ให้ส่ง -2 มาเอง)
-            kbSetGrab(false);
+            kbSetGrabAsync(false);
             // [DISPLAY] client ใหม่เริ่มจากไม่บังคับ displayId (ถ้าต้องการให้ส่ง -4 มาเอง)
             forcedDisplay = -1;
             s.setSoTimeout(0);
@@ -243,7 +260,7 @@ public class InputServer {
                     boolean stale0;
                     synchronized (injectLock) { stale0 = current != s; }
                     if (stale0) break;
-                    kbSetGrab(len == -2);
+                    kbSetGrabAsync(len == -2);
                     continue;
                 }
                 // [DISPLAY] -4 <displayId> = บังคับ displayId (รับเฉพาะจาก client ปัจจุบัน)
@@ -296,7 +313,7 @@ public class InputServer {
                     outSocket = null;
                 }
             }
-            if (wasCurrent) kbSetGrab(false);
+            if (wasCurrent) kbSetGrabAsync(false);
             closeQuietly(s);
             System.out.println("client disconnected");
         }
@@ -465,10 +482,34 @@ public class InputServer {
     private static void kbReadLoop(Process p) {
         try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
             String l;
+            // [lag fix] รวมเฟรมเมาส์เลื่อน (type 4) ที่ค้างอยู่ใน buffer ให้เป็นเฟรมเดียว
+            // เดิมส่ง + flush ทีละเฟรมสูงสุด ~1000 ครั้ง/วินาที กิน CPU ของเครื่อง
+            int pdx = 0, pdy = 0;
+            boolean pend = false;
             while ((l = br.readLine()) != null) {
                 if (l.isEmpty()) continue;
                 char c = l.charAt(0);
                 try {
+                    if (c == 'M') {
+                        String[] a = l.split(" ");
+                        if (a.length >= 3) {
+                            try {
+                                pdx += Integer.parseInt(a[1]);
+                                pdy += Integer.parseInt(a[2]);
+                                pend = true;
+                            } catch (NumberFormatException ignored) { }
+                        }
+                        if (pend && !br.ready()) {
+                            sendToClient(4, pdx, pdy);
+                            pdx = 0; pdy = 0; pend = false;
+                        }
+                        continue;
+                    }
+                    // เฟรมอื่น: ส่งเมาส์เลื่อนที่ค้างก่อน เพื่อให้ลำดับถูกต้อง
+                    if (pend) {
+                        sendToClient(4, pdx, pdy);
+                        pdx = 0; pdy = 0; pend = false;
+                    }
                     if (c == 'K') {
                         String[] a = l.split(" ");
                         if (a.length >= 3) {
@@ -479,12 +520,6 @@ public class InputServer {
                     } else if (c == 'S') {
                         String[] a = l.split(" ");
                         sendToClient(3, a.length >= 2 ? Integer.parseInt(a[1]) : 0, 0);
-                    } else if (c == 'M') {
-                        // [MOUSE] เมาส์เลื่อน: M <dx> <dy> -> type 4
-                        String[] a = l.split(" ");
-                        if (a.length >= 3) {
-                            sendToClient(4, Integer.parseInt(a[1]), Integer.parseInt(a[2]));
-                        }
                     } else if (c == 'B') {
                         // [MOUSE] ปุ่มเมาส์: B <code> <v> -> type 5
                         String[] a = l.split(" ");

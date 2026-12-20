@@ -509,6 +509,8 @@ public class MouseController {
     // - ยังไม่ติด: ลองถี่ 16ms x20 ครั้ง แล้วลองต่อทุก 100ms ไม่จำกัดจนกว่าจะติด และบังคับ refocus เป็นระยะ
     // - ติดแล้ว: ตรวจซ้ำทุก 250ms เผื่อหลุดโดยไม่มี callback
     private int captureTries = 0;
+    // [lag fix] นับจำนวนครั้งที่บังคับ refocus ในเส้นทางตัวเฝ้า capture (เดิมไม่มีเพดาน วนปรับหน้าต่างเต็มจอทุก ~1.5 วิ)
+    private int captureForceCount = 0;
     private final Runnable captureRunnable = new Runnable() {
         @Override
         public void run() {
@@ -527,14 +529,16 @@ public class MouseController {
             }
             if (ok) {
                 captureTries = 0;
+                captureForceCount = 0;
                 injectHandler.postDelayed(this, CAPTURE_WATCH_MS);
                 return;
             }
             captureTries++;
-            if (captureTries % CAPTURE_FORCE_EVERY == 0) {
+            if (captureTries % CAPTURE_FORCE_EVERY == 0 && captureForceCount < FORCE_REFOCUS_MAX_ATTEMPTS) {
                 long nowMs = android.os.SystemClock.uptimeMillis();
                 if (nowMs - lastForceTime > FORCE_REFOCUS_MIN_GAP_MS) {
                     lastForceTime = nowMs;
+                    captureForceCount++;
                     forceWindowRefocus();
                 }
             }
@@ -945,6 +949,7 @@ public class MouseController {
         }
         isPaused = false;
         focusMissCount = 0;
+        captureForceCount = 0;
         refreshScreenSize();
         if (mouseLockView != null) {
             mouseLockView.setVisibility(View.VISIBLE);
@@ -1474,9 +1479,13 @@ public class MouseController {
             d.setBounds(0, 0, w, h);
             d.draw(c);
             int minX = w, minY = h;
+            // [lag fix] อ่านพิกเซลทีเดียวทั้งภาพ (เดิม getPixel ทีละจุด ~16,000 ครั้งบน main thread)
+            final int[] px = new int[w * h];
+            bmp.getPixels(px, 0, w, 0, 0, w, h);
             for (int y = 0; y < h; y++) {
+                final int row = y * w;
                 for (int x = 0; x < w; x++) {
-                    if (android.graphics.Color.alpha(bmp.getPixel(x, y)) > 40) {
+                    if ((px[row + x] >>> 24) > 40) {
                         if (x < minX) minX = x;
                         if (y < minY) minY = y;
                     }
@@ -1495,6 +1504,20 @@ public class MouseController {
         hotY = (cursorSize - hotSrcH * scale) / 2f + hotMinY * scale;
     }
 
+    // [lag fix] โหลดรูปเคอร์เซอร์แบบย่อขนาด (เดิมโหลดเต็มขนาดบน main thread ถ้ารูปใหญ่จะช้า/แรมเต็ม)
+    private android.graphics.Bitmap decodeCursorBitmap(String path) {
+        android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        android.graphics.BitmapFactory.decodeFile(path, o);
+        int target = Math.max(cursorSize * 4, 256);
+        int big = Math.max(o.outWidth, o.outHeight);
+        int sample = 1;
+        while (big / (sample * 2) >= target) sample *= 2;
+        android.graphics.BitmapFactory.Options o2 = new android.graphics.BitmapFactory.Options();
+        o2.inSampleSize = sample;
+        return android.graphics.BitmapFactory.decodeFile(path, o2);
+    }
+
     private void ensureCursorView() {
         if (customCursorView != null || cursorLayer == null) return;
         customCursorView = new ImageView(context);
@@ -1503,7 +1526,7 @@ public class MouseController {
         try {
             java.io.File cf = new java.io.File(context.getFilesDir(), "custom_cursor.png");
             if (cf.exists()) {
-                android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeFile(cf.getAbsolutePath());
+                android.graphics.Bitmap bmp = decodeCursorBitmap(cf.getAbsolutePath()); // [lag fix] ย่อรูปตอนโหลด
                 if (bmp != null) {
                     customCursorView.setImageBitmap(bmp);
                     // รูปที่อัปเอง: ปลายลูกศร/จุดคลิก = มุมซ้ายบนของรูป
@@ -1655,6 +1678,7 @@ public class MouseController {
                 mouseLockParams.flags &= ~WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM;
                 windowManager.updateViewLayout(mouseLockView, mouseLockParams);
             } else {
+                captureForceCount = 0;
                 mouseLockParams.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
                 mouseLockParams.flags |= WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM;
                 windowManager.updateViewLayout(mouseLockView, mouseLockParams);
