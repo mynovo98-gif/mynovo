@@ -145,7 +145,7 @@ public class MouseController {
     // เหตุผล: การซิงค์กับเฟรมจอทำให้ถ้าเฟรมเรตจอ/เกมตกหรือไม่สม่ำเสมอ การส่งตำแหน่งเมาส์จะกระตุกตามไปด้วย
     // ความถี่คงที่จะเดินตามเวลาจริง ไม่ขึ้นกับเฟรมเรต ลดอาการกระตุกตอนเฟรมเรตต่ำ/ไม่คงที่
     // หมายเหตุ: ถ้าหน้าตั้งค่าเรียก setViewHz(...) ค่าที่ตั้งไว้ในนั้นจะทับค่านี้ ต้องไปแก้ที่หน้าตั้งค่าด้วย
-    private static final int DEFAULT_VIEW_HZ = 250;
+    private static final int DEFAULT_VIEW_HZ = 1000;
 
     // [ใหม่] นิ้วเสมือนถูกล้างโดย TouchSimulator นานแค่ไหน (จำนวน MOVE ติดกัน) ถึงจะวางกลับ
     // วางกลับที่ "ตำแหน่งปัจจุบัน" ไม่ใช่จุดเริ่มต้น / ค่าสูง = ไม่ตื่นตูมกับการสะดุดชั่วคราว
@@ -1139,6 +1139,16 @@ public class MouseController {
                     doViewInject();
                 }
             }
+            return;
+        }
+
+        // Hz >= 1000 = ส่งทันทีทุก event ไม่รอ interval (เหมือนต้นฉบับ po1 -> xc3 -> jua.m ที่ไม่มีระบบ Hz)
+        if (viewInjectHz >= 1000) {
+            if (injectScheduled) {
+                injectHandler.removeCallbacks(injectRunnable);
+                injectScheduled = false;
+            }
+            doViewInject();
             return;
         }
 
