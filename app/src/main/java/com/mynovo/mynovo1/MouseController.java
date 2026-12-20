@@ -1251,14 +1251,16 @@ public class MouseController {
                     //   LOST_POINTER_STREAK_LIMIT MOVE ติดกัน (สะดุดชั่วคราวไม่นับ)
                     // - วางที่ "ตำแหน่งปัจจุบัน" (บีบเข้าจอเฉพาะตอน DOWN) ทั้งระบบคงที่และระบบบิต ไม่เด้งกลับจุดเริ่มต้น
                     boolean tokenGone = mouseMoveToken == 0;
-                    // ตอนกดยิง/คลิกค้างอยู่ (pressing) ข้ามการเช็ค isPointerDown
-                    boolean reportedUp = !tokenGone && !pressing && !TouchSimulator.isPointerDown(2);
+                    // [FIX] ตรวจนิ้วมุมมองเสมอ แม้ตอนกดยิงค้าง (เดิมข้ามตอน pressing ทำให้ลากไม่ขึ้นถ้านิ้วหลุด)
+                    // ตอน pressing ใช้ลิมิตต่ำ (3 MOVE) เพื่อวางกลับเร็ว
+                    boolean reportedUp = !tokenGone && !TouchSimulator.isPointerDown(2);
                     if (reportedUp) {
                         lostPointerStreak++;
                     } else {
                         lostPointerStreak = 0;
                     }
-                    if (tokenGone || lostPointerStreak >= LOST_POINTER_STREAK_LIMIT) {
+                    final int lostLimit = pressing ? 3 : LOST_POINTER_STREAK_LIMIT;
+                    if (tokenGone || lostPointerStreak >= lostLimit) {
                         lostPointerStreak = 0;
                         viewX = Math.max(0.0, Math.min(maxScreenWidth - 1, viewX));
                         viewY = Math.max(0.0, Math.min(maxScreenHeight - 1, viewY));

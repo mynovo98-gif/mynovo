@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.DocumentsContract;
 import android.widget.Toast;
 
 import java.io.ByteArrayOutputStream;
@@ -14,6 +15,7 @@ public class FilePickerActivity extends Activity {
 
     public static final String EXTRA_MODE = "mode";
     public static final String EXTRA_NAME = "name";   // ชื่อไฟล์ตอนส่งออก
+    public static final String EXTRA_TEXT = "text";   // เนื้อไฟล์ที่จะส่งออก (อยู่ใน Intent เลยรอดตอน Activity ถูกสร้างใหม่)
 
     // ข้อความที่จะเขียนลงไฟล์ (ตั้งโดย FloatingService ก่อนเปิด)
     public static volatile String pendingExport = null;
@@ -66,13 +68,20 @@ public class FilePickerActivity extends Activity {
             Uri uri = data.getData();
 
             if (requestCode == REQ_EXPORT) {
-                String text = pendingExport;
-                if (text == null) return;
-                OutputStream os = getContentResolver().openOutputStream(uri, "wt");
-                if (os == null) throw new Exception("no stream");
-                os.write(text.getBytes("UTF-8"));
-                os.flush();
-                os.close();
+                // อ่านจาก Intent ก่อน (รอดหมุนจอ/ถูกสร้างใหม่) ค่อยถอยไปใช้ static
+                String text = getIntent().getStringExtra(EXTRA_TEXT);
+                if (text == null) text = pendingExport;
+                if (text == null || text.isEmpty()) {
+                    // ระบบสร้างไฟล์เปล่าให้แล้ว ลบทิ้งไม่ให้เหลือไฟล์ 0 B
+                    try { DocumentsContract.deleteDocument(getContentResolver(), uri); } catch (Exception ignored) {}
+                    Toast.makeText(this, "❌ ไม่มีข้อมูลให้ส่งออก ลองใหม่อีกครั้ง", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                try (OutputStream os = getContentResolver().openOutputStream(uri, "wt")) {
+                    if (os == null) throw new Exception("no stream");
+                    os.write(text.getBytes("UTF-8"));
+                    os.flush();
+                }
                 Toast.makeText(this, "✅ ส่งออกไฟล์สำเร็จ", Toast.LENGTH_SHORT).show();
 
             } else if (requestCode == REQ_IMPORT) {
@@ -112,7 +121,8 @@ public class FilePickerActivity extends Activity {
     protected void onDestroy() {
         alive = false;
         FloatingService.pickerOpen = false;
-        pendingExport = null;
+        // เคลียร์เฉพาะตอนปิดจริง ถ้าโดนสร้างใหม่ (หมุนจอ) ต้องเก็บไว้ให้ instance ใหม่
+        if (isFinishing()) pendingExport = null;
         super.onDestroy();
     }
 }

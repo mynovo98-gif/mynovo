@@ -1217,7 +1217,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (tapDebounced(60002)) continue;
                 int[] loc = new int[2];
                 b.getLocationOnScreen(loc);
-                TouchSimulator.simulateClick(loc[0] + b.getWidth() / 2, loc[1] + b.getHeight() / 2);
+                // [FIX] use a pooled pointer id (like every other path) instead of pointer 0
+                int rptr = TAP_PTR_BASE + (tapPtrCounter++ % TAP_PTR_POOL);
+                TouchSimulator.simulateClick(rptr, loc[0] + b.getWidth() / 2, loc[1] + b.getHeight() / 2);
             }
         }
 
