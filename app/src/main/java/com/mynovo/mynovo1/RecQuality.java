@@ -13,7 +13,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
-/** Resolution / FPS / bitrate settings for ScreenRecorder. */
+/** Resolution / FPS / bitrate / sound / replay-length settings for ScreenRecorder. */
 final class RecQuality {
 
     private static final int[][] VALUES = {
@@ -25,6 +25,11 @@ final class RecQuality {
     private static final String[] TITLES = {"ความละเอียด", "FPS", "บิตเรท (Mbps)"};
     private static final String KEY_AUDIO_INT = "aint"; // phone sound, default ON
     private static final String KEY_AUDIO_MIC = "amic"; // microphone, default OFF
+
+    // instant replay length (seconds)
+    private static final int[] REPLAY_VALUES = {15, 30, 60};
+    private static final String KEY_REPLAY = "rsec";
+    private static final int DEFAULT_REPLAY = 30;
 
     private static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences("RecQuality", Context.MODE_PRIVATE);
@@ -41,6 +46,7 @@ final class RecQuality {
         r.setQuality(v[0], v[2] * 1000, v[1]);
         SharedPreferences p = prefs(c);
         r.setAudio(p.getBoolean(KEY_AUDIO_INT, true), p.getBoolean(KEY_AUDIO_MIC, false));
+        r.setReplaySeconds(p.getInt(KEY_REPLAY, DEFAULT_REPLAY));
     }
 
     private static void styleToggle(Button b, boolean on, float d) {
@@ -100,6 +106,46 @@ final class RecQuality {
             });
         }
         box.addView(row);
+    }
+
+    /** Replay length section: 15 / 30 / 60 seconds. Takes effect immediately (no restart needed). */
+    private static void addReplaySection(Context ui, ScreenRecorder r, LinearLayout box, float d) {
+        TextView title = new TextView(ui);
+        title.setText("อัดย้อนหลัง (วินาที)");
+        title.setTextColor(Color.parseColor("#A0A5C0"));
+        title.setTextSize(13f);
+        title.setPadding((int) (10 * d), (int) (12 * d), 0, (int) (6 * d));
+        box.addView(title);
+
+        final Context app = ui.getApplicationContext();
+        final Button[] bs = new Button[REPLAY_VALUES.length];
+        LinearLayout row = new LinearLayout(ui);
+        for (int i = 0; i < REPLAY_VALUES.length; i++) {
+            final int sec = REPLAY_VALUES[i];
+            Button b = new Button(ui);
+            b.setText(sec + " วิ");
+            b.setTextSize(12f);
+            b.setAllCaps(false);
+            b.setMinWidth(0);
+            b.setMinimumWidth(0);
+            b.setPadding(0, 0, 0, 0);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, (int) (40 * d), 1f);
+            lp.setMargins((int) (2 * d), 0, (int) (2 * d), 0);
+            row.addView(b, lp);
+            bs[i] = b;
+            b.setOnClickListener(x -> {
+                prefs(app).edit().putInt(KEY_REPLAY, sec).apply();
+                apply(app, r);
+                refreshReplay(app, bs, d);
+            });
+        }
+        box.addView(row);
+        refreshReplay(app, bs, d);
+    }
+
+    private static void refreshReplay(Context c, Button[] bs, float d) {
+        int cur = prefs(c).getInt(KEY_REPLAY, DEFAULT_REPLAY);
+        for (int i = 0; i < bs.length; i++) styleToggle(bs[i], REPLAY_VALUES[i] == cur, d);
     }
 
     private static boolean supported(Context c, int[] v) {
@@ -179,6 +225,7 @@ final class RecQuality {
         }
         refresh(ui.getApplicationContext(), buttons, d);
         addAudioSection(ui, r, box, d);
+        addReplaySection(ui, r, box, d);
         return box;
     }
 
