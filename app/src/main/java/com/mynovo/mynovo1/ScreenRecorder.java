@@ -104,6 +104,23 @@ public class ScreenRecorder {
     private volatile MediaFormat outFormat;
     private int screenW, screenH, dpi;
 
+    // The VirtualDisplay (and the MediaProjection that owns it) is kept ALIVE between recordings.
+    // Reason: on Android 14+ a projection can create only ONE VirtualDisplay, so before every new recording the
+    // app had to show the capture-consent activity on top of the game. That pushed the game into the background
+    // and it froze for several seconds after recording started. Now the consent is asked only once;
+    // later recordings just attach a new encoder surface to the same VirtualDisplay (no activity switch).
+    private int vdW, vdH;
+    // when nothing is recording / replaying for this long, the capture session is released (privacy icon goes away)
+    private static final long IDLE_RELEASE_MS = 10 * 60_000L;
+    private final Runnable idleRelease = () -> {
+        synchronized (ScreenRecorder.this) {
+            if (!recording && !replayOn && !running) {
+                stopPipeline(true);
+                fireState();
+            }
+        }
+    };
+
     // ---- audio (settings take effect the next time the pipeline starts) ----
     private boolean audioInternal = false;
     private boolean audioMic = false;
@@ -374,10 +391,21 @@ public class ScreenRecorder {
         inputSurface = encoder.createInputSurface();
         encoder.start();
 
-        // Android 14+: a callback must be registered BEFORE createVirtualDisplay
-        projection.registerCallback(projCb, main);
-        vd = projection.createVirtualDisplay("BlueMouseRec", width, height, dpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, inputSurface, null, null);
+        main.removeCallbacks(idleRelease);
+        if (vd == null) {
+            // Android 14+: a callback must be registered BEFORE createVirtualDisplay
+            projection.registerCallback(projCb, main);
+            vd = projection.createVirtualDisplay("BlueMouseRec", width, height, dpi,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, inputSurface, null, null);
+            vdW = width;
+            vdH = height;
+        } else {
+            // reuse the existing VirtualDisplay: no new consent, no activity switch, the game keeps running
+            if (vdW != width || vdH != height) {
+                try { vd.resize(width, height, dpi); vdW = width; vdH = height; } catch (Throwable ignored) {}
+            }
+            vd.setSurface(inputSurface);
+        }
 
         running = true;
         drainThread = new Thread(this::drainLoop, "RecDrain");
@@ -386,7 +414,8 @@ public class ScreenRecorder {
         startAudio(); // never throws: on any problem the recording simply has no sound
     }
 
-    private void stopPipeline() { stopPipeline(Build.VERSION.SDK_INT >= 34); }
+    /** Soft stop: stops the encoder / audio but keeps the projection + VirtualDisplay for the next recording. */
+    private void stopPipeline() { stopPipeline(false); }
 
     private void stopPipeline(boolean releaseProjection) {
         running = false;
@@ -402,20 +431,28 @@ public class ScreenRecorder {
         }
         audioActive = false;
         audioFormat = null;
-        try { if (vd != null) vd.release(); } catch (Throwable ignored) {}
-        vd = null;
+        if (releaseProjection) {
+            try { if (vd != null) vd.release(); } catch (Throwable ignored) {}
+            vd = null;
+        } else {
+            // keep the VirtualDisplay but stop feeding the encoder that is about to be released
+            try { if (vd != null) vd.setSurface(null); } catch (Throwable ignored) {}
+        }
         try { if (encoder != null) encoder.stop(); } catch (Throwable ignored) {}
         try { if (encoder != null) encoder.release(); } catch (Throwable ignored) {}
         encoder = null;
         try { if (inputSurface != null) inputSurface.release(); } catch (Throwable ignored) {}
         inputSurface = null;
         outFormat = null;
-        if (projection != null) {
+        if (projection != null && releaseProjection) {
+            main.removeCallbacks(idleRelease);
             try { projection.unregisterCallback(projCb); } catch (Throwable ignored) {}
-            if (releaseProjection) {
-                try { projection.stop(); } catch (Throwable ignored) {}
-                projection = null;
-            }
+            try { projection.stop(); } catch (Throwable ignored) {}
+            projection = null;
+        } else if (projection != null) {
+            // soft stop: release the capture session automatically if it stays unused for a long time
+            main.removeCallbacks(idleRelease);
+            main.postDelayed(idleRelease, IDLE_RELEASE_MS);
         }
         synchronized (lock) { ring.clear(); ringBytes = 0; audioRing.clear(); }
     }

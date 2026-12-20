@@ -1553,6 +1553,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
         try {
             runShizukuShell("appops set " + getPackageName() + " PROJECT_MEDIA allow");
             runShizukuShell("cmd appops set --user 0 " + getPackageName() + " PROJECT_MEDIA allow");
+            // microphone permission for recording sound (removes the "Allow the Microphone permission" toast)
+            runShizukuShell("pm grant " + getPackageName() + " android.permission.RECORD_AUDIO");
+            runShizukuShell("appops set " + getPackageName() + " RECORD_AUDIO allow");
         } catch (Throwable ignored) {}
     }
 
@@ -6950,6 +6953,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
             windowManager.addView(recView, recParams);
             bringCursorToFront();
             updateEditModeUI();
+            // [REC] ask for the screen-capture permission NOW (the menu is open, the game is not being played),
+            // not at the moment recording starts: that used to push the game aside and freeze it for seconds
+            try {
+                if (!pickerOpen && !rec().hasProjection() && Shizuku.pingBinder()) withCapture(null);
+            } catch (Throwable ignored) {}
         } catch (Exception e) {
             recView = null;
             Log.e("REC", "openRecWindow failed", e);
