@@ -338,7 +338,11 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cardParams.setMargins(0, 0, 0, 14);
-        btnCardActivation.setLayoutParams(cardParams);
+        // ศูนย์แอคติเวทต่อท้ายกับอุปกรณ์ต่อพ่วง: ไม่เว้นช่องว่างด้านล่าง
+        LinearLayout.LayoutParams activationParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        activationParams.setMargins(0, 0, 0, 0);
+        btnCardActivation.setLayoutParams(activationParams);
         btnCardActivation.setClickable(true);
         btnCardActivation.setFocusable(true);
 
@@ -406,8 +410,7 @@ public class MainActivity extends AppCompatActivity {
             showAppSelectionDialog();
         });
 
-        // ===== แถวบน: คอลัมน์ซ้าย (Activation Center + Available peripherals + My game + Add Game)
-        //       + กล่องด้านขวา (สูงเท่าคอลัมน์ซ้ายเสมอ ไม่ว่าคอลัมน์ซ้ายจะสูงเท่าไหร่ก็ตาม) =====
+        // ===== แถวบน: Activation Center + Available peripherals + My game + Add Game (เต็มความกว้าง) =====
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams topRowParams = new LinearLayout.LayoutParams(
@@ -425,108 +428,6 @@ public class MainActivity extends AppCompatActivity {
         leftColumn.addView(tvMyGameHeader);
         leftColumn.addView(btnAddApp);
         topRow.addView(leftColumn);
-
-        // กล่องด้านขวา พื้นหลังโทนเดียวกับการ์ดอื่นในแอป สูง MATCH_PARENT = เท่ากับคอลัมน์ซ้ายเสมอโดยอัตโนมัติ
-        LinearLayout sideBox = new LinearLayout(this);
-        sideBox.setOrientation(LinearLayout.VERTICAL);
-
-        android.graphics.drawable.GradientDrawable sideBoxBg = new android.graphics.drawable.GradientDrawable();
-        sideBoxBg.setColor(Color.parseColor("#1E2230"));          // พื้นหลังโทนเดียวกับการ์ดอื่นๆ
-        sideBoxBg.setStroke(4, Color.parseColor("#FF5555"));      // เส้นขอบแดง ปรับได้
-        sideBoxBg.setCornerRadius(12f);                           // ใส่ 0 ถ้าอยากได้เหลี่ยมคม
-        sideBox.setBackground(sideBoxBg);
-
-        LinearLayout.LayoutParams sideBoxParams = new LinearLayout.LayoutParams(
-                780, ViewGroup.LayoutParams.MATCH_PARENT); // กว้างคงที่ 780px (ลดลงจาก 950), สูงเท่า leftColumn เสมอ ไม่ทับกัน
-        sideBoxParams.setMargins(14, 0, 0, 0);
-        sideBox.setLayoutParams(sideBoxParams);
-
-        // ===== ข้อความเลื่อนแนวตั้ง จากล่างขึ้นบน (เหมือนเครดิตท้ายหนัง) วนไม่หยุด =====
-        FrameLayout sideBoxScrollArea = new FrameLayout(this);
-        sideBoxScrollArea.setClipChildren(true); // ตัดส่วนที่เลื่อนเกินกรอบไม่ให้โผล่ออกนอกกล่อง
-        sideBoxScrollArea.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        sideBox.addView(sideBoxScrollArea);
-
-        // กล่องแนวตั้งที่รวมทุกบรรทัดเครดิตไว้ด้วยกัน เลื่อนขึ้นพร้อมกันเป็นชุดเดียว
-        LinearLayout creditsList = new LinearLayout(this);
-        creditsList.setOrientation(LinearLayout.VERTICAL);
-        FrameLayout.LayoutParams creditsListParams = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL);
-        creditsList.setLayoutParams(creditsListParams);
-        sideBoxScrollArea.addView(creditsList);
-
-        TextView tvCredit1 = new TextView(this);
-        tvCredit1.setText("ผู้พัฒนาแอปBluemouseproมายโนโว");
-        tvCredit1.setTextColor(Color.parseColor("#8BE9FD"));
-        tvCredit1.setTextSize(14f);
-        tvCredit1.setTypeface(null, android.graphics.Typeface.BOLD);
-        tvCredit1.setGravity(Gravity.CENTER_HORIZONTAL);
-        LinearLayout.LayoutParams tvCredit1Params = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tvCredit1Params.setMargins(0, 0, 0, 24); // ระยะห่างก่อนบรรทัดถัดไป ปรับได้
-        tvCredit1.setLayoutParams(tvCredit1Params);
-        creditsList.addView(tvCredit1);
-
-        TextView tvCredit2 = new TextView(this);
-        tvCredit2.setText("Racerx ครีเอเตอร์ Bluemousepro");
-        tvCredit2.setTextColor(Color.parseColor("#8BE9FD"));
-        tvCredit2.setTextSize(14f);
-        tvCredit2.setTypeface(null, android.graphics.Typeface.BOLD);
-        tvCredit2.setGravity(Gravity.CENTER_HORIZONTAL);
-        LinearLayout.LayoutParams tvCredit2Params = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tvCredit2.setLayoutParams(tvCredit2Params);
-        creditsList.addView(tvCredit2);
-
-        TextView tvCredit3 = new TextView(this);
-        tvCredit3.setText("Kisper ครีเอเตอร์ Bluemousepro");
-        tvCredit3.setTextColor(Color.parseColor("#8BE9FD"));
-        tvCredit3.setTextSize(14f);
-        tvCredit3.setTypeface(null, android.graphics.Typeface.BOLD);
-        tvCredit3.setGravity(Gravity.CENTER_HORIZONTAL);
-        LinearLayout.LayoutParams tvCredit3Params = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tvCredit3.setLayoutParams(tvCredit3Params);
-        creditsList.addView(tvCredit3);
-
-        TextView tvCredit4 = new TextView(this);
-        tvCredit4.setText("Warinvl1 ผู้สนับสุน Bluemousepro");
-        tvCredit4.setTextColor(Color.parseColor("#8BE9FD"));
-        tvCredit4.setTextSize(14f);
-        tvCredit4.setTypeface(null, android.graphics.Typeface.BOLD);
-        tvCredit4.setGravity(Gravity.CENTER_HORIZONTAL);
-        LinearLayout.LayoutParams tvCredit4Params = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tvCredit4.setLayoutParams(tvCredit4Params);
-        creditsList.addView(tvCredit4);
-
-        // รอให้ layout วัดขนาดจริงเสร็จก่อน ค่อยเริ่มคำนวณระยะเลื่อน (ต้องรู้ความสูงกล่อง + ความสูงชุดเครดิตทั้งหมด)
-        sideBoxScrollArea.getViewTreeObserver().addOnGlobalLayoutListener(
-                new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
-                    @Override
-                    public void onGlobalLayout() {
-                        sideBoxScrollArea.getViewTreeObserver().removeOnGlobalLayoutListener(this);
-                        float containerHeight = sideBoxScrollArea.getHeight();
-                        float creditsHeight = creditsList.getHeight();
-                        if (containerHeight <= 0) return;
-
-                        creditsList.setTranslationY(containerHeight); // เริ่มจากใต้กล่อง (มองไม่เห็น)
-
-                        android.animation.ObjectAnimator scrollAnim = android.animation.ObjectAnimator.ofFloat(
-                                creditsList, "translationY", containerHeight, -creditsHeight);
-                        scrollAnim.setDuration(8000); // 8 วินาทีต่อรอบ (ยาวขึ้นเพราะมี 2 บรรทัด) ปรับความเร็วได้ตรงนี้
-                        scrollAnim.setInterpolator(new android.view.animation.LinearInterpolator());
-                        scrollAnim.setRepeatCount(android.animation.ObjectAnimator.INFINITE); // วนลูปไปเรื่อยๆ ไม่หยุด
-                        scrollAnim.setRepeatMode(android.animation.ObjectAnimator.RESTART);
-                        // [lag fix] ยกเลิกตัวเก่าก่อน แล้วเก็บตัวใหม่ไว้ให้ pause/cancel ได้
-                        if (creditsAnim != null) creditsAnim.cancel();
-                        creditsAnim = scrollAnim;
-                        scrollAnim.start();
-                    }
-                });
-
-        topRow.addView(sideBox);
 
         rootContent.addView(topRow);
 
