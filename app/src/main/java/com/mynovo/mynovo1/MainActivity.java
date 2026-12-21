@@ -79,6 +79,7 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvActivatedNote;      // ข้อความ (แอคติเวทสำเร็จ...) ท้ายบล็อกอุปกรณ์ต่อพ่วง
     private View peripheralCardView;       // บล็อกอุปกรณ์ต่อพ่วง (ใช้ปรับระยะขอบตอนการ์ดแอคติเวทถูกซ่อน)
     private LinearLayout btnAddApp;
+    private View deviceInfoCardView;       // [UI] บล็อกข้อมูลเครื่อง แสดงเมื่อแอคติเวทแล้ว
     private LinearLayout btnCardActivation;
     private TextView tvActivationStatus;
 
@@ -324,6 +325,7 @@ public class MainActivity extends AppCompatActivity {
         // แอคติเวทแล้ว: ซ่อนการ์ดศูนย์แอคติเวท แล้วไปแสดงข้อความสำเร็จท้ายบล็อกอุปกรณ์ต่อพ่วง
         // ยังไม่แอคติเวท: แสดงการ์ดเดิมเหมือนเดิม
         if (btnCardActivation != null) btnCardActivation.setVisibility(active ? View.GONE : View.VISIBLE);
+        if (deviceInfoCardView != null) deviceInfoCardView.setVisibility(active ? View.VISIBLE : View.GONE);
         if (tvActivatedNote != null) tvActivatedNote.setVisibility(active ? View.VISIBLE : View.GONE);
         if (peripheralCardView != null && peripheralCardView.getLayoutParams() instanceof LinearLayout.LayoutParams) {
             LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) peripheralCardView.getLayoutParams();
@@ -344,12 +346,12 @@ public class MainActivity extends AppCompatActivity {
 
         LinearLayout rootContent = new LinearLayout(this);
         rootContent.setOrientation(LinearLayout.VERTICAL);
-        rootContent.setPadding(dp(12), dp(12), dp(12), dp(12));
+        rootContent.setPadding(dp(12), dp(8), dp(12), dp(8));
 
         btnCardActivation = new LinearLayout(this);
         btnCardActivation.setOrientation(LinearLayout.VERTICAL);
         styleBg(btnCardActivation, "#181C27");
-        btnCardActivation.setPadding(dp(16), dp(14), dp(16), dp(14));
+        btnCardActivation.setPadding(dp(16), dp(8), dp(16), dp(8));
         LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cardParams.setMargins(0, 0, 0, 14);
@@ -379,7 +381,7 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout peripheralCard = new LinearLayout(this);
         peripheralCard.setOrientation(LinearLayout.VERTICAL);
         styleBg(peripheralCard, "#181C27");
-        peripheralCard.setPadding(dp(16), dp(14), dp(16), dp(14));
+        peripheralCard.setPadding(dp(16), dp(8), dp(16), dp(8));
         peripheralCard.setLayoutParams(cardParams);
 
         TextView tvPeriTitle = new TextView(this);
@@ -413,8 +415,8 @@ public class MainActivity extends AppCompatActivity {
         btnAddApp = new LinearLayout(this);
         btnAddApp.setOrientation(LinearLayout.HORIZONTAL);
         btnAddApp.setGravity(Gravity.CENTER);
-        styleBg(btnAddApp, "#7463E8");
-        btnAddApp.setPadding(dp(24), dp(10), dp(24), dp(10));
+        styleBg(btnAddApp, "#2563EB");
+        btnAddApp.setPadding(dp(20), dp(6), dp(20), dp(6));
         // ปุ่มสั้นลง: กว้างเท่าข้อความ + ระยะขอบข้าง (ปรับ 40 ให้กว้าง/แคบกว่านี้ได้)
         LinearLayout.LayoutParams addAppParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -443,7 +445,7 @@ public class MainActivity extends AppCompatActivity {
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams topRowParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        topRowParams.setMargins(0, 0, 0, 14);
+        topRowParams.setMargins(0, 0, 0, dp(8));
         topRow.setLayoutParams(topRowParams);
 
         LinearLayout leftColumn = new LinearLayout(this);
@@ -456,7 +458,7 @@ public class MainActivity extends AppCompatActivity {
         cardsRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams cardsRowParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cardsRowParams.setMargins(0, 0, 0, 14);
+        cardsRowParams.setMargins(0, 0, 0, dp(8));
         cardsRow.setLayoutParams(cardsRowParams);
 
         LinearLayout.LayoutParams actCardParams = new LinearLayout.LayoutParams(
@@ -469,9 +471,22 @@ public class MainActivity extends AppCompatActivity {
         periCardParams.setMargins(7, 0, 0, 0);
         cardsRow.addView(peripheralCard, periCardParams);
 
+        View deviceInfoCard = makeDeviceInfoCard();
+        LinearLayout.LayoutParams infoParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        infoParams.setMargins(dp(8), 0, 0, 0);
+        deviceInfoCard.setVisibility(View.GONE);
+        cardsRow.addView(deviceInfoCard, infoParams);
+        deviceInfoCardView = deviceInfoCard;
+
         leftColumn.addView(cardsRow);
-        leftColumn.addView(tvMyGameHeader);
-        leftColumn.addView(btnAddApp);
+        LinearLayout gameHeaderRow = new LinearLayout(this);
+        gameHeaderRow.setGravity(Gravity.CENTER_VERTICAL);
+        gameHeaderRow.addView(tvMyGameHeader, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        addAppParams.setMargins(0, 0, 0, 0);
+        gameHeaderRow.addView(btnAddApp, addAppParams);
+        leftColumn.addView(gameHeaderRow);
         topRow.addView(leftColumn);
 
         rootContent.addView(topRow);
@@ -487,6 +502,41 @@ public class MainActivity extends AppCompatActivity {
         loadSavedGames();
         checkRealActivationStatus();
         checkInputDevicesStatus();
+    }
+
+    // [UI] บล็อกข้อมูลเครื่อง
+    @SuppressWarnings("deprecation")
+    private View makeDeviceInfoCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        styleBg(card, "#181C27");
+        card.setPadding(dp(16), dp(8), dp(16), dp(8));
+
+        TextView title = new TextView(this);
+        title.setText("ข้อมูลเครื่อง");
+        title.setTextColor(Color.parseColor("#7DD3FC"));
+        title.setTextSize(14f);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        title.setPadding(0, 0, 0, dp(4));
+        card.addView(title);
+
+        android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
+        Display display = getWindowManager().getDefaultDisplay();
+        display.getRealMetrics(dm);
+
+        android.app.ActivityManager.MemoryInfo mem = new android.app.ActivityManager.MemoryInfo();
+        ((android.app.ActivityManager) getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(mem);
+
+        TextView info = new TextView(this);
+        info.setText("รุ่น: " + Build.MANUFACTURER + " " + Build.MODEL
+                + "  |  Android: " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")"
+                + "\nหน้าจอ: " + dm.widthPixels + "x" + dm.heightPixels
+                + " @ " + Math.round(display.getRefreshRate()) + " Hz"
+                + "  |  RAM: " + String.format(java.util.Locale.US, "%.1f GB", mem.totalMem / 1073741824.0));
+        info.setTextColor(Color.WHITE);
+        info.setTextSize(12f);
+        card.addView(info);
+        return card;
     }
 
     // ===================== ระบบ Account (Firebase Email/Password) =====================
@@ -2045,17 +2095,17 @@ public class MainActivity extends AppCompatActivity {
             gameCard.setCardElevation(3f);
 
             FrameLayout tile = new FrameLayout(this);
-            tile.setMinimumHeight(340); // สูงพอให้เป็นบล็อกสี่เหลี่ยม ปรับได้
+            tile.setMinimumHeight(dp(92)); // สูงพอให้เป็นบล็อกสี่เหลี่ยม ปรับได้
 
             LinearLayout contentLayout = new LinearLayout(this);
             contentLayout.setOrientation(LinearLayout.VERTICAL);
             contentLayout.setGravity(Gravity.CENTER);
-            contentLayout.setPadding(16, 40, 16, 24);
+            contentLayout.setPadding(dp(8), dp(8), dp(8), dp(8));
             contentLayout.setLayoutParams(new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
             ImageView ivIcon = new ImageView(this);
-            LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(150, 150);
+            LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(48), dp(48));
             iconParams.gravity = Gravity.CENTER_HORIZONTAL;
             ivIcon.setLayoutParams(iconParams);
             try {
@@ -2069,13 +2119,13 @@ public class MainActivity extends AppCompatActivity {
             TextView tvName = new TextView(this);
             LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            textParams.setMargins(0, 20, 0, 0);
+            textParams.setMargins(0, dp(4), 0, 0);
             tvName.setLayoutParams(textParams);
             tvName.setText(item.name);
             tvName.setTextColor(Color.WHITE);
             tvName.setTextSize(13f);
             tvName.setGravity(Gravity.CENTER);
-            tvName.setMaxLines(2);
+            tvName.setMaxLines(1);
             tvName.setEllipsize(android.text.TextUtils.TruncateAt.END);
             contentLayout.addView(tvName);
             tile.addView(contentLayout);
