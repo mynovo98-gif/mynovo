@@ -1082,8 +1082,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     // [SCOPE->FIRE FIX] a fire press that is waiting for the scope tap to finish
-    private static final long SCOPE_FIRE_GAP_MS = 150L; // raise (e.g. 300) if it still fails, lower if fire feels late
+    private static final long SCOPE_FIRE_GAP_MS = 80L; // [FASTER FIRE] เดิม 150 (แตะสโคปใช้จริง 20ms) ถ้านิ้วกล้องหลุดตอนสโคปแล้วยิงทันทีให้เพิ่มกลับ 100-150
     private volatile long lastScopeClickAt = 0;
+    private boolean scopeToggleState = false; // [SCOPE-Y BOOST] เดาสถานะสโคปจากจำนวนครั้งที่กด (ถ้าเพี้ยน กดคลิกขวาอีกครั้งเพื่อสลับ)
     private Runnable pendingFireDown = null;
     private boolean pendingFireReleased = false;
 
@@ -1098,6 +1099,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         View fireBtn = findFireButton();
         if (fireBtn != null) {
+            if (mouseLeftToken != 0) return; // [FIRE GUARD] กัน down ซ้อน (เหมือนทางปุ่มอื่น) ไม่ให้นิ้วยิงค้าง
             int[] ml = new int[2];
             fireBtn.getLocationOnScreen(ml);
             mouseLeftX = ml[0] + fireBtn.getWidth() / 2;
@@ -1262,6 +1264,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 b.getLocationOnScreen(loc);
                 // [FIX] use a pooled pointer id (like every other path) instead of pointer 0
                 lastScopeClickAt = android.os.SystemClock.uptimeMillis(); // [SCOPE->FIRE FIX]
+                // [SCOPE-Y BOOST] การแตะปุ่มสโคปเป็นแบบสลับ เปิด/ปิด -> จำสถานะแล้วบอก MouseController
+                scopeToggleState = !scopeToggleState;
+                if (mouseController != null) mouseController.setScopeYBoost(scopeToggleState);
                 int rptr = TAP_PTR_BASE + (tapPtrCounter++ % TAP_PTR_POOL);
                 TouchSimulator.simulateClick(rptr, loc[0] + b.getWidth() / 2, loc[1] + b.getHeight() / 2);
             }
