@@ -39,13 +39,17 @@ public class TouchSimulator {
         Log.i(TAG, "forceShizukuOnly=" + v);
     }
     public static boolean isForceShizukuOnly() { return forceShizukuOnly; }
-    private static final long CLICK_HOLD_MS = 20L;
+    // [แตะไวขึ้น] เวลาค้างนิ้วของการแตะ (ms) เดิม 20 ลดเหลือ 12: ปุ่มที่ทำงานตอน "ปล่อยนิ้ว" ตอบสนองเร็วขึ้น ~8ms
+    // ถ้าเจอว่าบางปุ่มแตะแล้วไม่ติด (เกมที่อ่านทัชทีละเฟรม) ให้เพิ่มกลับเป็น 16-20
+    private static final long CLICK_HOLD_MS = 12L;
     private static final int REJECT_STREAK_LIMIT = 8;
     private static volatile Object iInputManager = null;
     private static volatile Method injectInputEventMethod = null;
     private static final int INJECT_MODE = 0;
 
-    private static final HandlerThread clickThread = new HandlerThread("TouchSimClick");
+    // [แตะไวขึ้น] เธรดนัดเวลา "ปล่อยนิ้ว" ให้ความสำคัญสูงเท่าเธรดส่ง เดิมเป็นค่าปกติ ตอนเกมกิน CPU การปล่อยนิ้วจะช้าเพี้ยน
+    private static final HandlerThread clickThread =
+            new HandlerThread("TouchSimClick", Process.THREAD_PRIORITY_URGENT_DISPLAY);
     private static final Handler clickHandler;
     private static final HandlerThread injectThread =
             new HandlerThread("TouchSimInject", Process.THREAD_PRIORITY_URGENT_DISPLAY);
@@ -329,6 +333,14 @@ public class TouchSimulator {
                 drainScheduled = true;
                 injectHandler.post(drainRunnable);
             }
+        }
+    }
+
+    // [RapidTap] จำนวน event ที่ค้างรอส่ง RapidTap เรียกผ่าน reflection เพื่อข้ามรอบแตะตอนคิวล้น
+    // (เดิมไม่มีเมธอดนี้ ตัวกันคิวล้นของ RapidTap เลยไม่เคยทำงาน แตะรัวแล้วกล้องหน่วง/ปล่อยปุ่มแล้วยังรัวต่อ)
+    public static int pendingCount() {
+        synchronized (pendingEvents) {
+            return pendingEvents.size();
         }
     }
 

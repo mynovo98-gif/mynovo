@@ -30,6 +30,9 @@ public class RapidTap {
     // event ที่ค้างในคิว TouchSimulator ได้สูงสุดกี่ตัวก่อนจะข้ามรอบแตะ
     private static final int MAX_PENDING = 3;
 
+    // [สมูท] ถ้าคิวค้างจนต้องข้ามรอบ ให้ลองใหม่เร็วๆ (ms) แทนที่จะรอเต็ม interval ไม่งั้นจังหวะรัวจะขาดเป็นช่วงๆ
+    private static final long SKIP_RETRY_MS = 4L;
+
     // เธรดแยก ไม่ให้จังหวะแตะสะดุดตามหน้าจอ/main thread
     private static final HandlerThread thread =
             new HandlerThread("RapidTap", Process.THREAD_PRIORITY_URGENT_DISPLAY);
@@ -108,6 +111,7 @@ public class RapidTap {
     public void start() {
         if (running) return;
         running = true;
+        plannedDownAt = 0;
         handler.removeCallbacks(downRunnable);
         handler.removeCallbacks(upRunnable);
         handler.post(downRunnable);
@@ -134,6 +138,8 @@ public class RapidTap {
     }
 
     private volatile long nextDownAt = 0;
+    // [สมูท] เวลาที่ "ตั้งใจ" แตะรอบถัดไป ใช้เป็นฐานคำนวณ กันเวลาคลาดสะสมทีละ ms จนความถี่จริงต่ำกว่าที่ตั้ง
+    private long plannedDownAt = 0;
 
     private final Runnable downRunnable = new Runnable() {
         @Override
@@ -144,7 +150,7 @@ public class RapidTap {
 
             // [แก้] คิวส่ง event ค้างเยอะ -> ข้ามรอบนี้ ไม่ต่อคิวเพิ่ม (กันกล้องหน่วงและกันรัวต่อหลังปล่อยปุ่ม)
             if (pendingCountSafe() > MAX_PENDING) {
-                handler.postAtTime(downRunnable, start + Math.max(MIN_INTERVAL_MS, interval));
+                handler.postAtTime(downRunnable, start + Math.min(SKIP_RETRY_MS, Math.max(MIN_INTERVAL_MS, interval)));
                 return;
             }
 
@@ -153,8 +159,11 @@ public class RapidTap {
 
             long press = Math.min(pressMs, Math.max(MIN_PRESS_MS, interval - 1L));
             handler.postAtTime(upRunnable, start + press);
-            // เก็บเวลาเริ่มรอบไว้คำนวณรอบถัดไปให้จังหวะนิ่ง ไม่เพี้ยนสะสม
-            nextDownAt = start + Math.max(press + 1L, interval);
+            // [สมูท] คำนวณรอบถัดไปจากเวลาที่ "ตั้งใจ" ไม่ใช่เวลาที่ทำงานจริง (ถ้าช้าไปไม่เกิน 1 interval)
+            // จังหวะจึงไม่เพี้ยนสะสม แต่ต้องเว้นหลังปล่อยนิ้วอย่างน้อย 2ms ไม่ให้ขึ้น-ลงติดกันจนเกมรวมเป็นแตะเดียว
+            long base = (plannedDownAt != 0 && start - plannedDownAt < interval) ? plannedDownAt : start;
+            nextDownAt = Math.max(base + interval, start + press + 2L);
+            plannedDownAt = nextDownAt;
         }
     };
 
