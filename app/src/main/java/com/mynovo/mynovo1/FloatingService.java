@@ -1084,7 +1084,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // [SCOPE->FIRE FIX] a fire press that is waiting for the scope tap to finish
     private static final long SCOPE_FIRE_GAP_MS = 80L; // [FASTER FIRE] เดิม 150 (แตะสโคปใช้จริง 20ms) ถ้านิ้วกล้องหลุดตอนสโคปแล้วยิงทันทีให้เพิ่มกลับ 100-150
     private volatile long lastScopeClickAt = 0;
-    private boolean scopeToggleState = false; // [SCOPE-Y BOOST] เดาสถานะสโคปจากจำนวนครั้งที่กด (ถ้าเพี้ยน กดคลิกขวาอีกครั้งเพื่อสลับ)
     private Runnable pendingFireDown = null;
     private boolean pendingFireReleased = false;
 
@@ -1264,9 +1263,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 b.getLocationOnScreen(loc);
                 // [FIX] use a pooled pointer id (like every other path) instead of pointer 0
                 lastScopeClickAt = android.os.SystemClock.uptimeMillis(); // [SCOPE->FIRE FIX]
-                // [SCOPE-Y BOOST] การแตะปุ่มสโคปเป็นแบบสลับ เปิด/ปิด -> จำสถานะแล้วบอก MouseController
-                scopeToggleState = !scopeToggleState;
-                if (mouseController != null) mouseController.setScopeYBoost(scopeToggleState);
                 int rptr = TAP_PTR_BASE + (tapPtrCounter++ % TAP_PTR_POOL);
                 TouchSimulator.simulateClick(rptr, loc[0] + b.getWidth() / 2, loc[1] + b.getHeight() / 2);
             }
@@ -7222,8 +7218,14 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 private int initialX, initialY;
                 private float initialTouchX, initialTouchY;
                 private boolean isMoved = false;
-                private boolean handledAsDouble = false;
-                private long lastTapTime = 0;
+                private boolean handledAsDouble = false; // ตอนนี้หมายถึง "กดค้างเปิดหน้าตั้งค่าไปแล้ว"
+                // [LONG-PRESS] กดค้างเปิดหน้าตั้งค่าปุ่ม (เดิมแตะ 2 ครั้ง)
+                private final Runnable longPressRun = () -> {
+                    if (isMoved || !isEditModeActive()) return;
+                    handledAsDouble = true;
+                    if (isWaitingForKey) cancelKeyWait();
+                    openButtonSettings(mapBtnContainer);
+                };
 
                 @Override
                 public boolean onTouch(View v, MotionEvent event) {
@@ -7236,13 +7238,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                             isMoved = false;
                             handledAsDouble = false;
 
-                            long downNow = android.os.SystemClock.uptimeMillis();
-                            if (lastTapTime != 0 && downNow - lastTapTime < DOUBLE_CLICK_TIME_DELTA) {
-                                lastTapTime = 0;
-                                handledAsDouble = true;
-                                if (isWaitingForKey) cancelKeyWait();
-                                openButtonSettings(mapBtnContainer);
-                            }
+                            handler.removeCallbacks(longPressRun);
+                            handler.postDelayed(longPressRun, android.view.ViewConfiguration.getLongPressTimeout());
                             return true;
                         }
 
@@ -7252,6 +7249,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                             int deltaY = (int) (event.getRawY() - initialTouchY);
                             if (Math.abs(deltaX) > dpToPx(5) || Math.abs(deltaY) > dpToPx(5)) {
                                 isMoved = true;
+                                handler.removeCallbacks(longPressRun);
                                 btnParams.x = initialX + deltaX;
                                 btnParams.y = initialY + deltaY;
                                 windowManager.updateViewLayout(mapBtnContainer, btnParams);
@@ -7261,12 +7259,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
                         case MotionEvent.ACTION_UP:
                         case MotionEvent.ACTION_CANCEL: {
+                            handler.removeCallbacks(longPressRun);
                             if (handledAsDouble) { handledAsDouble = false; return true; }
+                            if (event.getAction() == MotionEvent.ACTION_CANCEL) return true;
                             if (isMoved) {
-                                lastTapTime = 0;
                                 savePresetToCloud();
                             } else {
-                                lastTapTime = android.os.SystemClock.uptimeMillis();
                                 if (!"DPAD".equals(mapBtnContainer.getTag())) startKeyWait(mapBtnContainer);
                             }
                             return true;
@@ -7297,6 +7295,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (askKey || useStagger) savePresetToCloud();
         } catch (Exception e) {
             Log.e("OVERLAY", "addNewMappingButton failed", e);
+            // [DEBUG] แสดงสาเหตุที่เพิ่มปุ่มไม่ได้ (เช่น ระบบจำกัดจำนวนหน้าต่าง overlay) แทนที่จะเงียบหาย
+            if (!batchLoading) {
+                try {
+                    Toast.makeText(this, "เพิ่มปุ่มไม่ได้ (ตอนนี้มี " + mappingButtons.size() + " ปุ่ม): "
+                            + e.getClass().getSimpleName() + ": " + e.getMessage(), Toast.LENGTH_LONG).show();
+                } catch (Throwable ignored) {}
+            }
         }
     }
 
