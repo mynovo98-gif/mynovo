@@ -2964,8 +2964,51 @@ public class FloatingService extends Service implements MouseController.MouseEve
         return box;
     }
 
+    // ===== [Z-ORDER] menu / settings windows must float ABOVE the mapping buttons =====
+    // WindowManager stacks windows in the order they were added. The permanent windows (menu, system settings,
+    // cloud...) are added once at startup, so every mapping button added later ends up on top of them.
+    // Whenever the set of open windows changes (or a button is added) we re-add the open ones, back to front.
+    private int lastRaiseSig = -1;
+    private boolean raisePosted = false;
+
+    private boolean winOpen(View v) {
+        return v != null && v.getParent() != null && v.getVisibility() == View.VISIBLE;
+    }
+
+    private void raiseWindowsAboveButtons() {
+        if (destroyed || batchLoading || windowManager == null) return;
+        final View[] order = {
+                menuView, addMenuView, iconSettingsView, cloudView,
+                restSetView, crosshairSetView, gifChooseView, buttonSettingsView, recView };
+        int sig = 0, bit = 1;
+        for (View v : order) { if (winOpen(v)) sig |= bit; bit <<= 1; }
+        if (sig == 0) { lastRaiseSig = -1; return; }
+        sig = sig * 31 + mappingButtons.size();
+        if (sig == lastRaiseSig) return;
+        lastRaiseSig = sig;
+        if (raisePosted) return;
+        raisePosted = true;
+        handler.post(() -> {
+            raisePosted = false;
+            if (destroyed || windowManager == null) return;
+            for (View v : order) {
+                if (!winOpen(v)) continue;
+                android.view.ViewGroup.LayoutParams lp = v.getLayoutParams();
+                if (!(lp instanceof WindowManager.LayoutParams)) continue;
+                try {
+                    windowManager.removeView(v);
+                    windowManager.addView(v, (WindowManager.LayoutParams) lp);
+                } catch (Exception e) {
+                    Log.w("OVERLAY", "raise window failed: " + e);
+                }
+            }
+            bringCursorToFront();
+        });
+    }
+
     private void updateEditModeUI() {
         if (destroyed) return;
+        raiseWindowsAboveButtons(); // [Z-ORDER]
         boolean editMode = isEditModeActive();
 
         if (editMode) { stopAllRapidTaps(); releaseAllTapHolds(); stopRecoil(); }
@@ -5978,7 +6021,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             tvTitle.setTextSize(18f);
             tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
             tvTitle.setGravity(Gravity.CENTER);
-            tvTitle.setPadding(0, 0, 0, dpToPx(20));
+            tvTitle.setPadding(0, 0, 0, dpToPx(8));
             outer.addView(tvTitle);
 
             // [LAYOUT FIX] ScrollView ธรรมดาแบบ weight=1 กินพื้นที่ที่เหลือทั้งหมด
@@ -5996,15 +6039,15 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
             // Language: Thai / English / Portuguese (Brazil)
             // [LAYOUT FIX] เรียงปุ่มภาษาแนวตั้งแทนแนวนอน เพราะแถบแคบลง ปุ่มแนวนอนจะบีบจนข้อความล้น
-            layout.addView(createSettingsLabel(Lang.tr("Language")));
+            layout.addView(createCompactLabel(Lang.tr("Language")));
             LinearLayout langRow = new LinearLayout(ui());
             langRow.setOrientation(LinearLayout.VERTICAL);
             for (int i = 0; i < Lang.CODES.length; i++) {
                 final String lc = Lang.CODES[i];
                 Button lb = createSubMenuOption(Lang.NAMES[i], "#2E3447", v -> onLanguageClick(lc));
                 LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(40));
-                llp.setMargins(0, dpToPx(4), 0, dpToPx(4));
+                        LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(36));
+                llp.setMargins(0, dpToPx(2), 0, dpToPx(2));
                 lb.setLayoutParams(llp);
                 lb.setTextSize(13f);
                 styleModeButton(lb, lc.equals(Lang.code()));
@@ -6012,7 +6055,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             }
             layout.addView(langRow);
 
-            layout.addView(createSettingsLabel(Lang.tr("Menu icon opacity")));
+            layout.addView(createCompactLabel(Lang.tr("Menu icon opacity")));
             SeekBar alphaSeekBar = new SeekBar(ui());
             alphaSeekBar.setMax(100);
             alphaSeekBar.setProgress((int)(currentAlpha * 100));
@@ -6026,9 +6069,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 @Override public void onStartTrackingTouch(SeekBar seekBar) {}
                 @Override public void onStopTrackingTouch(SeekBar seekBar) {}
             });
-            layout.addView(alphaSeekBar);
+            addTightSeekBar(layout, alphaSeekBar);
 
-            final TextView tvDpadLabel = createSettingsLabel(Lang.tr("Joystick button size (DPAD Size): ") + dpadSizeDp + " dp");
+            final TextView tvDpadLabel = createCompactLabel(Lang.tr("Joystick button size (DPAD Size): ") + dpadSizeDp + " dp");
             layout.addView(tvDpadLabel);
 
             SeekBar dpadSizeSeekBar = new SeekBar(ui());
@@ -6046,9 +6089,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 @Override public void onStartTrackingTouch(SeekBar seekBar) {}
                 @Override public void onStopTrackingTouch(SeekBar seekBar) {}
             });
-            layout.addView(dpadSizeSeekBar);
+            addTightSeekBar(layout, dpadSizeSeekBar);
 
-            final TextView tvBtnSize = createSettingsLabel(Lang.tr("All buttons size (Button Size): ") + globalBtnSizeDp + " dp");
+            final TextView tvBtnSize = createCompactLabel(Lang.tr("All buttons size (Button Size): ") + globalBtnSizeDp + " dp");
             layout.addView(tvBtnSize);
             SeekBar btnSizeBar = new SeekBar(ui());
             btnSizeBar.setMax(96 - 20);
@@ -6064,11 +6107,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 @Override public void onStartTrackingTouch(SeekBar seekBar) {}
                 @Override public void onStopTrackingTouch(SeekBar seekBar) { savePresetToCloud(); }
             });
-            layout.addView(btnSizeBar);
+            addTightSeekBar(layout, btnSizeBar);
 
             final int minPct = Math.round(BTN_MIN_ALPHA * 100f);
             int curBtnPct = Math.max(minPct, Math.min(100, Math.round(globalBtnAlpha * 100f)));
-            final TextView tvBtnAlpha = createSettingsLabel(Lang.tr("All buttons opacity (Button Opacity): ") + curBtnPct + "%");
+            final TextView tvBtnAlpha = createCompactLabel(Lang.tr("All buttons opacity (Button Opacity): ") + curBtnPct + "%");
             layout.addView(tvBtnAlpha);
             SeekBar btnAlphaBar = new SeekBar(ui());
             btnAlphaBar.setMax(100 - minPct);
@@ -6084,9 +6127,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 @Override public void onStartTrackingTouch(SeekBar seekBar) {}
                 @Override public void onStopTrackingTouch(SeekBar seekBar) {}
             });
-            layout.addView(btnAlphaBar);
+            addTightSeekBar(layout, btnAlphaBar);
 
-            layout.addView(createSettingsLabel(Lang.tr("Virtual mouse size (Pointer Size)")));
+            layout.addView(createCompactLabel(Lang.tr("Virtual mouse size (Pointer Size)")));
             SeekBar sizeSeekBar = new SeekBar(ui());
             sizeSeekBar.setMax(100);
             int currentSizeDp = Math.round(cursorSize / (float) dpToPx(1));
@@ -6103,9 +6146,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 @Override public void onStartTrackingTouch(SeekBar seekBar) {}
                 @Override public void onStopTrackingTouch(SeekBar seekBar) {}
             });
-            layout.addView(sizeSeekBar);
+            addTightSeekBar(layout, sizeSeekBar);
 
-            TextView tvSpeedLabel = createSettingsLabel(Lang.tr("Mouse speed (Sensitivity): ") + String.format("%.1f", mouseSensitivity) + "x");
+            TextView tvSpeedLabel = createCompactLabel(Lang.tr("Mouse speed (Sensitivity): ") + String.format("%.1f", mouseSensitivity) + "x");
             layout.addView(tvSpeedLabel);
 
             SeekBar speedSeekBar = new SeekBar(ui());
@@ -6122,21 +6165,21 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 @Override public void onStartTrackingTouch(SeekBar seekBar) {}
                 @Override public void onStopTrackingTouch(SeekBar seekBar) {}
             });
-            layout.addView(speedSeekBar);
+            addTightSeekBar(layout, speedSeekBar);
 
             // Hotkey to show/hide buttons
-            layout.addView(createSettingsLabel(Lang.tr("Hotkey to show/hide buttons")));
+            layout.addView(createCompactLabel(Lang.tr("Hotkey to show/hide buttons")));
             LinearLayout toggleRow = new LinearLayout(ui());
             toggleRow.setOrientation(LinearLayout.HORIZONTAL);
             toggleRow.setGravity(Gravity.CENTER_VERTICAL);
 
             btnToggleKeyRef = createSubMenuOption(toggleKeyButtonText(), "#2E3447",
                     v -> startToggleKeyWait());
-            btnToggleKeyRef.setLayoutParams(new LinearLayout.LayoutParams(0, dpToPx(44), 3f));
+            btnToggleKeyRef.setLayoutParams(new LinearLayout.LayoutParams(0, dpToPx(38), 3f));
 
             Button btnClearKey = createSubMenuOption(Lang.tr("Clear"), "#FF5555",
                     v -> { cancelToggleKeyWait(); setToggleKey(-1); });
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, dpToPx(44), 1f);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, dpToPx(38), 1f);
             clp.leftMargin = dpToPx(8);
             btnClearKey.setLayoutParams(clp);
 
@@ -6145,22 +6188,22 @@ public class FloatingService extends Service implements MouseController.MouseEve
             layout.addView(toggleRow);
 
             // [FPS] toggle the floating FPS display (replaces the old exclusive keyboard grab button)
-            layout.addView(createSettingsLabel(Lang.tr("Show FPS")));
+            layout.addView(createCompactLabel(Lang.tr("Show FPS")));
             btnFpsToggleRef = createSubMenuOption(fpsToggleButtonText(), "#2E3447",
                     v -> onFpsToggleButtonClick());
             btnFpsToggleRef.setLayoutParams(new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(44)));
+                    LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(38)));
             layout.addView(btnFpsToggleRef);
 
             // Choose FPS (lock screen refresh rate) 60 / 90 / 120
-            layout.addView(createSettingsLabel(Lang.tr("Choose FPS (lock screen refresh rate)")));
+            layout.addView(createCompactLabel(Lang.tr("Choose FPS (lock screen refresh rate)")));
             LinearLayout rateRow = new LinearLayout(ui());
             rateRow.setOrientation(LinearLayout.HORIZONTAL);
             rateRow.setGravity(Gravity.CENTER);
             for (int i = 0; i < 3; i++) {
                 final int hz = RATE_STEPS[i];
                 btnRateOpt[i] = createSubMenuOption(hz + "", "#2E3447", v -> onRateButtonClick(hz));
-                LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(0, dpToPx(44), 1f);
+                LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(0, dpToPx(38), 1f);
                 rp.setMargins(dpToPx(4), 0, dpToPx(4), 0);
                 btnRateOpt[i].setLayoutParams(rp);
                 rateRow.addView(btnRateOpt[i]);
@@ -6169,19 +6212,19 @@ public class FloatingService extends Service implements MouseController.MouseEve
             refreshRateButtons();
 
             // pointer location (same system option as in Developer options), switched through Shizuku
-            layout.addView(createSettingsLabel("ตำแหน่งตัวชี้"));
+            layout.addView(createCompactLabel("ตำแหน่งตัวชี้"));
             final Button btnPointer = createSubMenuOption("...", "#2E3447", null);
             btnPointer.setLayoutParams(new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(44)));
+                    LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(38)));
             btnPointer.setOnClickListener(v -> updatePointerLocation(btnPointer, true));
             layout.addView(btnPointer);
             updatePointerLocation(btnPointer, false);
 
-            layout.addView(createSettingsLabel("แสดงการแตะ"));
+            layout.addView(createCompactLabel("แสดงการแตะ"));
             final Button btnTaps = createSubMenuOption(
                     showTapsEnabled() ? "เปิดอยู่ (แตะเพื่อปิด)" : "ปิดอยู่ (แตะเพื่อเปิด)", "#2E3447", null);
             btnTaps.setLayoutParams(new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(44)));
+                    LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(38)));
             styleModeButton(btnTaps, showTapsEnabled());
             btnTaps.setOnClickListener(v -> {
                 boolean on = !showTapsEnabled();
@@ -6202,7 +6245,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             btnClose.setTextSize(12f);
             LinearLayout.LayoutParams btnParams = new LinearLayout.LayoutParams(dpToPx(100), dpToPx(40));
             btnParams.gravity = Gravity.END;
-            btnParams.topMargin = dpToPx(30);
+            btnParams.topMargin = dpToPx(10);
             btnClose.setLayoutParams(btnParams);
             btnClose.setOnClickListener(v -> {
                 if (isWaitingToggleKey) cancelToggleKeyWait();
@@ -6280,6 +6323,26 @@ public class FloatingService extends Service implements MouseController.MouseEve
         tv.setTextSize(13f);
         tv.setPadding(dpToPx(10), dpToPx(15), 0, dpToPx(8));
         return tv;
+    }
+
+    // [COMPACT UI] tighter label used only by the System Settings window
+    // (createSettingsLabel keeps its roomy padding for the other pages)
+    private TextView createCompactLabel(String text) {
+        TextView tv = new TextView(ui());
+        tv.setText(text);
+        tv.setTextColor(Color.parseColor("#A0A5C0"));
+        tv.setTextSize(12.5f);
+        tv.setPadding(dpToPx(8), dpToPx(10), 0, dpToPx(0));
+        return tv;
+    }
+
+    // [COMPACT UI] slider with a short fixed height so it sits right under its label
+    private void addTightSeekBar(LinearLayout parent, SeekBar sb) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(30));
+        lp.setMargins(0, 0, 0, 0);
+        sb.setLayoutParams(lp);
+        parent.addView(sb);
     }
 
     private void createCloudWindow() {
