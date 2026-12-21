@@ -624,6 +624,13 @@ public class MouseController {
     // ความเร็วแยกแกนของโหมดมุมมอง
     private float viewSensX = 1f;
     private float viewSensY = 1f;
+    // [SCOPE-Y BOOST] ตอนสโคป (ล็อคตัวศัตรู) เกมต้องการระยะลากขึ้นมากกว่าปกติก่อนกล้องจะหลุดขึ้นหัว
+    // คูณเฉพาะตอนลากขึ้น (dy < 0) และเฉพาะตอนสโคปเท่านั้น ไม่กระทบตอนไม่สโคป  ปรับ 1.5-4.0 ตามความรู้สึก
+    private static final float SCOPE_Y_UP_BOOST = 2.5f;
+    private volatile boolean scopeYBoostActive = false;
+    public void setScopeYBoost(boolean on) { scopeYBoostActive = on; }
+    private float yUpBoost(float dy) { return (dy < 0f && scopeYBoostActive) ? SCOPE_Y_UP_BOOST : 1f; }
+
     private float viewSensYDown = 1f; // [Y-DOWN] ความไวแกน Y ตอนเมาส์ขยับลง (dy > 0); viewSensY = ตอนขยับขึ้น
 
     // ===== ระบบสบัดเมาส์: คงที่ / บิต =====
@@ -1360,7 +1367,7 @@ public class MouseController {
                                     : yOrigSens;                                                      // ขึ้น
                             viewY += dyIn * yMul;
                         } else {
-                            viewY += dy * gain * (dy > 0f ? viewSensYDown : viewSensY)
+                            viewY += dy * gain * (dy > 0f ? viewSensYDown : viewSensY) * yUpBoost(dy)
                                     * constOffscreenFactor((float) viewY, maxScreenHeight, CONST_OFFSCREEN_GAIN_Y);
                         }
                         if (VIEW_Y_FREE_IN_ZONE) {
@@ -1444,7 +1451,7 @@ public class MouseController {
 
                     // ===== ระบบบิต / พฤติกรรมเดิม =====
                     viewX += dx * gain * viewSensX * factorX((float) viewX);
-                    viewY += dy * gain * (dy > 0f ? viewSensYDown : viewSensY) * offscreenFactorY((float) viewY, maxScreenHeight, OFFSCREEN_GAIN_Y);
+                    viewY += dy * gain * (dy > 0f ? viewSensYDown : viewSensY) * yUpBoost(dy) * offscreenFactorY((float) viewY, maxScreenHeight, OFFSCREEN_GAIN_Y);
 
                     final float startX = hasCustomTarget ? targetBtnX : maxScreenWidth * 0.75f;
                     final float startY = hasCustomTarget ? targetBtnY : maxScreenHeight * 0.5f;
