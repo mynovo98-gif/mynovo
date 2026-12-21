@@ -76,6 +76,8 @@ public class MainActivity extends AppCompatActivity {
 
     private LinearLayout layoutGamesContainer;
     private LinearLayout layoutPeripheralsContainer;
+    private TextView tvActivatedNote;      // ข้อความ (แอคติเวทสำเร็จ...) ท้ายบล็อกอุปกรณ์ต่อพ่วง
+    private View peripheralCardView;       // บล็อกอุปกรณ์ต่อพ่วง (ใช้ปรับระยะขอบตอนการ์ดแอคติเวทถูกซ่อน)
     private LinearLayout btnAddApp;
     private LinearLayout btnCardActivation;
     private TextView tvActivationStatus;
@@ -319,6 +321,15 @@ public class MainActivity extends AppCompatActivity {
                 tvActivationStatus.setTextColor(Color.parseColor("#FF5555"));
             }
         }
+        // แอคติเวทแล้ว: ซ่อนการ์ดศูนย์แอคติเวท แล้วไปแสดงข้อความสำเร็จท้ายบล็อกอุปกรณ์ต่อพ่วง
+        // ยังไม่แอคติเวท: แสดงการ์ดเดิมเหมือนเดิม
+        if (btnCardActivation != null) btnCardActivation.setVisibility(active ? View.GONE : View.VISIBLE);
+        if (tvActivatedNote != null) tvActivatedNote.setVisibility(active ? View.VISIBLE : View.GONE);
+        if (peripheralCardView != null && peripheralCardView.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) peripheralCardView.getLayoutParams();
+            lp.setMargins(active ? 0 : 7, 0, 0, 0);
+            peripheralCardView.setLayoutParams(lp);
+        }
     }
 
     private void loadStartGameView() {
@@ -333,7 +344,7 @@ public class MainActivity extends AppCompatActivity {
 
         btnCardActivation = new LinearLayout(this);
         btnCardActivation.setOrientation(LinearLayout.VERTICAL);
-        btnCardActivation.setBackgroundColor(Color.parseColor("#1E2230"));
+        btnCardActivation.setBackgroundColor(Color.TRANSPARENT); // เอาพื้นหลังออก
         btnCardActivation.setPadding(14, 14, 14, 14);
         LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -379,6 +390,15 @@ public class MainActivity extends AppCompatActivity {
         layoutPeripheralsContainer.setOrientation(LinearLayout.VERTICAL);
         peripheralCard.addView(layoutPeripheralsContainer);
 
+        tvActivatedNote = new TextView(this);
+        tvActivatedNote.setText("(แอคติเวทสำเร็จเปิดใช้งานแอป)");
+        tvActivatedNote.setTextColor(Color.parseColor("#50FA7B"));
+        tvActivatedNote.setTextSize(12f);
+        tvActivatedNote.setPadding(0, 10, 0, 0);
+        tvActivatedNote.setVisibility(View.GONE);
+        peripheralCard.addView(tvActivatedNote);
+        peripheralCardView = peripheralCard;
+
         TextView tvMyGameHeader = new TextView(this);
         tvMyGameHeader.setText(Lang.tr("My game"));
         tvMyGameHeader.setTextColor(Color.parseColor("#8BE9FD"));
@@ -389,7 +409,7 @@ public class MainActivity extends AppCompatActivity {
         btnAddApp = new LinearLayout(this);
         btnAddApp.setOrientation(LinearLayout.HORIZONTAL);
         btnAddApp.setGravity(Gravity.CENTER);
-        btnAddApp.setBackgroundColor(Color.parseColor("#21263d"));
+        btnAddApp.setBackgroundColor(Color.TRANSPARENT); // เอาพื้นหลังออก
         btnAddApp.setPadding(40, 10, 40, 10);
         // ปุ่มสั้นลง: กว้างเท่าข้อความ + ระยะขอบข้าง (ปรับ 40 ให้กว้าง/แคบกว่านี้ได้)
         LinearLayout.LayoutParams addAppParams = new LinearLayout.LayoutParams(
@@ -1988,25 +2008,42 @@ public class MainActivity extends AppCompatActivity {
         layoutGamesContainer.removeAllViews();
         PackageManager pm = getPackageManager();
 
+        // เกมเป็นบล็อกสี่เหลี่ยมแนวตั้ง (ไอคอนบน ชื่อล่าง ✕ มุมขวาบน) เรียงแถวละ 5 บล็อก
+        final int perRow = 5;
+        LinearLayout row = null;
         for (int i = 0; i < savedGamesList.size(); i++) {
             GameItem item = savedGamesList.get(i);
 
+            if (i % perRow == 0) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setLayoutParams(new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                layoutGamesContainer.addView(row);
+            }
+
             CardView gameCard = new CardView(this);
             LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            cardParams.setMargins(0, 0, 0, 18);
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            cardParams.setMargins(6, 0, 6, 12);
             gameCard.setLayoutParams(cardParams);
             gameCard.setCardBackgroundColor(Color.parseColor("#1E2230"));
             gameCard.setRadius(18f);
             gameCard.setCardElevation(3f);
 
+            FrameLayout tile = new FrameLayout(this);
+            tile.setMinimumHeight(340); // สูงพอให้เป็นบล็อกสี่เหลี่ยม ปรับได้
+
             LinearLayout contentLayout = new LinearLayout(this);
-            contentLayout.setOrientation(LinearLayout.HORIZONTAL);
-            contentLayout.setGravity(Gravity.CENTER_VERTICAL);
-            contentLayout.setPadding(28, 28, 28, 28); // บล็อกเกมใหญ่ขึ้น (เดิม 16)
+            contentLayout.setOrientation(LinearLayout.VERTICAL);
+            contentLayout.setGravity(Gravity.CENTER);
+            contentLayout.setPadding(16, 40, 16, 24);
+            contentLayout.setLayoutParams(new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
             ImageView ivIcon = new ImageView(this);
-            LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(120, 120); // ไอคอนใหญ่ขึ้น (เดิม 70)
+            LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(150, 150);
+            iconParams.gravity = Gravity.CENTER_HORIZONTAL;
             ivIcon.setLayoutParams(iconParams);
             try {
                 Drawable icon = pm.getApplicationIcon(item.packageName);
@@ -2018,19 +2055,26 @@ public class MainActivity extends AppCompatActivity {
 
             TextView tvName = new TextView(this);
             LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
-            textParams.setMargins(24, 0, 24, 0);
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            textParams.setMargins(0, 20, 0, 0);
             tvName.setLayoutParams(textParams);
             tvName.setText(item.name);
             tvName.setTextColor(Color.WHITE);
-            tvName.setTextSize(17f); // เดิม 13
+            tvName.setTextSize(15f);
+            tvName.setGravity(Gravity.CENTER);
+            tvName.setMaxLines(2);
+            tvName.setEllipsize(android.text.TextUtils.TruncateAt.END);
             contentLayout.addView(tvName);
+            tile.addView(contentLayout);
 
             TextView tvDelete = new TextView(this);
             tvDelete.setText("✕");
             tvDelete.setTextColor(Color.parseColor("#FF5555"));
-            tvDelete.setTextSize(20f);
-            tvDelete.setPadding(16, 16, 16, 16);
+            tvDelete.setTextSize(18f);
+            tvDelete.setPadding(16, 10, 16, 10);
+            tvDelete.setLayoutParams(new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP | Gravity.END));
             final int index = i;
             tvDelete.setOnClickListener(v -> {
                 savedGamesList.remove(index);
@@ -2038,9 +2082,9 @@ public class MainActivity extends AppCompatActivity {
                 renderSavedGamesUI();
                 Toast.makeText(this, Lang.tr("Game removed"), Toast.LENGTH_SHORT).show();
             });
-            contentLayout.addView(tvDelete);
+            tile.addView(tvDelete);
 
-            gameCard.addView(contentLayout);
+            gameCard.addView(tile);
 
             gameCard.setOnClickListener(v -> {
                 if (isReallyActivated()) {
@@ -2051,7 +2095,19 @@ public class MainActivity extends AppCompatActivity {
                 }
             });
 
-            layoutGamesContainer.addView(gameCard);
+            row.addView(gameCard);
+        }
+
+        // เติมช่องว่างท้ายแถวสุดท้าย ให้บล็อกกว้างเท่ากันทุกใบ
+        if (row != null) {
+            int rest = perRow - row.getChildCount();
+            for (int k = 0; k < rest; k++) {
+                View spacer = new View(this);
+                LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, 1, 1f);
+                sp.setMargins(6, 0, 6, 0);
+                spacer.setLayoutParams(sp);
+                row.addView(spacer);
+            }
         }
     }
 
