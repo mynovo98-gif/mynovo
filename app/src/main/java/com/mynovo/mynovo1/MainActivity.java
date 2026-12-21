@@ -77,8 +77,6 @@ public class MainActivity extends AppCompatActivity {
     private LinearLayout layoutGamesContainer;
     private LinearLayout layoutPeripheralsContainer;
     private TextView tvActivatedNote;      // ข้อความ (แอคติเวทสำเร็จ...) ท้ายบล็อกอุปกรณ์ต่อพ่วง
-    private TextView tvKeyboardName, tvMouseName; // ชื่อคีย์บอร์ด/เมาส์ ฝั่งขวาของบล็อกอุปกรณ์ต่อพ่วง
-    private View cardsRowSpacer;           // ช่องว่างขวา ใช้ตอนซ่อนการ์ดแอคติเวท ให้บล็อกอุปกรณ์กว้างเท่าเดิม
     private View peripheralCardView;       // บล็อกอุปกรณ์ต่อพ่วง (ใช้ปรับระยะขอบตอนการ์ดแอคติเวทถูกซ่อน)
     private LinearLayout btnAddApp;
     private LinearLayout btnCardActivation;
@@ -317,20 +315,23 @@ public class MainActivity extends AppCompatActivity {
                 } else {
                     tvActivationStatus.setText(Lang.tr("Status: Activated & Ready (Shizuku Active)"));
                 }
-                tvActivationStatus.setTextColor(Color.parseColor("#50FA7B"));
+                tvActivationStatus.setTextColor(Color.parseColor("#4ADE80"));
             } else {
                 tvActivationStatus.setText(Lang.tr("Status: Not Activated (Tap to Activate)"));
-                tvActivationStatus.setTextColor(Color.parseColor("#FF5555"));
+                tvActivationStatus.setTextColor(Color.parseColor("#F87171"));
             }
         }
         // แอคติเวทแล้ว: ซ่อนการ์ดศูนย์แอคติเวท แล้วไปแสดงข้อความสำเร็จท้ายบล็อกอุปกรณ์ต่อพ่วง
         // ยังไม่แอคติเวท: แสดงการ์ดเดิมเหมือนเดิม
         if (btnCardActivation != null) btnCardActivation.setVisibility(active ? View.GONE : View.VISIBLE);
         if (tvActivatedNote != null) tvActivatedNote.setVisibility(active ? View.VISIBLE : View.GONE);
-        if (cardsRowSpacer != null) cardsRowSpacer.setVisibility(active ? View.VISIBLE : View.GONE);
         if (peripheralCardView != null && peripheralCardView.getLayoutParams() instanceof LinearLayout.LayoutParams) {
             LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) peripheralCardView.getLayoutParams();
             lp.setMargins(active ? 0 : 7, 0, 0, 0);
+            // [UI] แอคติเวทแล้ว: แถบกว้างแค่พอดีข้อความ / ยังไม่แอคติเวท: แบ่งครึ่งกับศูนย์แอคติเวท
+            lp.width = active ? ViewGroup.LayoutParams.WRAP_CONTENT : 0;
+            lp.weight = active ? 0f : 1f;
+            peripheralCardView.setMinimumWidth(active ? dp(280) : 0);
             peripheralCardView.setLayoutParams(lp);
         }
     }
@@ -343,12 +344,12 @@ public class MainActivity extends AppCompatActivity {
 
         LinearLayout rootContent = new LinearLayout(this);
         rootContent.setOrientation(LinearLayout.VERTICAL);
-        rootContent.setPadding(20, 20, 20, 20);
+        rootContent.setPadding(dp(12), dp(12), dp(12), dp(12));
 
         btnCardActivation = new LinearLayout(this);
         btnCardActivation.setOrientation(LinearLayout.VERTICAL);
-        btnCardActivation.setBackgroundColor(Color.TRANSPARENT); // เอาพื้นหลังออก
-        btnCardActivation.setPadding(14, 14, 14, 14);
+        styleBg(btnCardActivation, "#181C27");
+        btnCardActivation.setPadding(dp(16), dp(14), dp(16), dp(14));
         LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cardParams.setMargins(0, 0, 0, 14);
@@ -363,76 +364,48 @@ public class MainActivity extends AppCompatActivity {
         TextView tvActTitle = new TextView(this);
         tvActTitle.setText(Lang.tr("Activation Center"));
         tvActTitle.setTextColor(Color.WHITE);
-        tvActTitle.setTextSize(13f);
+        tvActTitle.setTextSize(15f);
         tvActTitle.setTypeface(null, android.graphics.Typeface.BOLD);
         btnCardActivation.addView(tvActTitle);
 
         tvActivationStatus = new TextView(this);
         tvActivationStatus.setText(Lang.tr("Status: Checking..."));
-        tvActivationStatus.setTextSize(11f);
+        tvActivationStatus.setTextSize(12f);
         tvActivationStatus.setPadding(0, 6, 0, 0);
         btnCardActivation.addView(tvActivationStatus);
 
         btnCardActivation.setOnClickListener(v -> handleActivationClick());
 
         LinearLayout peripheralCard = new LinearLayout(this);
-        peripheralCard.setOrientation(LinearLayout.HORIZONTAL);
-        peripheralCard.setBackgroundColor(Color.parseColor("#1E2230"));
-        peripheralCard.setPadding(16, 16, 16, 16);
+        peripheralCard.setOrientation(LinearLayout.VERTICAL);
+        styleBg(peripheralCard, "#181C27");
+        peripheralCard.setPadding(dp(16), dp(14), dp(16), dp(14));
         peripheralCard.setLayoutParams(cardParams);
 
         TextView tvPeriTitle = new TextView(this);
         tvPeriTitle.setText(Lang.tr("Available peripherals"));
-        tvPeriTitle.setTextColor(Color.parseColor("#8BE9FD"));
+        tvPeriTitle.setTextColor(Color.parseColor("#7DD3FC"));
         tvPeriTitle.setTextSize(14f);
         tvPeriTitle.setTypeface(null, android.graphics.Typeface.BOLD);
         tvPeriTitle.setPadding(0, 0, 0, 10);
-
-        // ฝั่งซ้าย: หัวข้อ + สถานะ + ข้อความแอคติเวทสำเร็จ
-        LinearLayout periLeft = new LinearLayout(this);
-        periLeft.setOrientation(LinearLayout.VERTICAL);
-        periLeft.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        peripheralCard.addView(periLeft);
-        periLeft.addView(tvPeriTitle);
-
-        // ฝั่งขวา: ชื่อคีย์บอร์ด (แถวเดียวกับหัวข้อ) / ชื่อเมาส์ (แถวเดียวกับสถานะ)
-        LinearLayout periRight = new LinearLayout(this);
-        periRight.setOrientation(LinearLayout.VERTICAL);
-        periRight.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        peripheralCard.addView(periRight);
-
-        tvKeyboardName = new TextView(this);
-        tvKeyboardName.setTextColor(Color.WHITE);
-        tvKeyboardName.setTextSize(14f);
-        tvKeyboardName.setPadding(0, 0, 0, 10);
-        tvKeyboardName.setSingleLine(true);
-        tvKeyboardName.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        periRight.addView(tvKeyboardName);
-
-        tvMouseName = new TextView(this);
-        tvMouseName.setTextColor(Color.WHITE);
-        tvMouseName.setTextSize(13f);
-        tvMouseName.setPadding(0, 4, 0, 4);
-        tvMouseName.setSingleLine(true);
-        tvMouseName.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        periRight.addView(tvMouseName);
+        peripheralCard.addView(tvPeriTitle);
 
         layoutPeripheralsContainer = new LinearLayout(this);
         layoutPeripheralsContainer.setOrientation(LinearLayout.VERTICAL);
-        periLeft.addView(layoutPeripheralsContainer);
+        peripheralCard.addView(layoutPeripheralsContainer);
 
         tvActivatedNote = new TextView(this);
         tvActivatedNote.setText("(แอคติเวทสำเร็จเปิดใช้งานแอป)");
-        tvActivatedNote.setTextColor(Color.parseColor("#50FA7B"));
+        tvActivatedNote.setTextColor(Color.parseColor("#4ADE80"));
         tvActivatedNote.setTextSize(12f);
         tvActivatedNote.setPadding(0, 10, 0, 0);
         tvActivatedNote.setVisibility(View.GONE);
-        periLeft.addView(tvActivatedNote);
+        peripheralCard.addView(tvActivatedNote);
         peripheralCardView = peripheralCard;
 
         TextView tvMyGameHeader = new TextView(this);
         tvMyGameHeader.setText(Lang.tr("My game"));
-        tvMyGameHeader.setTextColor(Color.parseColor("#8BE9FD"));
+        tvMyGameHeader.setTextColor(Color.parseColor("#7DD3FC"));
         tvMyGameHeader.setTextSize(14f);
         tvMyGameHeader.setTypeface(null, android.graphics.Typeface.BOLD);
         tvMyGameHeader.setPadding(4, 4, 0, 8);
@@ -440,8 +413,8 @@ public class MainActivity extends AppCompatActivity {
         btnAddApp = new LinearLayout(this);
         btnAddApp.setOrientation(LinearLayout.HORIZONTAL);
         btnAddApp.setGravity(Gravity.CENTER);
-        btnAddApp.setBackgroundColor(Color.TRANSPARENT); // เอาพื้นหลังออก
-        btnAddApp.setPadding(40, 10, 40, 10);
+        styleBg(btnAddApp, "#7463E8");
+        btnAddApp.setPadding(dp(24), dp(10), dp(24), dp(10));
         // ปุ่มสั้นลง: กว้างเท่าข้อความ + ระยะขอบข้าง (ปรับ 40 ให้กว้าง/แคบกว่านี้ได้)
         LinearLayout.LayoutParams addAppParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -452,7 +425,7 @@ public class MainActivity extends AppCompatActivity {
 
         TextView tvAddText = new TextView(this);
         tvAddText.setText(Lang.tr("＋ Add Game (Max 5)"));
-        tvAddText.setTextColor(Color.parseColor("#8BE9FD"));
+        tvAddText.setTextColor(Color.WHITE);
         tvAddText.setTextSize(13f);
         tvAddText.setTypeface(null, android.graphics.Typeface.BOLD);
         btnAddApp.addView(tvAddText);
@@ -496,12 +469,6 @@ public class MainActivity extends AppCompatActivity {
         periCardParams.setMargins(7, 0, 0, 0);
         cardsRow.addView(peripheralCard, periCardParams);
 
-        // ช่องว่างฝั่งขวา (แสดงเฉพาะตอนแอคติเวทแล้ว) ให้บล็อกอุปกรณ์กว้างครึ่งแถวเสมอ
-        cardsRowSpacer = new View(this);
-        cardsRowSpacer.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
-        cardsRowSpacer.setVisibility(View.GONE);
-        cardsRow.addView(cardsRowSpacer);
-
         leftColumn.addView(cardsRow);
         leftColumn.addView(tvMyGameHeader);
         leftColumn.addView(btnAddApp);
@@ -544,7 +511,7 @@ public class MainActivity extends AppCompatActivity {
 
         TextView tvTitle = new TextView(this);
         tvTitle.setText(Lang.tr("Account & Cloud Sync"));
-        tvTitle.setTextColor(Color.parseColor("#8BE9FD"));
+        tvTitle.setTextColor(Color.parseColor("#7DD3FC"));
         tvTitle.setTextSize(18f);
         tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
         tvTitle.setGravity(Gravity.CENTER);
@@ -556,7 +523,7 @@ public class MainActivity extends AppCompatActivity {
         layout.addView(etEmail);
         layout.addView(etPass);
 
-        layout.addView(makeAccountButton(Lang.tr("เข้าสู่ระบบ"), "#BD93F9", v -> {
+        layout.addView(makeAccountButton(Lang.tr("เข้าสู่ระบบ"), "#7463E8", v -> {
             String email = etEmail.getText().toString().trim();
             String pass = etPass.getText().toString();
             if (email.isEmpty() || pass.isEmpty()) {
@@ -577,7 +544,7 @@ public class MainActivity extends AppCompatActivity {
                     });
         }));
 
-        layout.addView(makeAccountButton(Lang.tr("สร้างแอคเคาท์"), "#282C34", v -> {
+        layout.addView(makeAccountButton(Lang.tr("สร้างแอคเคาท์"), "#252B3A", v -> {
             String email = etEmail.getText().toString().trim();
             String pass = etPass.getText().toString();
             if (email.isEmpty() || pass.length() < 6) {
@@ -600,7 +567,7 @@ public class MainActivity extends AppCompatActivity {
 
         TextView tvForgot = new TextView(this);
         tvForgot.setText(Lang.tr("รีเซ็ตรหัส/เปลี่ยนรหัส"));
-        tvForgot.setTextColor(Color.parseColor("#8BE9FD"));
+        tvForgot.setTextColor(Color.parseColor("#7DD3FC"));
         tvForgot.setTextSize(12f);
         tvForgot.setGravity(Gravity.CENTER);
         tvForgot.setPadding(0, 20, 0, 0);
@@ -633,7 +600,7 @@ public class MainActivity extends AppCompatActivity {
 
         TextView tvTitle = new TextView(this);
         tvTitle.setText(Lang.tr("Signed in"));
-        tvTitle.setTextColor(Color.parseColor("#50FA7B"));
+        tvTitle.setTextColor(Color.parseColor("#4ADE80"));
         tvTitle.setTextSize(18f);
         tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
         tvTitle.setGravity(Gravity.CENTER);
@@ -647,7 +614,7 @@ public class MainActivity extends AppCompatActivity {
         tvEmail.setPadding(0, 12, 0, 24);
         layout.addView(tvEmail);
 
-        layout.addView(makeAccountButton(Lang.tr("LOGOUT"), "#FF5555", v -> {
+        layout.addView(makeAccountButton(Lang.tr("LOGOUT"), "#F87171", v -> {
             FirebaseAuth.getInstance().signOut();
             Toast.makeText(this, Lang.tr("Logged out"), Toast.LENGTH_SHORT).show();
             loadAccountView();
@@ -670,11 +637,20 @@ public class MainActivity extends AppCompatActivity {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
+    // [UI] พื้นหลังมุมมน + เอฟเฟกต์ตอนกด ใช้ร่วมกันทั้งแอป
+    private void styleBg(View v, String hex) {
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(Color.parseColor(hex));
+        bg.setCornerRadius(dp(14));
+        v.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x33FFFFFF), bg, null));
+    }
+
     // กล่องเปล่า สีโทนเดียวกับแอป
     private View makeVipBox(float weight, int heightDp) {
         View box = new View(this);
         android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-        bg.setColor(Color.parseColor("#1E2230"));
+        bg.setColor(Color.parseColor("#181C27"));
         bg.setStroke(dp(1), Color.parseColor("#44475A"));
         bg.setCornerRadius(dp(12));
         box.setBackground(bg);
@@ -700,7 +676,7 @@ public class MainActivity extends AppCompatActivity {
                 long left = exp.getTime() - System.currentTimeMillis();
                 if (left <= 0) {
                     tv.setText("VIP หมดอายุแล้ว");
-                    tv.setTextColor(Color.parseColor("#FF5555"));
+                    tv.setTextColor(Color.parseColor("#F87171"));
                     return;
                 }
                 long s = left / 1000;
@@ -755,7 +731,7 @@ public class MainActivity extends AppCompatActivity {
         final TextView tvCountdown = new TextView(this);
         tvCountdown.setTextSize(15f);
         tvCountdown.setTypeface(null, android.graphics.Typeface.BOLD);
-        tvCountdown.setTextColor(Color.parseColor("#8BE9FD"));
+        tvCountdown.setTextColor(Color.parseColor("#7DD3FC"));
         tvCountdown.setGravity(Gravity.CENTER);
         tvCountdown.setPadding(0, 0, 0, 16);
         tvCountdown.setVisibility(View.GONE);
@@ -766,8 +742,8 @@ public class MainActivity extends AppCompatActivity {
 
         if (user == null) {
             tvStatus.setText("กรุณาเข้าสู่ระบบก่อนใช้งาน VIP");
-            tvStatus.setTextColor(Color.parseColor("#FF5555"));
-            layout.addView(makeAccountButton("ไปหน้าเข้าสู่ระบบ", "#BD93F9", v -> loadAccountView()));
+            tvStatus.setTextColor(Color.parseColor("#F87171"));
+            layout.addView(makeAccountButton("ไปหน้าเข้าสู่ระบบ", "#7463E8", v -> loadAccountView()));
         } else {
             final FirebaseUser fUser = user;
             tvStatus.setText("กำลังตรวจสอบสถานะ...");
@@ -790,23 +766,23 @@ public class MainActivity extends AppCompatActivity {
                             }
                             if (vip) {
                                 tvStatus.setText("✅ VIP ใช้งานได้ถึง " + exp);
-                                tvStatus.setTextColor(Color.parseColor("#50FA7B"));
+                                tvStatus.setTextColor(Color.parseColor("#4ADE80"));
                                 tvCountdown.setVisibility(View.VISIBLE);
                                 startVipCountdown(tvCountdown, exp);
                             } else {
                                 tvStatus.setText("ยังไม่ได้เป็น VIP หรือหมดอายุแล้ว");
-                                tvStatus.setTextColor(Color.parseColor("#FF5555"));
+                                tvStatus.setTextColor(Color.parseColor("#F87171"));
                             }
                         });
             } catch (Exception e) {
                 tvStatus.setText("ตรวจสอบสถานะไม่สำเร็จ");
-                tvStatus.setTextColor(Color.parseColor("#FF5555"));
+                tvStatus.setTextColor(Color.parseColor("#F87171"));
             }
 
             // ===== ช่องกรอกโค้ด VIP (เดิม) =====
             TextView tvCodeLabel = new TextView(this);
             tvCodeLabel.setText("กรอกโค้ด VIP");
-            tvCodeLabel.setTextColor(Color.parseColor("#8BE9FD"));
+            tvCodeLabel.setTextColor(Color.parseColor("#7DD3FC"));
             tvCodeLabel.setTextSize(14f);
             tvCodeLabel.setTypeface(null, android.graphics.Typeface.BOLD);
             tvCodeLabel.setGravity(Gravity.CENTER);
@@ -818,8 +794,8 @@ public class MainActivity extends AppCompatActivity {
                     | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
             layout.addView(etCode);
 
-            final View btnRedeem = makeAccountButton("ใช้โค้ด", "#50FA7B", null);
-            ((TextView) btnRedeem).setTextColor(Color.parseColor("#0F111A"));
+            final View btnRedeem = makeAccountButton("ใช้โค้ด", "#4ADE80", null);
+            ((TextView) btnRedeem).setTextColor(Color.parseColor("#0D0F15"));
             btnRedeem.setOnClickListener(v -> {
                 String raw = etCode.getText().toString().trim();
                 if (raw.isEmpty()) {
@@ -950,12 +926,12 @@ public class MainActivity extends AppCompatActivity {
     private EditText makeAccountInput(String hint, boolean password) {
         EditText et = new EditText(this);
         et.setHint(hint);
-        et.setHintTextColor(Color.parseColor("#6272A4"));
+        et.setHintTextColor(Color.parseColor("#7C86A8"));
         et.setTextColor(Color.WHITE);
         et.setTextSize(14f);
         et.setSingleLine(true);
-        et.setPadding(24, 20, 24, 20);
-        et.setBackgroundColor(Color.parseColor("#0F111A"));
+        et.setPadding(dp(16), dp(12), dp(16), dp(12));
+        styleBg(et, "#0D0F15");
         et.setInputType(password
                 ? (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD)
                 : (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS));
@@ -973,8 +949,8 @@ public class MainActivity extends AppCompatActivity {
         btn.setTextSize(13f);
         btn.setTypeface(null, android.graphics.Typeface.BOLD);
         btn.setGravity(Gravity.CENTER);
-        btn.setPadding(24, 20, 24, 20);
-        btn.setBackgroundColor(Color.parseColor(colorHex));
+        btn.setPadding(dp(16), dp(12), dp(16), dp(12));
+        styleBg(btn, colorHex);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         p.setMargins(0, 12, 0, 0);
@@ -995,7 +971,7 @@ public class MainActivity extends AppCompatActivity {
 
         TextView tvTitle = new TextView(this);
         tvTitle.setText(Lang.tr("System Settings"));
-        tvTitle.setTextColor(Color.parseColor("#8BE9FD"));
+        tvTitle.setTextColor(Color.parseColor("#7DD3FC"));
         tvTitle.setTextSize(18f);
         tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
         tvTitle.setGravity(Gravity.CENTER);
@@ -1005,8 +981,8 @@ public class MainActivity extends AppCompatActivity {
         // การ์ดภาษา
         LinearLayout langCard = new LinearLayout(this);
         langCard.setOrientation(LinearLayout.VERTICAL);
-        langCard.setBackgroundColor(Color.parseColor("#1E2230"));
-        langCard.setPadding(24, 20, 24, 20);
+        styleBg(langCard, "#181C27");
+        langCard.setPadding(dp(16), dp(12), dp(16), dp(12));
         LinearLayout.LayoutParams langCardParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         langCard.setLayoutParams(langCardParams);
@@ -1027,12 +1003,12 @@ public class MainActivity extends AppCompatActivity {
 
             TextView btn = new TextView(this);
             btn.setText((selected ? "✓  " : "      ") + name);
-            btn.setTextColor(selected ? Color.parseColor("#0F111A") : Color.WHITE);
+            btn.setTextColor(selected ? Color.parseColor("#0D0F15") : Color.WHITE);
             btn.setTextSize(13f);
             btn.setTypeface(null, android.graphics.Typeface.BOLD);
             btn.setGravity(Gravity.CENTER_VERTICAL);
-            btn.setPadding(24, 20, 24, 20);
-            btn.setBackgroundColor(Color.parseColor(selected ? "#50FA7B" : "#282C34"));
+            btn.setPadding(dp(16), dp(12), dp(16), dp(12));
+            styleBg(btn, selected ? "#4ADE80" : "#252B3A");
             btn.setClickable(true);
             btn.setFocusable(true);
             LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
@@ -1334,7 +1310,7 @@ public class MainActivity extends AppCompatActivity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.parseColor("#1E2230"));
+        styleBg(root, "#181C27");
         root.setPadding(24, 24, 24, 24);
 
         LinearLayout headerRow = new LinearLayout(this);
@@ -1343,7 +1319,7 @@ public class MainActivity extends AppCompatActivity {
         headerRow.setPadding(0, 0, 0, 12);
 
         // ปุ่มคัดลอก (มุมบนซ้าย)
-        final TextView btnCopy = makeQuickButton("COPY", "#50FA7B", "#0F111A");
+        final TextView btnCopy = makeQuickButton("COPY", "#4ADE80", "#0D0F15");
         LinearLayout.LayoutParams copyParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         copyParams.setMargins(0, 0, 16, 0);
@@ -1353,7 +1329,7 @@ public class MainActivity extends AppCompatActivity {
 
         TextView tvTitle = new TextView(this);
         tvTitle.setText(Lang.tr("Terminal (Shizuku)"));
-        tvTitle.setTextColor(Color.parseColor("#8BE9FD"));
+        tvTitle.setTextColor(Color.parseColor("#7DD3FC"));
         tvTitle.setTextSize(16f);
         tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
         headerRow.addView(tvTitle);
@@ -1365,14 +1341,14 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout.LayoutParams outputScrollParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, outputH);
         outputScroll.setLayoutParams(outputScrollParams);
-        outputScroll.setBackgroundColor(Color.parseColor("#0F111A"));
+        styleBg(outputScroll, "#0D0F15");
         outputScroll.setPadding(16, 16, 16, 16);
 
         final String readyText = "$ " + Lang.tr("Ready for commands... (start Shizuku Service + grant permission first)") + "\n";
         final String unavailableText = Lang.tr("Unavailable. Start the Shizuku Service and grant permission first (see Activation)");
         final TextView tvOutput = new TextView(this);
         tvOutput.setText(readyText);
-        tvOutput.setTextColor(Color.parseColor("#50FA7B"));
+        tvOutput.setTextColor(Color.parseColor("#4ADE80"));
         tvOutput.setTextSize(12f);
         tvOutput.setTypeface(android.graphics.Typeface.MONOSPACE);
         outputScroll.addView(tvOutput);
@@ -1394,8 +1370,8 @@ public class MainActivity extends AppCompatActivity {
         quickRow.setGravity(Gravity.CENTER_VERTICAL);
         quickRow.setPadding(0, 12, 0, 0);
 
-        final TextView btn169 = makeQuickButton("16:9", "#8BE9FD", "#0F111A");
-        final TextView btnReset = makeQuickButton("RESET", "#FF5555", "#FFFFFF");
+        final TextView btn169 = makeQuickButton("16:9", "#7DD3FC", "#0D0F15");
+        final TextView btnReset = makeQuickButton("RESET", "#F87171", "#FFFFFF");
         final TextView btnClear = makeQuickButton("CLEAR", "#44475A", "#FFFFFF");
         quickRow.addView(btn169);
         quickRow.addView(btnReset);
@@ -1410,13 +1386,13 @@ public class MainActivity extends AppCompatActivity {
 
         final EditText etCommand = new EditText(this);
         etCommand.setHint(Lang.tr("Type a shell command e.g. ls, pwd, dumpsys ..."));
-        etCommand.setHintTextColor(Color.parseColor("#6272A4"));
+        etCommand.setHintTextColor(Color.parseColor("#7C86A8"));
         etCommand.setTextColor(Color.WHITE);
         etCommand.setTextSize(13f);
         etCommand.setTypeface(android.graphics.Typeface.MONOSPACE);
         etCommand.setSingleLine(true);
         etCommand.setPadding(20, 16, 20, 16);
-        etCommand.setBackgroundColor(Color.parseColor("#0F111A"));
+        styleBg(etCommand, "#0D0F15");
         etCommand.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         etCommand.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_GO);
         LinearLayout.LayoutParams etCommandParams = new LinearLayout.LayoutParams(
@@ -1432,7 +1408,7 @@ public class MainActivity extends AppCompatActivity {
         btnRun.setTypeface(null, android.graphics.Typeface.BOLD);
         btnRun.setGravity(Gravity.CENTER);
         btnRun.setPadding(28, 16, 28, 16);
-        btnRun.setBackgroundColor(Color.parseColor("#BD93F9"));
+        styleBg(btnRun, "#7463E8");
         inputRow.addView(btnRun);
         root.addView(inputRow);
 
@@ -1446,7 +1422,7 @@ public class MainActivity extends AppCompatActivity {
         builder.setNegativeButton(Lang.tr("Close"), null);
         AlertDialog dialog = builder.create();
         if (dialog.getWindow() != null) {
-            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.parseColor("#1E2230")));
+            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.parseColor("#181C27")));
         }
 
         // ตัวช่วยปิด/เปิดปุ่มทั้งหมดระหว่างรันคำสั่ง
@@ -1543,7 +1519,7 @@ public class MainActivity extends AppCompatActivity {
         btn.setTypeface(null, android.graphics.Typeface.BOLD);
         btn.setGravity(Gravity.CENTER);
         btn.setPadding(16, 14, 16, 14);
-        btn.setBackgroundColor(Color.parseColor(bgHex));
+        styleBg(btn, bgHex);
         btn.setClickable(true);
         btn.setFocusable(true);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
@@ -1619,11 +1595,11 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout container = new LinearLayout(this);
         container.setOrientation(LinearLayout.VERTICAL);
         container.setPadding(32, 24, 32, 24);
-        container.setBackgroundColor(Color.parseColor("#1E2230"));
+        styleBg(container, "#181C27");
 
         TextView tvTitle = new TextView(this);
         tvTitle.setText(Lang.tr("Please select the activation method."));
-        tvTitle.setTextColor(Color.parseColor("#8BE9FD"));
+        tvTitle.setTextColor(Color.parseColor("#7DD3FC"));
         tvTitle.setTextSize(15f);
         tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
         tvTitle.setPadding(0, 0, 0, 24);
@@ -1654,7 +1630,7 @@ public class MainActivity extends AppCompatActivity {
         }));
 
         if (dialog.getWindow() != null) {
-            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.parseColor("#1E2230")));
+            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.parseColor("#181C27")));
         }
         dialog.show();
     }
@@ -1665,13 +1641,13 @@ public class MainActivity extends AppCompatActivity {
         btn.setTextColor(Color.WHITE);
         btn.setTextSize(13f);
         btn.setTypeface(null, android.graphics.Typeface.BOLD);
-        btn.setPadding(24, 20, 24, 20);
+        btn.setPadding(dp(16), dp(12), dp(16), dp(12));
 
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.setMargins(0, 8, 0, 8);
         btn.setLayoutParams(params);
-        btn.setBackgroundColor(Color.parseColor("#282C34"));
+        styleBg(btn, "#252B3A");
         btn.setOnClickListener(listener);
 
         return btn;
@@ -1693,11 +1669,11 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout container = new LinearLayout(this);
         container.setOrientation(LinearLayout.VERTICAL);
         container.setPadding(32, 24, 32, 24);
-        container.setBackgroundColor(Color.parseColor("#1E2230"));
+        styleBg(container, "#181C27");
 
         TextView tvTitle = new TextView(this);
         tvTitle.setText(Lang.tr("Shizuku Activation"));
-        tvTitle.setTextColor(Color.parseColor("#8BE9FD"));
+        tvTitle.setTextColor(Color.parseColor("#7DD3FC"));
         tvTitle.setTextSize(18f);
         tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
         tvTitle.setPadding(0, 0, 0, 24);
@@ -1752,7 +1728,7 @@ public class MainActivity extends AppCompatActivity {
         btnActivate.setTextSize(12f);
         btnActivate.setTypeface(null, android.graphics.Typeface.BOLD);
         btnActivate.setPadding(28, 14, 28, 14);
-        btnActivate.setBackgroundColor(Color.parseColor(isHasPermission ? "#50FA7B" : "#BD93F9"));
+        styleBg(btnActivate, isHasPermission ? "#4ADE80" : "#7463E8");
 
         btnActivate.setOnClickListener(v -> {
             try {
@@ -1778,7 +1754,7 @@ public class MainActivity extends AppCompatActivity {
         container.addView(row3);
 
         if (dialog.getWindow() != null) {
-            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.parseColor("#1E2230")));
+            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.parseColor("#181C27")));
         }
 
         currentDialog = dialog;
@@ -1802,7 +1778,7 @@ public class MainActivity extends AppCompatActivity {
         if (isDone) {
             TextView tvCheck = new TextView(this);
             tvCheck.setText("✓");
-            tvCheck.setTextColor(Color.parseColor("#50FA7B"));
+            tvCheck.setTextColor(Color.parseColor("#4ADE80"));
             tvCheck.setTextSize(18f);
             tvCheck.setTypeface(null, android.graphics.Typeface.BOLD);
             tvCheck.setPadding(16, 0, 16, 0);
@@ -1814,7 +1790,7 @@ public class MainActivity extends AppCompatActivity {
             btnAction.setTextSize(11f);
             btnAction.setTypeface(null, android.graphics.Typeface.BOLD);
             btnAction.setPadding(20, 10, 20, 10);
-            btnAction.setBackgroundColor(Color.parseColor("#BD93F9"));
+            styleBg(btnAction, "#7463E8");
             btnAction.setOnClickListener(listener);
             row.addView(btnAction);
         }
@@ -1840,7 +1816,7 @@ public class MainActivity extends AppCompatActivity {
         AlertDialog.Builder builder = new AlertDialog.Builder(this);
         TextView tvTitle = new TextView(this);
         tvTitle.setText(Lang.tr("Wired / Computer Activation"));
-        tvTitle.setTextColor(Color.parseColor("#8BE9FD"));
+        tvTitle.setTextColor(Color.parseColor("#7DD3FC"));
         tvTitle.setTextSize(14f);
         tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
         tvTitle.setPadding(32, 32, 32, 16);
@@ -1862,7 +1838,7 @@ public class MainActivity extends AppCompatActivity {
 
         AlertDialog dialog = builder.create();
         if (dialog.getWindow() != null) {
-            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.parseColor("#1E2230")));
+            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.parseColor("#181C27")));
         }
 
         currentDialog = dialog;
@@ -1874,7 +1850,7 @@ public class MainActivity extends AppCompatActivity {
         AlertDialog.Builder builder = new AlertDialog.Builder(this);
         TextView tvTitle = new TextView(this);
         tvTitle.setText(Lang.tr("Activation Status"));
-        tvTitle.setTextColor(Color.parseColor("#8BE9FD"));
+        tvTitle.setTextColor(Color.parseColor("#7DD3FC"));
         tvTitle.setTextSize(14f);
         tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
         tvTitle.setPadding(32, 32, 32, 16);
@@ -1895,7 +1871,7 @@ public class MainActivity extends AppCompatActivity {
 
         AlertDialog dialog = builder.create();
         if (dialog.getWindow() != null) {
-            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.parseColor("#1E2230")));
+            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.parseColor("#181C27")));
         }
         dialog.show();
     }
@@ -1939,8 +1915,6 @@ public class MainActivity extends AppCompatActivity {
 
         int[] deviceIds = InputDevice.getDeviceIds();
         List<String> connectedDevices = new ArrayList<>();
-        List<String> keyboardNames = new ArrayList<>();
-        List<String> mouseNames = new ArrayList<>();
 
         for (int id : deviceIds) {
             InputDevice device = InputDevice.getDevice(id);
@@ -1965,8 +1939,6 @@ public class MainActivity extends AppCompatActivity {
 
                 if ((isKeyboard || isMouse) && !connectedDevices.contains(name)) {
                     connectedDevices.add(name);
-                    // แยกชื่อไว้แสดงฝั่งขวา: เมาส์ถ้าเป็น mouse/stylus ไม่งั้นเป็นคีย์บอร์ด
-                    if (isMouse) mouseNames.add(name); else keyboardNames.add(name);
                 }
             }
         }
@@ -1974,18 +1946,19 @@ public class MainActivity extends AppCompatActivity {
         if (connectedDevices.isEmpty()) {
             TextView tvEmpty = new TextView(this);
             tvEmpty.setText(Lang.tr("• No peripherals connected"));
-            tvEmpty.setTextColor(Color.parseColor("#FF5555"));
+            tvEmpty.setTextColor(Color.parseColor("#F87171"));
             tvEmpty.setTextSize(12f);
             layoutPeripheralsContainer.addView(tvEmpty);
         } else {
-            TextView tvOk = new TextView(this);
-            tvOk.setText("• เชื่อมต่อแล้ว");
-            tvOk.setTextColor(Color.parseColor("#FFFFFF"));
-            tvOk.setTextSize(12f);
-            layoutPeripheralsContainer.addView(tvOk);
+            for (String deviceName : connectedDevices) {
+                TextView tvDevice = new TextView(this);
+                tvDevice.setText("• " + deviceName);
+                tvDevice.setTextColor(Color.parseColor("#FFFFFF"));
+                tvDevice.setTextSize(13f);
+                tvDevice.setPadding(0, 4, 0, 4);
+                layoutPeripheralsContainer.addView(tvDevice);
+            }
         }
-        if (tvKeyboardName != null) tvKeyboardName.setText(keyboardNames.isEmpty() ? "" : "⌨ " + android.text.TextUtils.join(", ", keyboardNames));
-        if (tvMouseName != null) tvMouseName.setText(mouseNames.isEmpty() ? "" : "🖱 " + android.text.TextUtils.join(", ", mouseNames));
     }
 
     private void loadSavedGames() {
@@ -2065,10 +2038,10 @@ public class MainActivity extends AppCompatActivity {
             CardView gameCard = new CardView(this);
             LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            cardParams.setMargins(6, 0, 6, 12);
+            cardParams.setMargins(dp(4), 0, dp(4), dp(8));
             gameCard.setLayoutParams(cardParams);
-            gameCard.setCardBackgroundColor(Color.parseColor("#1E2230"));
-            gameCard.setRadius(18f);
+            gameCard.setCardBackgroundColor(Color.parseColor("#181C27"));
+            gameCard.setRadius(dp(16));
             gameCard.setCardElevation(3f);
 
             FrameLayout tile = new FrameLayout(this);
@@ -2100,7 +2073,7 @@ public class MainActivity extends AppCompatActivity {
             tvName.setLayoutParams(textParams);
             tvName.setText(item.name);
             tvName.setTextColor(Color.WHITE);
-            tvName.setTextSize(15f);
+            tvName.setTextSize(13f);
             tvName.setGravity(Gravity.CENTER);
             tvName.setMaxLines(2);
             tvName.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -2109,8 +2082,8 @@ public class MainActivity extends AppCompatActivity {
 
             TextView tvDelete = new TextView(this);
             tvDelete.setText("✕");
-            tvDelete.setTextColor(Color.parseColor("#FF5555"));
-            tvDelete.setTextSize(18f);
+            tvDelete.setTextColor(Color.parseColor("#8A93B2"));
+            tvDelete.setTextSize(16f);
             tvDelete.setPadding(16, 10, 16, 10);
             tvDelete.setLayoutParams(new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -2209,7 +2182,7 @@ public class MainActivity extends AppCompatActivity {
             LinearLayout rootLayout = new LinearLayout(this);
             rootLayout.setOrientation(LinearLayout.VERTICAL);
             rootLayout.setPadding(24, 24, 24, 24);
-            rootLayout.setBackgroundColor(Color.parseColor("#161925"));
+            styleBg(rootLayout, "#161925");
 
             TextView tvTitle = new TextView(this);
             tvTitle.setText(Lang.tr("🎮 Select Game or App (Max 5)"));
@@ -2220,11 +2193,11 @@ public class MainActivity extends AppCompatActivity {
 
             EditText etSearch = new EditText(this);
             etSearch.setHint(Lang.tr("🔍 Search app..."));
-            etSearch.setHintTextColor(Color.parseColor("#6272A4"));
+            etSearch.setHintTextColor(Color.parseColor("#7C86A8"));
             etSearch.setTextColor(Color.WHITE);
             etSearch.setTextSize(13f);
             etSearch.setPadding(20, 16, 20, 16);
-            etSearch.setBackgroundColor(Color.parseColor("#0F111A"));
+            styleBg(etSearch, "#0D0F15");
             rootLayout.addView(etSearch);
 
             GridView gridView = new GridView(this);
