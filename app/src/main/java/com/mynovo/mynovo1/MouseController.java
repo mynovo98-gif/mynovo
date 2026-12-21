@@ -807,8 +807,9 @@ public class MouseController {
 
         if (mouseMoveToken == 0 || !TouchSimulator.isPointerDown(2)) {
             // วางกลับ "ตรงตำแหน่งเดิม" (บีบเข้าจอเฉพาะตอน DOWN) ไม่ใช่จุดสุ่ม
-            float sx = (float) Math.max(0.0, Math.min(maxScreenWidth - 1, viewX));
-            float sy = (float) Math.max(0.0, Math.min(maxScreenHeight - 1, viewY));
+            // [EDGE FIX] วางนิ้วใหม่ในโซนปลอดภัย ไม่ใช่แถวพิกเซลขอบจอ (ขอบล่าง = ท่าทางกลับหน้าโฮม, ขอบบน = ลากแถบแจ้งเตือน)
+            float sx = (float) Math.max(maxScreenWidth * DOWN_SAFE_X_MIN, Math.min(maxScreenWidth * DOWN_SAFE_X_MAX, viewX));
+            float sy = (float) Math.max(maxScreenHeight * DOWN_SAFE_Y_MIN, Math.min(maxScreenHeight * DOWN_SAFE_Y_MAX, viewY));
             mouseMoveToken = TouchSimulator.simulateDown(2, Math.round(sx), Math.round(sy));
             if (mouseMoveToken == 0) return;
             viewX = sx;
@@ -1262,8 +1263,9 @@ public class MouseController {
                     final int lostLimit = pressing ? 3 : LOST_POINTER_STREAK_LIMIT;
                     if (tokenGone || lostPointerStreak >= lostLimit) {
                         lostPointerStreak = 0;
-                        viewX = Math.max(0.0, Math.min(maxScreenWidth - 1, viewX));
-                        viewY = Math.max(0.0, Math.min(maxScreenHeight - 1, viewY));
+                        // [EDGE FIX] วางนิ้วใหม่ในโซนปลอดภัย ไม่ใช่ขอบจอ (กันท่าทางกลับหน้าโฮม/ลากแถบแจ้งเตือน)
+                        viewX = Math.max(maxScreenWidth * DOWN_SAFE_X_MIN, Math.min(maxScreenWidth * DOWN_SAFE_X_MAX, viewX));
+                        viewY = Math.max(maxScreenHeight * DOWN_SAFE_Y_MIN, Math.min(maxScreenHeight * DOWN_SAFE_Y_MAX, viewY));
                         mouseMoveToken = TouchSimulator.simulateDown(2, Math.round((float) viewX), Math.round((float) viewY));
                         anchorX = viewX;
                     }
