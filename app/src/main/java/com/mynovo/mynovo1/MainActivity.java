@@ -77,6 +77,8 @@ public class MainActivity extends AppCompatActivity {
     private LinearLayout layoutGamesContainer;
     private LinearLayout layoutPeripheralsContainer;
     private TextView tvActivatedNote;      // ข้อความ (แอคติเวทสำเร็จ...) ท้ายบล็อกอุปกรณ์ต่อพ่วง
+    private TextView tvKeyboardName, tvMouseName; // ชื่อคีย์บอร์ด/เมาส์ ฝั่งขวาของบล็อกอุปกรณ์ต่อพ่วง
+    private View cardsRowSpacer;           // ช่องว่างขวา ใช้ตอนซ่อนการ์ดแอคติเวท ให้บล็อกอุปกรณ์กว้างเท่าเดิม
     private View peripheralCardView;       // บล็อกอุปกรณ์ต่อพ่วง (ใช้ปรับระยะขอบตอนการ์ดแอคติเวทถูกซ่อน)
     private LinearLayout btnAddApp;
     private LinearLayout btnCardActivation;
@@ -325,6 +327,7 @@ public class MainActivity extends AppCompatActivity {
         // ยังไม่แอคติเวท: แสดงการ์ดเดิมเหมือนเดิม
         if (btnCardActivation != null) btnCardActivation.setVisibility(active ? View.GONE : View.VISIBLE);
         if (tvActivatedNote != null) tvActivatedNote.setVisibility(active ? View.VISIBLE : View.GONE);
+        if (cardsRowSpacer != null) cardsRowSpacer.setVisibility(active ? View.VISIBLE : View.GONE);
         if (peripheralCardView != null && peripheralCardView.getLayoutParams() instanceof LinearLayout.LayoutParams) {
             LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) peripheralCardView.getLayoutParams();
             lp.setMargins(active ? 0 : 7, 0, 0, 0);
@@ -373,7 +376,7 @@ public class MainActivity extends AppCompatActivity {
         btnCardActivation.setOnClickListener(v -> handleActivationClick());
 
         LinearLayout peripheralCard = new LinearLayout(this);
-        peripheralCard.setOrientation(LinearLayout.VERTICAL);
+        peripheralCard.setOrientation(LinearLayout.HORIZONTAL);
         peripheralCard.setBackgroundColor(Color.parseColor("#1E2230"));
         peripheralCard.setPadding(16, 16, 16, 16);
         peripheralCard.setLayoutParams(cardParams);
@@ -384,11 +387,39 @@ public class MainActivity extends AppCompatActivity {
         tvPeriTitle.setTextSize(14f);
         tvPeriTitle.setTypeface(null, android.graphics.Typeface.BOLD);
         tvPeriTitle.setPadding(0, 0, 0, 10);
-        peripheralCard.addView(tvPeriTitle);
+
+        // ฝั่งซ้าย: หัวข้อ + สถานะ + ข้อความแอคติเวทสำเร็จ
+        LinearLayout periLeft = new LinearLayout(this);
+        periLeft.setOrientation(LinearLayout.VERTICAL);
+        periLeft.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        peripheralCard.addView(periLeft);
+        periLeft.addView(tvPeriTitle);
+
+        // ฝั่งขวา: ชื่อคีย์บอร์ด (แถวเดียวกับหัวข้อ) / ชื่อเมาส์ (แถวเดียวกับสถานะ)
+        LinearLayout periRight = new LinearLayout(this);
+        periRight.setOrientation(LinearLayout.VERTICAL);
+        periRight.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        peripheralCard.addView(periRight);
+
+        tvKeyboardName = new TextView(this);
+        tvKeyboardName.setTextColor(Color.WHITE);
+        tvKeyboardName.setTextSize(14f);
+        tvKeyboardName.setPadding(0, 0, 0, 10);
+        tvKeyboardName.setSingleLine(true);
+        tvKeyboardName.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        periRight.addView(tvKeyboardName);
+
+        tvMouseName = new TextView(this);
+        tvMouseName.setTextColor(Color.WHITE);
+        tvMouseName.setTextSize(13f);
+        tvMouseName.setPadding(0, 4, 0, 4);
+        tvMouseName.setSingleLine(true);
+        tvMouseName.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        periRight.addView(tvMouseName);
 
         layoutPeripheralsContainer = new LinearLayout(this);
         layoutPeripheralsContainer.setOrientation(LinearLayout.VERTICAL);
-        peripheralCard.addView(layoutPeripheralsContainer);
+        periLeft.addView(layoutPeripheralsContainer);
 
         tvActivatedNote = new TextView(this);
         tvActivatedNote.setText("(แอคติเวทสำเร็จเปิดใช้งานแอป)");
@@ -396,7 +427,7 @@ public class MainActivity extends AppCompatActivity {
         tvActivatedNote.setTextSize(12f);
         tvActivatedNote.setPadding(0, 10, 0, 0);
         tvActivatedNote.setVisibility(View.GONE);
-        peripheralCard.addView(tvActivatedNote);
+        periLeft.addView(tvActivatedNote);
         peripheralCardView = peripheralCard;
 
         TextView tvMyGameHeader = new TextView(this);
@@ -464,6 +495,12 @@ public class MainActivity extends AppCompatActivity {
                 0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
         periCardParams.setMargins(7, 0, 0, 0);
         cardsRow.addView(peripheralCard, periCardParams);
+
+        // ช่องว่างฝั่งขวา (แสดงเฉพาะตอนแอคติเวทแล้ว) ให้บล็อกอุปกรณ์กว้างครึ่งแถวเสมอ
+        cardsRowSpacer = new View(this);
+        cardsRowSpacer.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
+        cardsRowSpacer.setVisibility(View.GONE);
+        cardsRow.addView(cardsRowSpacer);
 
         leftColumn.addView(cardsRow);
         leftColumn.addView(tvMyGameHeader);
@@ -1902,6 +1939,8 @@ public class MainActivity extends AppCompatActivity {
 
         int[] deviceIds = InputDevice.getDeviceIds();
         List<String> connectedDevices = new ArrayList<>();
+        List<String> keyboardNames = new ArrayList<>();
+        List<String> mouseNames = new ArrayList<>();
 
         for (int id : deviceIds) {
             InputDevice device = InputDevice.getDevice(id);
@@ -1926,6 +1965,8 @@ public class MainActivity extends AppCompatActivity {
 
                 if ((isKeyboard || isMouse) && !connectedDevices.contains(name)) {
                     connectedDevices.add(name);
+                    // แยกชื่อไว้แสดงฝั่งขวา: เมาส์ถ้าเป็น mouse/stylus ไม่งั้นเป็นคีย์บอร์ด
+                    if (isMouse) mouseNames.add(name); else keyboardNames.add(name);
                 }
             }
         }
@@ -1937,15 +1978,14 @@ public class MainActivity extends AppCompatActivity {
             tvEmpty.setTextSize(12f);
             layoutPeripheralsContainer.addView(tvEmpty);
         } else {
-            for (String deviceName : connectedDevices) {
-                TextView tvDevice = new TextView(this);
-                tvDevice.setText("• " + deviceName);
-                tvDevice.setTextColor(Color.parseColor("#FFFFFF"));
-                tvDevice.setTextSize(13f);
-                tvDevice.setPadding(0, 4, 0, 4);
-                layoutPeripheralsContainer.addView(tvDevice);
-            }
+            TextView tvOk = new TextView(this);
+            tvOk.setText("• เชื่อมต่อแล้ว");
+            tvOk.setTextColor(Color.parseColor("#FFFFFF"));
+            tvOk.setTextSize(12f);
+            layoutPeripheralsContainer.addView(tvOk);
         }
+        if (tvKeyboardName != null) tvKeyboardName.setText(keyboardNames.isEmpty() ? "" : "⌨ " + android.text.TextUtils.join(", ", keyboardNames));
+        if (tvMouseName != null) tvMouseName.setText(mouseNames.isEmpty() ? "" : "🖱 " + android.text.TextUtils.join(", ", mouseNames));
     }
 
     private void loadSavedGames() {
