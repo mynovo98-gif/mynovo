@@ -5626,7 +5626,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
             GradientDrawable bg = new GradientDrawable();
             bg.setColor(Color.parseColor("#151823"));
-            bg.setCornerRadius(dpToPx(20));
+            bg.setCornerRadius(0); // [LAYOUT FIX] มุมเหลี่ยม ไม่โค้งมน
             bg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
             addMenuLayout.setBackground(bg);
 
@@ -5674,7 +5674,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
             int defaultCenterX = (int)(maxScreenWidth / 2f) - dpToPx(80);
             int defaultCenterY = (int)(maxScreenHeight / 2f) - dpToPx(80);
 
-            android.widget.ScrollView sv = makeCappedScrollView(dpToPx(90));
+            // [LAYOUT FIX] ScrollView ธรรมดา กินพื้นที่ที่เหลือทั้งหมดด้วย weight=1 (แถบนี้สูงเต็มจอแล้ว)
+            android.widget.ScrollView sv = new android.widget.ScrollView(ui());
+            sv.setFillViewport(true);
+            sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
             showScrollBar(sv);
             LinearLayout rows = new LinearLayout(ui());
             rows.setOrientation(LinearLayout.VERTICAL);
@@ -5709,12 +5712,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
             rows.addView(createRecoilRow());
 
             addMenuLayout.addView(sv, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+                    LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
             addMenuView = addMenuLayout;
             // Flush to the left edge of the screen (LAYOUT_IN_SCREEN + NO_LIMITS + cutout ALWAYS)
+            // [LAYOUT FIX] สูงเต็มจอ ชิดบน-ล่าง
             addMenuParams = new WindowManager.LayoutParams(
-                    dpToPx(262), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
+                    dpToPx(262), WindowManager.LayoutParams.MATCH_PARENT, overlayType(),
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                             | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
@@ -5964,7 +5968,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
             GradientDrawable bg = new GradientDrawable();
             bg.setColor(Color.parseColor("#282B3E"));
-            bg.setCornerRadius(dpToPx(16));
+            bg.setCornerRadius(0); // [LAYOUT FIX] มุมเหลี่ยม ไม่โค้งมน
             bg.setStroke(dpToPx(2), Color.parseColor("#44496B"));
             outer.setBackground(bg);
 
@@ -5977,25 +5981,30 @@ public class FloatingService extends Service implements MouseController.MouseEve
             tvTitle.setPadding(0, 0, 0, dpToPx(20));
             outer.addView(tvTitle);
 
-            android.widget.ScrollView sv = makeCappedScrollView(dpToPx(200));
+            // [LAYOUT FIX] ScrollView ธรรมดาแบบ weight=1 กินพื้นที่ที่เหลือทั้งหมด
+            // (แทนแบบเดิมที่จำกัดความสูงตายตัว ทำให้เหลือพื้นที่ว่างด้านล่างเยอะ)
+            android.widget.ScrollView sv = new android.widget.ScrollView(ui());
+            sv.setFillViewport(true);
+            sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
             final LinearLayout layout = new LinearLayout(ui());
             layout.setOrientation(LinearLayout.VERTICAL);
             sv.addView(layout, new android.widget.ScrollView.LayoutParams(
                     android.widget.ScrollView.LayoutParams.MATCH_PARENT,
                     android.widget.ScrollView.LayoutParams.WRAP_CONTENT));
             outer.addView(sv, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+                    LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
             // Language: Thai / English / Portuguese (Brazil)
+            // [LAYOUT FIX] เรียงปุ่มภาษาแนวตั้งแทนแนวนอน เพราะแถบแคบลง ปุ่มแนวนอนจะบีบจนข้อความล้น
             layout.addView(createSettingsLabel(Lang.tr("Language")));
             LinearLayout langRow = new LinearLayout(ui());
-            langRow.setOrientation(LinearLayout.HORIZONTAL);
-            langRow.setGravity(Gravity.CENTER);
+            langRow.setOrientation(LinearLayout.VERTICAL);
             for (int i = 0; i < Lang.CODES.length; i++) {
                 final String lc = Lang.CODES[i];
                 Button lb = createSubMenuOption(Lang.NAMES[i], "#2E3447", v -> onLanguageClick(lc));
-                LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, dpToPx(44), 1f);
-                llp.setMargins(dpToPx(4), 0, dpToPx(4), 0);
+                LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(40));
+                llp.setMargins(0, dpToPx(4), 0, dpToPx(4));
                 lb.setLayoutParams(llp);
                 lb.setTextSize(13f);
                 styleModeButton(lb, lc.equals(Lang.code()));
@@ -6204,8 +6213,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
             });
             outer.addView(btnClose);
 
+            // [LAYOUT FIX] แคบลง (400dp -> 260dp) และสูงเต็มจอ (ชิดบน-ล่าง) ตามที่ขอ
             configParams = new WindowManager.LayoutParams(
-                    dpToPx(400), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
+                    dpToPx(260), WindowManager.LayoutParams.MATCH_PARENT, overlayType(),
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
             configParams.gravity = Gravity.CENTER;
 
