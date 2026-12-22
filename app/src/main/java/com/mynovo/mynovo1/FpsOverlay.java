@@ -6,6 +6,7 @@ import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.WindowManager;
@@ -109,5 +110,7 @@ public class FpsOverlay {
         String text = ("surface".equals(source) && fps >= 0 ? String.valueOf(fps) : "--") + "\nFPS";
         // เปลี่ยนข้อความเฉพาะตอนค่าเปลี่ยน จะได้ไม่วาดใหม่โดยไม่จำเป็น
         if (!text.contentEquals(tv.getText())) tv.setText(text);
+        // กล่องเล็กใส่ข้อความ debug ไม่พอ จึงเขียนสาเหตุที่วัดไม่ได้ลง Logcat แทน
+        if (!"surface".equals(source)) Log.d("FpsOverlay", "fps=" + fps + " source=" + source);
     }
 }
