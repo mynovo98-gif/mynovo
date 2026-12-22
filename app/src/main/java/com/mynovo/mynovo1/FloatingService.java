@@ -5338,6 +5338,99 @@ public class FloatingService extends Service implements MouseController.MouseEve
         layout.addView(row);
     }
 
+    // [XY PAD] Two columns side by side:   ▲      ▲
+    //                                      X 1.00  Y 1.00
+    //                                      ▼      ▼
+    // Tap = one step (0.01); hold = keeps repeating (5x faster after ~1 s). The value shown is the value in use.
+    private void addSensXYPad(LinearLayout layout, final View container) {
+        layout.addView(createSettingsLabel(Lang.tr("X axis speed: ").replace(":", "").trim() + " / "
+                + Lang.tr("Y axis speed: ").replace(":", "").trim()));
+        LinearLayout row = new LinearLayout(ui());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER);
+        row.addView(createSensColumn(container, 0, "X"));
+        View gap = new View(ui());
+        gap.setLayoutParams(new LinearLayout.LayoutParams(dpToPx(48), 1));
+        row.addView(gap);
+        row.addView(createSensColumn(container, 1, "Y"));
+        layout.addView(row, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+    }
+
+    private View createSensColumn(final View container, final int axis, final String letter) {
+        final float MIN = 0.01f, MAX = 10.0f, STEP = 0.01f;
+        final Map<View, Float> map = axis == 0 ? buttonSensXMap : buttonSensYMap;
+        Float saved = map.get(container);
+        final float[] cur = { Math.max(MIN, Math.min(MAX, saved != null ? saved : 1.0f)) };
+
+        LinearLayout col = new LinearLayout(ui());
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER_HORIZONTAL);
+
+        final TextView tv = new TextView(ui());
+        tv.setTextColor(Color.WHITE);
+        tv.setTextSize(16f);
+        tv.setTypeface(null, android.graphics.Typeface.BOLD);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(0, dpToPx(4), 0, dpToPx(4));
+        final Runnable show = () -> tv.setText(letter + " " + String.format(java.util.Locale.US, "%.2f", cur[0]));
+        show.run();
+
+        final Runnable apply = () -> {
+            cur[0] = Math.max(MIN, Math.min(MAX, Math.round(cur[0] * 1000f) / 1000f));
+            map.put(container, cur[0]);
+            show.run();
+            applyViewSettingsFromButton();
+        };
+
+        col.addView(createHoldStepButton("\u25B2", +STEP, cur, apply));
+        col.addView(tv);
+        col.addView(createHoldStepButton("\u25BC", -STEP, cur, apply));
+        return col;
+    }
+
+    // a step button that repeats while it is held down
+    private TextView createHoldStepButton(String glyph, final float delta, final float[] cur, final Runnable apply) {
+        final TextView b = new TextView(ui());
+        b.setText(glyph);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(16f);
+        b.setGravity(Gravity.CENTER);
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(Color.parseColor("#2E3447"));
+        g.setCornerRadius(dpToPx(8));
+        b.setBackground(g);
+        b.setLayoutParams(new LinearLayout.LayoutParams(dpToPx(64), dpToPx(38)));
+
+        final int[] held = { 0 };
+        final Runnable repeat = new Runnable() {
+            @Override public void run() {
+                held[0]++;
+                // after ~1 s of holding, move 5x faster so large changes are still quick
+                cur[0] += held[0] > 14 ? delta * 5f : delta;
+                apply.run();
+                handler.postDelayed(this, 70);
+            }
+        };
+        b.setOnTouchListener((v, ev) -> {
+            switch (ev.getAction()) {
+                case MotionEvent.ACTION_DOWN:
+                    held[0] = 0;
+                    cur[0] += delta;
+                    apply.run();
+                    handler.postDelayed(repeat, 380);
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    handler.removeCallbacks(repeat);
+                    savePresetToCloud();
+                    return true;
+            }
+            return true;
+        });
+        return b;
+    }
+
     // [Y-DOWN] สวิตช์เปิด/ปิด แกน Y ลงแยก (ปิด = ลงใช้ค่าเดียวกับขึ้น เหมือนเดิม)
     private void addYDownSettings(LinearLayout layout, final View container) {
         layout.addView(createSettingsLabel("\u2193 Y axis down - separate speed"));
@@ -5537,7 +5630,16 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void addNumberRow(LinearLayout parent, String name, final float min, final float max,
                               float cur, final FloatCb cb) {
-        parent.addView(createSettingsLabel(name + "  [" + fmtNum(min) + " - " + fmtNum(max) + "]"));
+        float range = max - min;
+        addNumberRow(parent, name, min, max, cur, range <= 1.5f ? 0.05f : (range <= 25f ? 0.25f : 1f), cb);
+    }
+
+    // [STEP BUTTONS] "-" on the left, "+" on the right of the number box; the label always shows the current value
+    private void addNumberRow(LinearLayout parent, final String name, final float min, final float max,
+                              float cur, final float step, final FloatCb cb) {
+        final String rangeTxt = "  [" + fmtNum(min) + " - " + fmtNum(max) + "]";
+        final TextView tvName = createSettingsLabel(name + rangeTxt + "  =  " + fmtNum(Math.max(min, Math.min(max, cur))));
+        parent.addView(tvName);
 
         final EditText et = new EditText(ui());
         et.setText(fmtNum(cur));
@@ -5560,7 +5662,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
         final Runnable commit = () -> {
             try {
                 float v = Float.parseFloat(et.getText().toString().trim());
-                cb.on(Math.max(min, Math.min(max, v)));
+                v = Math.max(min, Math.min(max, v));
+                cb.on(v);
+                tvName.setText(name + rangeTxt + "  =  " + fmtNum(v));
             } catch (NumberFormatException ignored) {}
         };
         final Runnable finish = () -> {
@@ -5591,7 +5695,45 @@ public class FloatingService extends Service implements MouseController.MouseEve
             }
             return false;
         });
-        parent.addView(et);
+
+        // - [ number ] +
+        final View.OnClickListener stepClick = new View.OnClickListener() {
+            @Override public void onClick(View b) {
+                float v;
+                try { v = Float.parseFloat(et.getText().toString().trim()); }
+                catch (NumberFormatException e) { v = min; }
+                v += "+".equals(String.valueOf(b.getTag())) ? step : -step;
+                v = Math.round(v * 1000f) / 1000f; // avoid 0.30000001 drift
+                v = Math.max(min, Math.min(max, v));
+                et.setText(fmtNum(v)); // the TextWatcher applies the value and updates the label
+                savePresetToCloud();
+            }
+        };
+        LinearLayout box = new LinearLayout(ui());
+        box.setOrientation(LinearLayout.HORIZONTAL);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        TextView minus = createNumStepButton("-", stepClick);
+        TextView plus = createNumStepButton("+", stepClick);
+        lp.leftMargin = dpToPx(6);
+        lp.rightMargin = dpToPx(6);
+        et.setGravity(Gravity.CENTER);
+        et.setLayoutParams(lp);
+        box.addView(minus);
+        box.addView(et);
+        box.addView(plus);
+        parent.addView(box, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+    }
+
+    private TextView createNumStepButton(String sign, View.OnClickListener l) {
+        TextView t = createStepButton(sign);
+        t.setTag(sign);
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(Color.parseColor("#2E3447"));
+        g.setCornerRadius(dpToPx(8));
+        t.setBackground(g);
+        t.setOnClickListener(l);
+        return t;
     }
 
     private void setSettingsFocusable(boolean on) {
@@ -5790,8 +5932,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 null, 0, null
             ));
 
-            // Recoil panel at the very bottom of the menu: ON/OFF, direction (up/down), strength 0-100
-            rows.addView(createRecoilRow());
+            // [RECOIL MOVED] the recoil panel (ON/OFF, drag up/down, strength) now lives in the FIRE button's settings page
 
             addMenuLayout.addView(sv, new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -7573,8 +7714,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
             if ("HIDE_MOUSE".equals(type)) {
-                addSensRow(layout, container, true);
-                addSensRow(layout, container, false);
+                addSensXYPad(layout, container); // [XY PAD] replaces the two X / Y sliders
                 addYDownSettings(layout, container); // [Y-DOWN]
 
                 // [removed] the "X axis boost" and "stickiness" rows were removed from the View settings.
@@ -7590,6 +7730,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
             if (isDpad) {
                 addDpadKeySettings(layout);
+            }
+
+            // [RECOIL MOVED] recoil compensation is set from the fire button's settings
+            if ("FIRE".equals(type)) {
+                layout.addView(createRecoilRow());
             }
 
             if ("RAPID_FIRE".equals(type)) {
