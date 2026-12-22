@@ -13,9 +13,11 @@ import android.view.WindowManager;
 import android.widget.TextView;
 
 /**
- * กล่อง FPS เล็ก ๆ พื้นดำเข้ม ตัวอักษรขาว เช่น "FPS 90" ชิดมุมซ้ายล่างของจอพอดี (ไม่มีช่องว่างจากขอบ)
- * - แตะทะลุได้ (ไม่รับทัช/โฟกัส) จึงไม่รบกวนเกมและ TouchSimulator
- * - แสดงตัวเลขเฉพาะเมื่อ source == "surface" (วัดจากเฟรมจริง) ไม่เช่นนั้นแสดง "FPS --"
+ * กล่อง FPS ชิดมุมซ้ายล่างของจอ
+ * - ถ้ามี res/drawable/fps_bg.png จะใช้รูปเป็นพื้นหลัง (คำว่า FPS อยู่ในรูป) แล้ววางตัวเลขด้านขวา
+ * - ถ้าไม่มีรูป จะแสดงกล่องแบบเดิม
+ * - แตะทะลุได้ (ไม่รับทัช/โฟกัส)
+ * - แสดงตัวเลขเฉพาะเมื่อ source == "surface" ไม่เช่นนั้นแสดง "--"
  */
 public class FpsOverlay {
 
@@ -24,6 +26,12 @@ public class FpsOverlay {
     private TextView tv;
     private WindowManager.LayoutParams lp;
     private boolean showing = false;
+    private boolean useImage = false;
+
+    // ขนาดกล่องตอนใช้รูป (dp) สัดส่วนตามรูป ประมาณ 6:1
+    private static final int IMG_W = 110;
+    private static final int IMG_H = 18;
+    private static final int IMG_NUMBER_LEFT = 50; // ตัวเลขเริ่มหลังคำว่า FPS
 
     // ===== [FAKE FPS] ตัวเลขจำลอง ไม่ใช่ค่าที่วัดได้จริง (0 = ปิด) =====
     private static final int[] FAKE_VALUES = {0, 60, 90, 120, 144};
@@ -33,10 +41,14 @@ public class FpsOverlay {
         @Override public void run() {
             int target = getFake();
             if (tv == null || target == 0) return;
-            tv.setText(Math.max(1, target - random.nextInt(3)) + "\nFPS"); // แกว่งเล็กน้อย
+            tv.setText(label(String.valueOf(Math.max(1, target - random.nextInt(3))))); // แกว่งเล็กน้อย
             fakeHandler.postDelayed(this, 700);
         }
     };
+
+    private String label(String value) {
+        return useImage ? value : value + "\nFPS";
+    }
 
     public int getFake() {
         return ctx.getSharedPreferences("MynovoCore", Context.MODE_PRIVATE).getInt("fake_fps", 0);
@@ -49,7 +61,7 @@ public class FpsOverlay {
         int v = Math.max(0, Math.min(FAKE_MAX, value));
         ctx.getSharedPreferences("MynovoCore", Context.MODE_PRIVATE).edit().putInt("fake_fps", v).apply();
         fakeHandler.removeCallbacks(fakeTick);
-        if (tv != null && v == 0) tv.setText("--\nFPS");
+        if (tv != null && v == 0) tv.setText(label("--"));
         fakeTick.run();
     }
 
@@ -59,10 +71,7 @@ public class FpsOverlay {
         for (int i = 0; i < FAKE_VALUES.length; i++) {
             if (FAKE_VALUES[i] == cur) next = FAKE_VALUES[(i + 1) % FAKE_VALUES.length];
         }
-        ctx.getSharedPreferences("MynovoCore", Context.MODE_PRIVATE).edit().putInt("fake_fps", next).apply();
-        fakeHandler.removeCallbacks(fakeTick);
-        if (tv != null && next == 0) tv.setText("--\nFPS");
-        fakeTick.run();
+        setFake(next);
     }
 
     public FpsOverlay(Context ctx, WindowManager wm) {
@@ -81,25 +90,33 @@ public class FpsOverlay {
     public void show() {
         if (showing || wm == null) return;
         try {
+            int imageId = ctx.getResources().getIdentifier("fps_bg", "drawable", ctx.getPackageName());
+            useImage = imageId != 0;
+
             tv = new TextView(ctx);
-            tv.setText("--\nFPS");
-            tv.setGravity(Gravity.CENTER);
+            tv.setText(label("--"));
             tv.setTextColor(Color.WHITE);
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
             tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
             tv.setIncludeFontPadding(false);
-            tv.setPadding(0, 0, 0, 0);
 
-            GradientDrawable bg = new GradientDrawable();
-            // พื้นดำเข้มเกือบทึบ (เดิม 0xCC000000) ปรับความเข้มได้ที่ตัวเลข FF ด้านหน้า
-            bg.setColor(0xF2050507);
-            // กล่องสี่เหลี่ยมมุมฉาก มีเส้นขอบบาง ๆ
-            bg.setStroke(dp(1), 0x99FFFFFF);
-            tv.setBackground(bg);
+            if (useImage) {
+                tv.setBackgroundResource(imageId);
+                tv.setGravity(Gravity.CENTER);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+                tv.setPadding(dp(IMG_NUMBER_LEFT), 0, dp(4), 0);
+            } else {
+                tv.setGravity(Gravity.CENTER);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                tv.setPadding(0, 0, 0, 0);
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(0xF2050507);
+                bg.setStroke(dp(1), 0x99FFFFFF);
+                tv.setBackground(bg);
+            }
 
             lp = new WindowManager.LayoutParams(
-                    dp(44),
-                    dp(44),
+                    dp(useImage ? IMG_W : 44),
+                    dp(useImage ? IMG_H : 44),
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                             ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                             : WindowManager.LayoutParams.TYPE_PHONE,
@@ -116,7 +133,7 @@ public class FpsOverlay {
                 lp.layoutInDisplayCutoutMode =
                         WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
             }
-            // ไม่ให้ระบบหักพื้นที่แถบสถานะ/แถบปุ่มออก จะได้ชิดขอบจอจริง (Android 11+)
+            // ไม่ให้ระบบหักพื้นที่แถบสถานะ/แถบปุ่มออก (Android 11+)
             if (Build.VERSION.SDK_INT >= 30) {
                 try {
                     lp.setFitInsetsTypes(0);
@@ -147,13 +164,12 @@ public class FpsOverlay {
         if (showing) hide(); else show();
     }
 
-    // เรียกจากเธรดหลักเท่านั้น (RealFpsMonitor ส่งผ่าน handler ของ service อยู่แล้ว)
+    // เรียกจากเธรดหลักเท่านั้น
     public void updateValue(int fps, String source) {
         if (tv == null || getFake() != 0) return; // โหมดจำลองไม่ให้ค่าจริงมาเขียนทับ
-        String text = ("surface".equals(source) && fps >= 0 ? String.valueOf(fps) : "--") + "\nFPS";
-        // เปลี่ยนข้อความเฉพาะตอนค่าเปลี่ยน จะได้ไม่วาดใหม่โดยไม่จำเป็น
+        String text = label("surface".equals(source) && fps >= 0 ? String.valueOf(fps) : "--");
+        // เปลี่ยนข้อความเฉพาะตอนค่าเปลี่ยน
         if (!text.contentEquals(tv.getText())) tv.setText(text);
-        // กล่องเล็กใส่ข้อความ debug ไม่พอ จึงเขียนสาเหตุที่วัดไม่ได้ลง Logcat แทน
         if (!"surface".equals(source)) Log.d("FpsOverlay", "fps=" + fps + " source=" + source);
     }
 }
