@@ -76,7 +76,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private Button btnToggleKeyRef = null;
 
     // [TOGGLE KEY HOLD] short press on the hotkey = toggle buttons hidden/shown (as before);
-    // holding the hotkey for 1 s = hide the logo AND all buttons together (same hold duration as the logo's own long-press).
+    // holding the hotkey for 0.5 s = hide the logo AND all buttons together (same hold duration as the logo's own long-press).
     private boolean toggleKeyLongPressFired = false;
     private final Runnable toggleKeyLongPressRunnable = new Runnable() {
         @Override public void run() {
@@ -157,7 +157,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     // [LOGO HIDE] holding the logo for 1 s hides the logo AND all buttons together (needs the show/hide hotkey to be set,
     // because the hotkey is the way to bring them back). The logo also comes back when edit mode opens.
-    private static final long LOGO_HIDE_HOLD_MS = 1000;
+    private static final long LOGO_HIDE_HOLD_MS = 500;
     private boolean logoHiddenByUser = false;
     private boolean logoLongPressFired = false;
     private final Runnable logoLongPressRunnable = new Runnable() {
@@ -677,6 +677,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private void teardownPartialOverlay() {
         dbg("TEARDOWN (buildOverlay failed, will retry)");
         try { removeViewSafely(editModeBackgroundView); } catch (Throwable ignored) {}
+        try { removeEditXyPad(); } catch (Throwable ignored) {}
         try { removeViewSafely(floatingView); } catch (Throwable ignored) {}
         try { removeViewSafely(menuView); } catch (Throwable ignored) {}
         try { removeViewSafely(addMenuView); } catch (Throwable ignored) {}
@@ -916,6 +917,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             swallowMouseUp = false;
 
             removeViewSafely(editModeBackgroundView);
+            removeEditXyPad();
             removeViewSafely(floatingView);
             removeViewSafely(menuView);
             removeViewSafely(addMenuView);
@@ -3112,6 +3114,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
 
         applyButtonsHiddenState();
+        syncEditXyPad(); // [EDIT XY PAD]
     }
 
     private void setTypingMode(boolean typing) {
@@ -3369,7 +3372,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                             initialTouchY = event.getRawY();
                             isMoved = false;
                             logoLongPressFired = false;
-                            // [LOGO HIDE] hold for LOGO_HIDE_HOLD_MS (1 s) -> hide the logo and all buttons
+                            // [LOGO HIDE] hold for LOGO_HIDE_HOLD_MS (0.5 s) -> hide the logo and all buttons
                             // (needs the show/hide hotkey to be set)
                             handler.removeCallbacks(logoLongPressRunnable);
                             if (toggleBtnsKeyId != -1 && !isEditModeActive()) {
@@ -4479,6 +4482,115 @@ public class FloatingService extends Service implements MouseController.MouseEve
         finishAssign(id, "");
     }
 
+    private void setLeftClickButton(View container) {
+        if (findFireButton() != null) {
+            Toast.makeText(this, "มีปุ่มยิงใช้คลิกซ้ายอยู่แล้ว ลบปุ่มยิงก่อน", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (isWaitingForKey) cancelKeyWait();
+        final int id = makeKeyId(60001, 0);
+        // move left click away from whichever button holds it now
+        for (Map.Entry<View, Integer> e : new ArrayList<>(buttonKeyMap.entrySet())) {
+            if (e.getKey() != container && e.getValue() != null && e.getValue() == id) {
+                buttonKeyMap.remove(e.getKey());
+                restoreLabel(e.getKey());
+            }
+        }
+        buttonKeyMap.put(container, id);
+        restoreLabel(container);
+        savePresetToCloud();
+        closeButtonSettings();
+        updateEditModeUI();
+    }
+
+    // [EDIT XY PAD] edit mode: Y speed on the left of the view button, X speed on its right
+    private View editXyView = null;   // Y (left)
+    private View editXyView2 = null;  // X (right)
+    private View editXyFor = null;
+
+    private void removeEditXyPad() {
+        if (editXyView != null) removeViewSafely(editXyView);
+        if (editXyView2 != null) removeViewSafely(editXyView2);
+        editXyView = null;
+        editXyView2 = null;
+        editXyFor = null;
+    }
+
+    private void syncEditXyPad() {
+        View target = null;
+        boolean show = !destroyed && !batchLoading && isMenuShown && isTargetInForeground && !isWaitingForKey
+                && (addMenuView == null || addMenuView.getVisibility() != View.VISIBLE)
+                && (iconSettingsView == null || iconSettingsView.getVisibility() != View.VISIBLE)
+                && (cloudView == null || cloudView.getVisibility() != View.VISIBLE)
+                && (buttonSettingsView == null || buttonSettingsView.getParent() == null)
+                && (recView == null || recView.getParent() == null)
+                && restSetView == null && crosshairSetView == null;
+        if (show) {
+            for (View b : mappingButtons) {
+                if (b != null && "HIDE_MOUSE".equals(String.valueOf(b.getTag()))) { target = b; break; }
+            }
+        }
+        if (target == null || windowManager == null) { removeEditXyPad(); return; }
+        WindowManager.LayoutParams bp = (WindowManager.LayoutParams) target.getLayoutParams();
+        if (bp == null) { removeEditXyPad(); return; }
+
+        final int w = dpToPx(72), h = dpToPx(128), tuck = dpToPx(8); // tuck into the button's empty padding
+        int[] scr = realScreenSize();
+        int leftX = bp.x - w + tuck;
+        int rightX = bp.x + bp.width - tuck;
+        // at a screen edge there is no room on one side: put both columns on the other side
+        if (leftX < 0) { leftX = rightX; rightX = leftX + w; }
+        else if (rightX + w > scr[0]) { rightX = leftX; leftX = rightX - w; }
+        int y = Math.max(0, Math.min(scr[1] - h, bp.y + bp.height / 2 - h / 2));
+
+        try {
+            if (editXyView != null && editXyView2 != null && editXyFor == target) {
+                moveEditXyColumn(editXyView, leftX, y);
+                moveEditXyColumn(editXyView2, rightX, y);
+                return;
+            }
+            removeEditXyPad();
+            editXyView = addEditXyColumn(target, 1, "Y", leftX, y, w, h);
+            editXyView2 = addEditXyColumn(target, 0, "X", rightX, y, w, h);
+            editXyFor = target;
+            bringCursorToFront();
+        } catch (Exception e) {
+            Log.e("OVERLAY", "syncEditXyPad failed", e);
+        }
+    }
+
+    private void moveEditXyColumn(View v, int x, int y) {
+        WindowManager.LayoutParams p = (WindowManager.LayoutParams) v.getLayoutParams();
+        if (p.x == x && p.y == y) return;
+        p.x = x;
+        p.y = y;
+        windowManager.updateViewLayout(v, p);
+    }
+
+    private View addEditXyColumn(View target, int axis, String letter, int x, int y, int w, int h) {
+        LinearLayout box = new LinearLayout(ui());
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#DD161925"));
+        bg.setCornerRadius(dpToPx(10));
+        box.setBackground(bg);
+        box.addView(createSensColumn(target, axis, letter));
+
+        WindowManager.LayoutParams p = new WindowManager.LayoutParams(w, h, overlayType(),
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT);
+        p.gravity = Gravity.TOP | Gravity.START;
+        p.x = x;
+        p.y = y;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        }
+        windowManager.addView(box, p);
+        return box;
+    }
+
     private boolean dispatchTouchToUi(float x, float y, int action) {
         markActivity(); // [REST]
         if (action == MotionEvent.ACTION_DOWN) {
@@ -4497,6 +4609,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             else if (isViewTouched(iconSettingsView, x, y)) targetUiView = iconSettingsView;
             else if (isViewTouched(cloudView, x, y)) targetUiView = cloudView;
             else if (isViewTouched(buttonSettingsView, x, y)) targetUiView = buttonSettingsView;
+            else if (isViewTouched(editXyView, x, y)) targetUiView = editXyView; // [EDIT XY PAD]
+            else if (isViewTouched(editXyView2, x, y)) targetUiView = editXyView2;
             else if (isEditModeActive()) {
                 for (int i = mappingButtons.size() - 1; i >= 0; i--) {
                     View btn = mappingButtons.get(i);
@@ -4592,6 +4706,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 }
                 if (listening) {
                     menuParams.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+                    // [MS_L FIX] a focusable window is touch-modal by default and swallows every click outside it
+                    menuParams.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
                     menuParams.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED
                             | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING;
                 } else {
@@ -5103,7 +5219,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
 
         // Hotkey pressed -> short press: show/hide all buttons (as before).
-        // Holding it for LOGO_HIDE_HOLD_MS (1 s): hide the logo AND all buttons together.
+        // Holding it for LOGO_HIDE_HOLD_MS (0.5 s): hide the logo AND all buttons together.
         if (toggleBtnsKeyId != -1 && keyMatches(toggleBtnsKeyId, event)) {
             if (isDown && event.getRepeatCount() == 0) {
                 toggleKeyLongPressFired = false;
@@ -5941,7 +6057,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             // Flush to the left edge of the screen (LAYOUT_IN_SCREEN + NO_LIMITS + cutout ALWAYS)
             // [LAYOUT FIX] สูงเต็มจอ ชิดบน-ล่าง
             addMenuParams = new WindowManager.LayoutParams(
-                    dpToPx(262), WindowManager.LayoutParams.MATCH_PARENT, overlayType(),
+                    dpToPx(210), WindowManager.LayoutParams.MATCH_PARENT, overlayType(),
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                             | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
@@ -7471,6 +7587,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     buttonHzMap.remove(mapBtnContainer);
                     buttonFlickMap.remove(mapBtnContainer);
                     savePresetToCloud();
+                    syncEditXyPad(); // [EDIT XY PAD]
                 } catch (Exception ignored) {}
             });
             mapBtnContainer.addView(btnClose);
@@ -7494,6 +7611,15 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
                     switch (event.getAction()) {
                         case MotionEvent.ACTION_DOWN: {
+                            // [MS_L FIX] left click again on the button that shows "..." assigns left click
+                            if (event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE
+                                    && isWaitingForKey && pendingMappingButton == mapBtnContainer
+                                    && android.os.SystemClock.uptimeMillis() - keyWaitStartTime >= DOUBLE_CLICK_TIME_DELTA) {
+                                handler.removeCallbacks(longPressRun);
+                                handledAsDouble = true;
+                                assignMouseLeftToPending();
+                                return true;
+                            }
                             initialX = btnParams.x; initialY = btnParams.y;
                             initialTouchX = event.getRawX(); initialTouchY = event.getRawY();
                             isMoved = false;
@@ -7525,6 +7651,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                             if (event.getAction() == MotionEvent.ACTION_CANCEL) return true;
                             if (isMoved) {
                                 savePresetToCloud();
+                                syncEditXyPad(); // [EDIT XY PAD]
                             } else {
                                 if (!"DPAD".equals(mapBtnContainer.getTag())) startKeyWait(mapBtnContainer);
                             }
@@ -7714,7 +7841,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
             if ("HIDE_MOUSE".equals(type)) {
-                addSensXYPad(layout, container); // [XY PAD] replaces the two X / Y sliders
+                // [EDIT XY PAD] X / Y speed now sits beside the view button in edit mode
                 addYDownSettings(layout, container); // [Y-DOWN]
 
                 // [removed] the "X axis boost" and "stickiness" rows were removed from the View settings.
@@ -7730,6 +7857,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
             if (isDpad) {
                 addDpadKeySettings(layout);
+            }
+
+            // [MS_L FIX] assign left click without having to capture a real click
+            if ("NORMAL".equals(type) || "RAPID_FIRE".equals(type)) {
+                Button btnMsL = createSubMenuOption("ตั้งเป็นคลิกซ้าย (MS_L)", "#2E3447", null);
+                btnMsL.setOnClickListener(v -> setLeftClickButton(container));
+                layout.addView(btnMsL);
             }
 
             // [RECOIL MOVED] recoil compensation is set from the fire button's settings
@@ -8432,6 +8566,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         try { closeWarningDialog(); } catch (Exception ignored) {}
         try { closeButtonSettings(); } catch (Exception ignored) {}
+        try { removeEditXyPad(); } catch (Exception ignored) {}
         try { closeRecWindow(); } catch (Exception ignored) {}
         try { closeCrosshairSettings(); removeCrosshair(); } catch (Exception ignored) {} // [AIM]
 
