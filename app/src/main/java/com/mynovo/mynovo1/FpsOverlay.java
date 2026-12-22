@@ -25,6 +25,46 @@ public class FpsOverlay {
     private WindowManager.LayoutParams lp;
     private boolean showing = false;
 
+    // ===== [FAKE FPS] ตัวเลขจำลอง ไม่ใช่ค่าที่วัดได้จริง (0 = ปิด) =====
+    private static final int[] FAKE_VALUES = {0, 60, 90, 120, 144};
+    private final android.os.Handler fakeHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final java.util.Random random = new java.util.Random();
+    private final Runnable fakeTick = new Runnable() {
+        @Override public void run() {
+            int target = getFake();
+            if (tv == null || target == 0) return;
+            tv.setText(Math.max(1, target - random.nextInt(3)) + "\nFPS"); // แกว่งเล็กน้อย
+            fakeHandler.postDelayed(this, 700);
+        }
+    };
+
+    public int getFake() {
+        return ctx.getSharedPreferences("MynovoCore", Context.MODE_PRIVATE).getInt("fake_fps", 0);
+    }
+
+    public static final int FAKE_MAX = 360;
+
+    /** ตั้งค่า FPS จำลองเอง (0 = ปิด) */
+    public void setFake(int value) {
+        int v = Math.max(0, Math.min(FAKE_MAX, value));
+        ctx.getSharedPreferences("MynovoCore", Context.MODE_PRIVATE).edit().putInt("fake_fps", v).apply();
+        fakeHandler.removeCallbacks(fakeTick);
+        if (tv != null && v == 0) tv.setText("--\nFPS");
+        fakeTick.run();
+    }
+
+    /** กดแต่ละครั้งวนไป: ปิด -> 60 -> 90 -> 120 -> 144 -> ปิด */
+    public void nextFake() {
+        int cur = getFake(), next = 0;
+        for (int i = 0; i < FAKE_VALUES.length; i++) {
+            if (FAKE_VALUES[i] == cur) next = FAKE_VALUES[(i + 1) % FAKE_VALUES.length];
+        }
+        ctx.getSharedPreferences("MynovoCore", Context.MODE_PRIVATE).edit().putInt("fake_fps", next).apply();
+        fakeHandler.removeCallbacks(fakeTick);
+        if (tv != null && next == 0) tv.setText("--\nFPS");
+        fakeTick.run();
+    }
+
     public FpsOverlay(Context ctx, WindowManager wm) {
         this.ctx = ctx;
         this.wm = wm;
@@ -86,6 +126,8 @@ public class FpsOverlay {
 
             wm.addView(tv, lp);
             showing = true;
+            fakeHandler.removeCallbacks(fakeTick);
+            fakeTick.run();
         } catch (Exception e) {
             showing = false;
             tv = null;
@@ -93,6 +135,7 @@ public class FpsOverlay {
     }
 
     public void hide() {
+        fakeHandler.removeCallbacks(fakeTick);
         try {
             if (tv != null && tv.getParent() != null && wm != null) wm.removeView(tv);
         } catch (Exception ignored) {}
@@ -106,7 +149,7 @@ public class FpsOverlay {
 
     // เรียกจากเธรดหลักเท่านั้น (RealFpsMonitor ส่งผ่าน handler ของ service อยู่แล้ว)
     public void updateValue(int fps, String source) {
-        if (tv == null) return;
+        if (tv == null || getFake() != 0) return; // โหมดจำลองไม่ให้ค่าจริงมาเขียนทับ
         String text = ("surface".equals(source) && fps >= 0 ? String.valueOf(fps) : "--") + "\nFPS";
         // เปลี่ยนข้อความเฉพาะตอนค่าเปลี่ยน จะได้ไม่วาดใหม่โดยไม่จำเป็น
         if (!text.contentEquals(tv.getText())) tv.setText(text);

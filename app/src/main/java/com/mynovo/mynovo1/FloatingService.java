@@ -2326,6 +2326,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
         return Lang.tr("Show FPS: ") + (fpsOverlay != null && fpsOverlay.isShowing() ? Lang.tr("ON") : Lang.tr("OFF"));
     }
 
+    private String fakeFpsText() {
+        int v = fpsOverlay == null ? 0 : fpsOverlay.getFake();
+        return "FPS จำลอง: " + (v == 0 ? "ปิด" : String.valueOf(v));
+    }
+
     private void refreshFpsToggleButton() {
         if (btnFpsToggleRef != null) btnFpsToggleRef.setText(fpsToggleButtonText());
     }
@@ -6015,12 +6020,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             headerLayout.addView(btnClose);
             addMenuLayout.addView(headerLayout);
 
-            int idTap = getDrawableId("btn_tap", R.drawable.btn_b);
-            int idDpad = getDrawableId("btn_dpad", R.drawable.btn_b);
-            int idFps = getDrawableId("btn_fps", R.drawable.btn_b);
-            int idRapid = getDrawableId("btn_rapid", R.drawable.btn_b);
-            int idFire = getDrawableId("btn_fire_box", R.drawable.btn_b);
-
             int defaultCenterX = (int)(maxScreenWidth / 2f) - dpToPx(80);
             int defaultCenterY = (int)(maxScreenHeight / 2f) - dpToPx(80);
 
@@ -6037,21 +6036,21 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     android.widget.ScrollView.LayoutParams.WRAP_CONTENT));
 
             rows.addView(createButtonRow(
-                Lang.tr("ปุ่มแตะ"), idTap, v -> addNewMappingButton("NORMAL", defaultCenterX, defaultCenterY, false, -1, true),
-                Lang.tr("ปุ่มเดิน"), idDpad, v -> {
+                Lang.tr("ปุ่มแตะ"), 0, v -> addNewMappingButton("NORMAL", defaultCenterX, defaultCenterY, false, -1, true),
+                Lang.tr("ปุ่มเดิน"), 1, v -> {
                     if (dPadController != null) return;
                     addNewMappingButton("DPAD", defaultCenterX, defaultCenterY, false, -1, true);
                 }
             ));
 
             rows.addView(createButtonRow(
-                Lang.tr("ล็อคเมาส์"), idFps, v -> addNewMappingButton("HIDE_MOUSE", defaultCenterX, defaultCenterY, false, -1, true),
-                Lang.tr("Rapid tap"), idRapid, v -> addNewMappingButton("RAPID_FIRE", defaultCenterX, defaultCenterY, false, -1, true)
+                Lang.tr("ล็อคเมาส์"), 2, v -> addNewMappingButton("HIDE_MOUSE", defaultCenterX, defaultCenterY, false, -1, true),
+                Lang.tr("Rapid tap"), 3, v -> addNewMappingButton("RAPID_FIRE", defaultCenterX, defaultCenterY, false, -1, true)
             ));
 
             // Fire button only (the Swipe card was removed); the right slot stays empty
             rows.addView(createButtonRow(
-                Lang.tr("ปุ่มยิง"), idFire, v -> {
+                Lang.tr("ปุ่มยิง"), 4, v -> {
                     int fireKeyId = makeKeyId(60001, 0);
                     addNewMappingButton("FIRE", defaultCenterX, defaultCenterY, false, fireKeyId, true);
                 },
@@ -6105,7 +6104,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         row.addView(createSingleMenuCard(text1, iconRes1, l1));
         if (text2 == null) {
             View spacer = new View(ui());
-            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, dpToPx(66), 1.0f);
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, dpToPx(72), 1.0f);
             sp.setMargins(dpToPx(3), 0, dpToPx(3), 0);
             spacer.setLayoutParams(sp);
             row.addView(spacer);
@@ -6115,43 +6114,107 @@ public class FloatingService extends Service implements MouseController.MouseEve
         return row;
     }
 
-    private View createSingleMenuCard(String title, int iconResId, View.OnClickListener listener) {
+    private View createSingleMenuCard(String title, int iconType, View.OnClickListener listener) {
         LinearLayout card = new LinearLayout(ui());
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER);
-        card.setPadding(dpToPx(4), dpToPx(2), dpToPx(4), dpToPx(2));
+        card.setPadding(dpToPx(4), dpToPx(6), dpToPx(4), dpToPx(6));
 
-        GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(Color.parseColor("#1B1F2D"));
-        cardBg.setCornerRadius(dpToPx(10));
-        cardBg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
-        card.setBackground(cardBg);
+        // มุมเหลี่ยม เส้นขอบบาง และเปลี่ยนสีตอนกด
+        GradientDrawable normal = new GradientDrawable();
+        normal.setColor(Color.parseColor("#1B1F2D"));
+        normal.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
+        GradientDrawable pressed = new GradientDrawable();
+        pressed.setColor(Color.parseColor("#22304F"));
+        pressed.setStroke(dpToPx(2), Color.parseColor("#4F8CFF"));
+        android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_pressed}, pressed);
+        states.addState(new int[]{}, normal);
+        card.setBackground(states);
 
-        // [CARD SMALLER, ICON BIGGER] the frame is 66 dp tall (was 84) but the icon is drawn at 88 dp (was 60).
-        // The icon files have a lot of transparent border, so negative top/bottom margins let the visible tile grow
-        // while the card (and the space the icon takes in the layout) shrinks.
-        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(0, dpToPx(66), 1.0f);
+        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(0, dpToPx(72), 1.0f);
         cardParams.setMargins(dpToPx(3), 0, dpToPx(3), 0);
         card.setLayoutParams(cardParams);
 
         ImageView ivIcon = new ImageView(ui());
-        ivIcon.setImageResource(iconResId);
-        ivIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dpToPx(88), dpToPx(88));
-        iconLp.setMargins(0, -dpToPx(26), 0, -dpToPx(26));
-        ivIcon.setLayoutParams(iconLp);
-        card.addView(ivIcon);
+        ivIcon.setImageDrawable(createMenuIcon(iconType));
+        card.addView(ivIcon, new LinearLayout.LayoutParams(dpToPx(34), dpToPx(34)));
 
         TextView tvLabel = new TextView(ui());
         tvLabel.setText(title);
         tvLabel.setTextColor(Color.WHITE);
-        tvLabel.setTextSize(10f);
+        tvLabel.setTextSize(11f);
         tvLabel.setGravity(Gravity.CENTER);
-        tvLabel.setPadding(0, dpToPx(3), 0, 0);
+        tvLabel.setSingleLine(true);
+        tvLabel.setPadding(0, dpToPx(5), 0, 0);
         card.addView(tvLabel);
 
         card.setOnClickListener(listener);
         return card;
+    }
+
+    // ไอคอนเส้นสไตล์เดียวกันทั้งหมด (พิกัด 24x24): 0=แตะ 1=เดิน 2=ล็อคเมาส์ 3=แตะรัว 4=ยิง
+    private android.graphics.drawable.Drawable createMenuIcon(final int type) {
+        return new android.graphics.drawable.Drawable() {
+            private final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+
+            @Override
+            public void draw(android.graphics.Canvas c) {
+                android.graphics.Rect b = getBounds();
+                c.save();
+                c.translate(b.left, b.top);
+                c.scale(b.width() / 24f, b.height() / 24f);
+                p.setColor(Color.parseColor("#7FAAFF"));
+                p.setStyle(android.graphics.Paint.Style.STROKE);
+                p.setStrokeWidth(1.6f);
+                p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+                if (type == 0) { // เป้าแตะ
+                    c.drawCircle(12, 12, 9, p);
+                    p.setStyle(android.graphics.Paint.Style.FILL);
+                    c.drawCircle(12, 12, 3.5f, p);
+                } else if (type == 1) { // ลูกศรสี่ทิศ
+                    c.drawLine(12, 3, 12, 21, p);
+                    c.drawLine(3, 12, 21, 12, p);
+                    c.drawLines(new float[]{9, 6, 12, 3, 12, 3, 15, 6,
+                            9, 18, 12, 21, 12, 21, 15, 18,
+                            6, 9, 3, 12, 3, 12, 6, 15,
+                            18, 9, 21, 12, 21, 12, 18, 15}, p);
+                } else if (type == 2) { // ดวงตา
+                    android.graphics.Path eye = new android.graphics.Path();
+                    eye.moveTo(2, 12);
+                    eye.quadTo(12, 2, 22, 12);
+                    eye.quadTo(12, 22, 2, 12);
+                    c.drawPath(eye, p);
+                    c.drawCircle(12, 12, 3, p);
+                } else if (type == 3) { // สายฟ้า
+                    android.graphics.Path bolt = new android.graphics.Path();
+                    bolt.moveTo(13, 2);
+                    bolt.lineTo(5, 14);
+                    bolt.lineTo(11, 14);
+                    bolt.lineTo(10, 22);
+                    bolt.lineTo(19, 10);
+                    bolt.lineTo(13, 10);
+                    bolt.close();
+                    c.drawPath(bolt, p);
+                } else { // กระสุน
+                    c.rotate(45, 12, 12);
+                    android.graphics.Path bullet = new android.graphics.Path();
+                    bullet.moveTo(8, 18);
+                    bullet.lineTo(8, 9);
+                    bullet.quadTo(8, 4, 12, 2);
+                    bullet.quadTo(16, 4, 16, 9);
+                    bullet.lineTo(16, 18);
+                    bullet.close();
+                    c.drawPath(bullet, p);
+                    c.drawLine(8, 21.5f, 16, 21.5f, p);
+                }
+                c.restore();
+            }
+
+            @Override public void setAlpha(int alpha) { p.setAlpha(alpha); }
+            @Override public void setColorFilter(android.graphics.ColorFilter f) { p.setColorFilter(f); }
+            @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        };
     }
 
     private void updateDpadButtonsSize() {
@@ -6505,6 +6568,45 @@ public class FloatingService extends Service implements MouseController.MouseEve
             btnFpsToggleRef.setLayoutParams(new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(38)));
             layout.addView(btnFpsToggleRef);
+
+            // [FAKE FPS] ตัวเลขจำลองในกล่อง FPS
+            final Button btnFake = createSubMenuOption(fakeFpsText(), "#2E3447", null);
+            btnFake.setLayoutParams(new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(38)));
+            layout.addView(btnFake);
+
+            // [FAKE FPS] กำหนดตัวเลขเอง: ลากแถบ หรือกด -/+ ทีละ 1
+            final SeekBar fakeBar = new SeekBar(ui());
+            fakeBar.setMax(FpsOverlay.FAKE_MAX - 1);
+            int curFake = fpsOverlay == null ? 0 : fpsOverlay.getFake();
+            fakeBar.setProgress((curFake > 0 ? curFake : 60) - 1);
+            fakeBar.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            fakeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                    if (fpsOverlay == null) return;
+                    fpsOverlay.setFake(p + 1);
+                    btnFake.setText(fakeFpsText());
+                }
+                @Override public void onStartTrackingTouch(SeekBar s) {}
+                @Override public void onStopTrackingTouch(SeekBar s) {}
+            });
+            TextView fakeMinus = createStepButton("-");
+            fakeMinus.setOnClickListener(v -> fakeBar.setProgress(Math.max(0, fakeBar.getProgress() - 1)));
+            TextView fakePlus = createStepButton("+");
+            fakePlus.setOnClickListener(v -> fakeBar.setProgress(Math.min(fakeBar.getMax(), fakeBar.getProgress() + 1)));
+            LinearLayout fakeRow = new LinearLayout(ui());
+            fakeRow.setOrientation(LinearLayout.HORIZONTAL);
+            fakeRow.setGravity(Gravity.CENTER_VERTICAL);
+            fakeRow.addView(fakeMinus);
+            fakeRow.addView(fakeBar);
+            fakeRow.addView(fakePlus);
+            layout.addView(fakeRow);
+
+            btnFake.setOnClickListener(v -> {
+                if (fpsOverlay == null) return;
+                fpsOverlay.nextFake();
+                btnFake.setText(fakeFpsText());
+            });
 
             // Choose FPS (lock screen refresh rate) 60 / 90 / 120
             layout.addView(createCompactLabel(Lang.tr("Choose FPS (lock screen refresh rate)")));

@@ -111,7 +111,7 @@ public class ScreenRecorder {
     // later recordings just attach a new encoder surface to the same VirtualDisplay (no activity switch).
     private int vdW, vdH;
     // when nothing is recording / replaying for this long, the capture session is released (privacy icon goes away)
-    private static final long IDLE_RELEASE_MS = 10 * 60_000L;
+    private static final long IDLE_RELEASE_MS = 60 * 60_000L; // [NO FREEZE] ask for capture consent less often
     private final Runnable idleRelease = this::idleReleaseNow;
 
     private synchronized void idleReleaseNow() {
@@ -122,7 +122,7 @@ public class ScreenRecorder {
     }
 
     // ---- audio (settings take effect the next time the pipeline starts) ----
-    private boolean audioInternal = false;
+    private boolean audioInternal = true; // [SOUND] phone sound on unless setAudio() says otherwise
     private boolean audioMic = false;
     private Thread audioThread;
     private volatile boolean audioActive = false;
@@ -382,8 +382,11 @@ public class ScreenRecorder {
         f.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
         f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
         if (p.cbr) f.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR);
-        // 1 = normal priority: the encoder must never take GPU/CPU time away from the game (0 = realtime)
-        if (Build.VERSION.SDK_INT >= 23) f.setInteger(MediaFormat.KEY_PRIORITY, 1);
+        // [SMOOTH] 0 = realtime: the encoder keeps up with the frame rate instead of dropping frames under load
+        if (Build.VERSION.SDK_INT >= 23) {
+            f.setInteger(MediaFormat.KEY_PRIORITY, 0);
+            f.setInteger(MediaFormat.KEY_OPERATING_RATE, fps);
+        }
         if (Build.VERSION.SDK_INT >= 29) f.setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps);
         f.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 500_000L);
 
@@ -467,6 +470,8 @@ public class ScreenRecorder {
     }
 
     private void drainLoop() {
+        // [SMOOTH] empty the encoder ahead of ordinary background work
+        Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY);
         final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         final MediaCodec enc = encoder;
         boolean failed = false;
@@ -636,6 +641,7 @@ public class ScreenRecorder {
     }
 
     private void audioLoop(AudioRecord inRec, AudioRecord micRec, MediaCodec enc) {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO); // [SMOOTH] no crackle / gaps
         final int fr = A_FRAMES;
         final short[] inBuf = new short[fr * 2];
         final short[] micBuf = new short[fr];
@@ -716,6 +722,7 @@ public class ScreenRecorder {
             if (i == MediaCodec.INFO_TRY_AGAIN_LATER) return;
             if (i == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                 audioFormat = enc.getOutputFormat();
+                if (recording) requestKeyFrame(); // the file can open now, do not wait for the next key frame
             } else if (i >= 0) {
                 try {
                     ByteBuffer buf = enc.getOutputBuffer(i);
