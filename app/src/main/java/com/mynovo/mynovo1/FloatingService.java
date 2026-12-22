@@ -2012,7 +2012,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
         // [REC] the bottom replay bar follows the same rule as the buttons
         if (replayBarView != null) {
-            int barWant = (replayBarOpen && isTargetInForeground && isEditModeActive()) ? View.VISIBLE : View.GONE;
+            // [BAR vs WINDOW] the bar is hidden while the recording window is open so the two never overlap
+            int barWant = (replayBarOpen && isTargetInForeground && isEditModeActive() && recView == null)
+                    ? View.VISIBLE : View.GONE;
             if (replayBarView.getVisibility() != barWant) replayBarView.setVisibility(barWant);
         }
     }
@@ -2567,9 +2569,40 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     // Called by CaptureConsentActivity with the result of the system dialog
+    // [GAME PAUSE FIX 2] The capture-consent screen covers the game, the game pauses and (on some phones) does not resume
+    // by itself when that screen closes: the person had to leave and re-enter the game. After the consent screen
+    // is gone we bring the game task back to the front exactly like tapping its icon (no restart), on its own display.
+    private void bringGameBack() {
+        final String pkg = targetPackage;
+        if (pkg == null || pkg.isEmpty() || destroyed) return;
+        final int disp = gameDisplayId > 0 ? gameDisplayId : 0;
+        new Thread(() -> {
+            try {
+                try { Thread.sleep(350); } catch (InterruptedException ignored) {}
+                if (destroyed) return;
+                String comp = null;
+                String out = runShizukuShell("cmd package resolve-activity --brief -c android.intent.category.LAUNCHER " + pkg);
+                if (out != null) {
+                    for (String line : out.split("\n")) {
+                        String t = line.trim();
+                        if (t.startsWith(pkg + "/")) comp = t;
+                    }
+                }
+                if (comp != null) {
+                    runShizukuShell("am start --display " + disp + " --activity-no-animation -n " + comp);
+                } else {
+                    runShizukuShell("monkey -p " + pkg + " -c android.intent.category.LAUNCHER 1");
+                }
+            } catch (Throwable t) {
+                Log.w("REC", "bringGameBack failed: " + t);
+            }
+        }, "BringGameBack").start();
+    }
+
     public void onCaptureResult(final int resultCode, final Intent data) {
         handler.post(() -> {
             pickerOpen = false;
+            bringGameBack(); // [GAME PAUSE FIX 2]
             final Runnable action = pendingCaptureAction;
             pendingCaptureAction = null;
             if (destroyed) return;
@@ -2730,13 +2763,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void createReplayBar() {
         try {
-            final int barW = Math.round(maxScreenWidth * 0.32f);
+            final int barW = Math.round(maxScreenWidth * 0.24f); // [BAR SMALLER] was 0.32
             final int barH = Math.round(barW * 263f / 1024f);   // same ratio as bar_bottom.png
 
             FrameLayout bar = new FrameLayout(ui());
             // one single dark layer (stacking bar_bottom.png on a base looked like two overlapping bars)
             GradientDrawable g = new GradientDrawable();
-            g.setColor(Color.parseColor("#FF080A12"));
+            g.setColor(Color.parseColor("#8C0B0E1A")); // [BAR LIGHTER] was #FF080A12 (solid); now ~55% see-through
             g.setCornerRadius(barH / 4f);
             bar.setBackground(g);
 
@@ -4358,7 +4391,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             rowLayout.addView(createMenuImageButton(getDrawableId("btn_gear2", R.drawable.btn_b), v -> {
                 replayBarOpen = !replayBarOpen;
                 syncButtonsVisibility();
-            }));
+            }, 9)); // bigger padding = the gear is drawn at the same size as the other icons
 
             menuLayout.addView(rowLayout);
 
@@ -4378,12 +4411,18 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private View createMenuImageButton(int imageResId, View.OnClickListener listener) {
+        return createMenuImageButton(imageResId, listener, 2);
+    }
+
+    // [MENU TIGHT] the icon files have transparent borders, so the icons looked far apart: a negative margin pulls them
+    // closer without shrinking them. padDp > 2 makes an icon that fills its whole file (btn_gear2) look as small as the others.
+    private View createMenuImageButton(int imageResId, View.OnClickListener listener, int padDp) {
         ImageView imgBtn = new ImageView(ui());
         imgBtn.setImageResource(imageResId);
         imgBtn.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        imgBtn.setPadding(dpToPx(2), dpToPx(2), dpToPx(2), dpToPx(2));
+        imgBtn.setPadding(dpToPx(padDp), dpToPx(padDp), dpToPx(padDp), dpToPx(padDp));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dpToPx(54), dpToPx(54));
-        params.setMargins(dpToPx(2), 0, dpToPx(2), 0);
+        params.setMargins(-dpToPx(7), 0, -dpToPx(7), 0);
         imgBtn.setLayoutParams(params);
         imgBtn.setOnClickListener(listener);
         return imgBtn;
@@ -5799,7 +5838,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         row.addView(createSingleMenuCard(text1, iconRes1, l1));
         if (text2 == null) {
             View spacer = new View(ui());
-            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, dpToPx(108), 1.0f);
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, dpToPx(84), 1.0f);
             sp.setMargins(dpToPx(3), 0, dpToPx(3), 0);
             spacer.setLayoutParams(sp);
             row.addView(spacer);
@@ -5821,20 +5860,21 @@ public class FloatingService extends Service implements MouseController.MouseEve
         cardBg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
         card.setBackground(cardBg);
 
-        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(0, dpToPx(108), 1.0f);
+        // [CARD SMALLER] card 108 -> 84 dp, icon 84 -> 60 dp
+        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(0, dpToPx(84), 1.0f);
         cardParams.setMargins(dpToPx(3), 0, dpToPx(3), 0);
         card.setLayoutParams(cardParams);
 
         ImageView ivIcon = new ImageView(ui());
         ivIcon.setImageResource(iconResId);
         ivIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        ivIcon.setLayoutParams(new LinearLayout.LayoutParams(dpToPx(84), dpToPx(84)));
+        ivIcon.setLayoutParams(new LinearLayout.LayoutParams(dpToPx(60), dpToPx(60)));
         card.addView(ivIcon);
 
         TextView tvLabel = new TextView(ui());
         tvLabel.setText(title);
         tvLabel.setTextColor(Color.WHITE);
-        tvLabel.setTextSize(11f);
+        tvLabel.setTextSize(10f);
         tvLabel.setGravity(Gravity.CENTER);
         tvLabel.setPadding(0, dpToPx(3), 0, 0);
         card.addView(tvLabel);
@@ -7029,7 +7069,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             tvT.setPadding(0, 0, 0, dpToPx(6));
             card.addView(tvT);
 
-            android.widget.ScrollView sv = makeCappedScrollView(dpToPx(170));
+            // [WINDOW BIGGER] taller list (reserve 170 -> 110 dp) so less is cut off; the bottom bar is hidden while open
+            android.widget.ScrollView sv = makeCappedScrollView(dpToPx(110));
             LinearLayout body = new LinearLayout(ui());
             body.setOrientation(LinearLayout.VERTICAL);
             body.addView(createRecRow());
@@ -7057,14 +7098,15 @@ public class FloatingService extends Service implements MouseController.MouseEve
             card.addView(btnC);
 
             recParams = new WindowManager.LayoutParams(
-                    dpToPx(360), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+                    dpToPx(420), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT); // [WINDOW BIGGER] 360 -> 420 dp
             recParams.gravity = Gravity.CENTER;
 
             recView = card;
             windowManager.addView(recView, recParams);
             bringCursorToFront();
             updateEditModeUI();
+            syncButtonsVisibility(); // hides the bottom bar while this window is open
             // [REC] ask for the screen-capture permission NOW (the menu is open, the game is not being played),
             // not at the moment recording starts: that used to push the game aside and freeze it for seconds
             try {
@@ -7090,6 +7132,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         btnRecKey = null;
         btnReplayKey = null;
         java.util.Arrays.fill(btnReplaySecs, null);
+        syncButtonsVisibility(); // bring the bottom bar back
     }
 
     private void closeSubWindows() {
