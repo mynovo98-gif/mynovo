@@ -4534,7 +4534,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         WindowManager.LayoutParams bp = (WindowManager.LayoutParams) target.getLayoutParams();
         if (bp == null) { removeEditXyPad(); return; }
 
-        final int w = dpToPx(72), h = dpToPx(128), tuck = dpToPx(8); // tuck into the button's empty padding
+        final int w = dpToPx(56), h = dpToPx(90), tuck = dpToPx(8); // tuck into the button's empty padding
         int[] scr = realScreenSize();
         int leftX = bp.x - w + tuck;
         int rightX = bp.x + bp.width - tuck;
@@ -4571,11 +4571,21 @@ public class FloatingService extends Service implements MouseController.MouseEve
         LinearLayout box = new LinearLayout(ui());
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor("#DD161925"));
-        bg.setCornerRadius(dpToPx(10));
-        box.setBackground(bg);
-        box.addView(createSensColumn(target, axis, letter));
+        // no background panel: only the arrows and the number, in a compact size
+        LinearLayout col = (LinearLayout) createSensColumn(target, axis, letter);
+        for (int i = 0; i < col.getChildCount(); i++) {
+            TextView t = (TextView) col.getChildAt(i);
+            t.setShadowLayer(dpToPx(3), 0, 0, Color.BLACK); // readable on bright scenes
+            if (i == 1) { // the number
+                t.setTextSize(13f);
+                t.setPadding(0, dpToPx(2), 0, dpToPx(2));
+            } else { // up / down
+                t.setBackground(null);
+                t.setTextSize(15f);
+                t.setLayoutParams(new LinearLayout.LayoutParams(dpToPx(44), dpToPx(32)));
+            }
+        }
+        box.addView(col);
 
         WindowManager.LayoutParams p = new WindowManager.LayoutParams(w, h, overlayType(),
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
