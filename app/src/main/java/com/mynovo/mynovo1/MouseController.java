@@ -1278,7 +1278,7 @@ public class MouseController {
 
                     // กันเหวี่ยงแรงเกินจนพิกัดกระโดดไกลในเฟรมเดียว
                     final float MAX_FRAME_DELTA = 1500f;
-                    final float MAX_FRAME_DELTA_X = viewFlickAccel ? MAX_FRAME_DELTA : 1_000_000f;
+                    final float MAX_FRAME_DELTA_X = 1_000_000f;
 
                     // ตัวกรองสัญญาณเมาส์ (กรองก่อนเข้าสูตรความเร็วเดิม)
                     float inDx = sumDx, inDy = sumDy;
@@ -1296,7 +1296,7 @@ public class MouseController {
                     dy = slcOut[1];
 
                     // ระบบคงที่เท่านั้น: event แรกหลัง "ช่วงเงียบ" บีบให้เท่าเพดาน (ไม่ทิ้งทั้งก้อน)
-                    if (!viewFlickAccel && dtMsFull > POST_GAP_MS) {
+                    if (dtMsFull > POST_GAP_MS) {
                         float capPx = POST_GAP_MAX_V * Math.min(dtMsFull, POST_GAP_CAP_DT_MS);
                         dx = Math.max(-capPx, Math.min(capPx, dx));
                         // [แก้อาการหน่วงแกน Y] ไม่บีบ dy: แกน X ข้ามเพดานนี้อยู่แล้ว (ใช้ sumDx ดิบ) และต้นฉบับ
@@ -1304,7 +1304,7 @@ public class MouseController {
                     }
 
                     // ระบบคงที่เท่านั้น: เพดานความเร็วดิบ (ตอนนี้ปิดอยู่ = 0)
-                    if (!viewFlickAccel) {
+                    {
                         final float capDt = Math.max(CONST_CAP_DT_MIN_MS, Math.min(dtMsFull, CONST_CAP_DT_MAX_MS));
                         if (CONST_MAX_RAW_SPEED_X > 0f) {
                             final float capRawX = CONST_MAX_RAW_SPEED_X * capDt;
@@ -1316,21 +1316,18 @@ public class MouseController {
                         }
                     }
 
-                    // ระบบสบัดเมาส์: เฉพาะ "ระบบบิต" เท่านั้น
-                    if (viewFlickAccel) {
+                    // บิต: ตัวเร่งแกน X อย่างเดียว อย่างอื่นเหมือนโหมดคงที่
+                    float bitK = 1f;
+                    if (viewFlickAccel && bitGain > 0f) {
                         float dtMs = Math.max(1f, Math.min(32f, dtMsFull));
-
-                        // ความเร็วนิ้วเสมือนแกน X (px/ms) หลังคูณความไวแล้ว
                         float fvx = Math.abs(dx * gain * viewSensX) / dtMs;
-                        if (fvx > bitRef && bitGain > 0f) {
-                            // สบัดแรงเร่งเพิ่มเฉพาะแกน X (ไม่เกิน bitMax)
-                            float k = Math.min(bitMax, 1f + bitGain * (fvx / bitRef - 1f));
-                            dx *= k;
+                        if (fvx > bitRef) {
+                            bitK = Math.min(bitMax, 1f + bitGain * (fvx / bitRef - 1f));
                         }
                     }
 
-                    // ระบบคงที่ใช้โซนความเร็วคงที่เสมอ / ระบบบิตใช้โซนก็ต่อเมื่อเปิด VIEW_CONSTANT_ZONE
-                    final boolean useZone = VIEW_CONSTANT_ZONE || !viewFlickAccel;
+                    // ใช้โซนความเร็วคงที่เสมอ
+                    final boolean useZone = true;
 
                     // ขอให้ระบบส่ง event เมาส์มาทันที ไม่รอรวมตามเฟรม
                     requestUnbufferedForEvent(e);
@@ -1345,9 +1342,9 @@ public class MouseController {
                                         ? slcOut[0]
                                         : Math.max(-MAX_FRAME_DELTA_X, Math.min(MAX_FRAME_DELTA_X, sumDx)))
                                 : dx;
-                        final float mvX = (X_DIST_MODEL == 3 && X_USE_ORIG_SENS)
+                        final float mvX = ((X_DIST_MODEL == 3 && X_USE_ORIG_SENS)
                                 ? dxIn * xOrigSens
-                                : dx * gain * viewSensX * CONST_X_SPEED_SCALE;
+                                : dx * gain * viewSensX * CONST_X_SPEED_SCALE) * bitK;
 
                         // แกน Y: ชะลอเฉพาะตอนนิ้วเสมือนอยู่นอกจอ
                         if (Y_USE_ORIG_SENS && yOrigSens > 0f) {

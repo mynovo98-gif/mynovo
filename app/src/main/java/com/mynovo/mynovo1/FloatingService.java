@@ -5395,7 +5395,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 float[] fc = flickCfg(b);
                 mouseController.setViewFlickAccel(fc[0] > 0.5f);
                 mouseController.setLockMaxV(fc[1]);
-                mouseController.setBitParams(fc[2], fc[3], fc[4]);
+                mouseController.setBitParams(0.8f, fc[3], 4f);
                 mouseController.setStraightCorrectionXY(
                         fc[6] > 0.5f, fc[7], fc[8],
                         fc[9] > 0.5f, fc[10], fc[11]);
@@ -5683,12 +5683,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
         final LinearLayout bitGroup = new LinearLayout(ui());
         bitGroup.setOrientation(LinearLayout.VERTICAL);
 
-        addNumberRow(bitGroup, Lang.tr("Start accelerating above speed (px/ms)"), 0.05f, 20f, cfg[2],
-                v -> { cfg[2] = v; applyViewSettingsFromButton(); });
-        addNumberRow(bitGroup, Lang.tr("Acceleration strength (0 = no extra)"), 0f, 20f, cfg[3],
+        addNumberRow(bitGroup, "บิต", 0f, 20f, cfg[3],
                 v -> { if (!vipOk()) return; cfg[3] = v; applyViewSettingsFromButton(); });
-        addNumberRow(bitGroup, Lang.tr("Max acceleration (x)"), 1f, 50f, cfg[4],
-                v -> { cfg[4] = v; applyViewSettingsFromButton(); });
         layout.addView(bitGroup);
 
         final Runnable refresh = () -> {
@@ -5697,7 +5693,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             styleModeButton(btnConst, !bit);
             styleModeButton(btnBit, bit);
             bitGroup.setVisibility(bit ? View.VISIBLE : View.GONE);
-            constExtra.setVisibility(bit ? View.GONE : View.VISIBLE);
+            constExtra.setVisibility(View.VISIBLE);
         };
         // Constant: everyone can use it
         btnConst.setOnClickListener(v -> {
