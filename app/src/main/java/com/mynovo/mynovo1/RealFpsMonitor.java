@@ -20,7 +20,7 @@ public class RealFpsMonitor {
     }
 
     private static final String TAG = "RealFpsMonitor";
-    private static final long WINDOW_NS = 1_000_000_000L;   // หน้าต่างคำนวณ 1 วิ
+    private static final long WINDOW_NS = 500_000_000L;     // หน้าต่างคำนวณ 0.5 วิ (ตัวเลขตอบสนองไวขึ้น)
     private static final long STALE_NS = 1_500_000_000L;    // เฟรมล่าสุดเก่ากว่านี้ = เกมไม่ได้วาด
     private static final int MAX_CANDIDATES = 8;
 
@@ -35,10 +35,6 @@ public class RealFpsMonitor {
     // --- สำหรับวิธี SurfaceFlinger latency ---
     private String cachedLayerName = null;
     private long lastLayerLookup = 0;
-
-    // --- สำหรับ fallback gfxinfo ---
-    private long lastFrameCount = -1;
-    private long lastPollNanos = 0;
 
     // --- debug ---
     private String lastShellError = null;
@@ -64,8 +60,6 @@ public class RealFpsMonitor {
     public void start() {
         if (running) return;
         running = true;
-        lastFrameCount = -1;
-        lastPollNanos = 0;
         cachedLayerName = null;
         lastLayerLookup = 0;
         tsEnabled = false;
@@ -92,30 +86,17 @@ public class RealFpsMonitor {
             try {
                 // 1) วิธีแม่นสุด: SurfaceFlinger layer latency
                 FpsResult r = trySurfaceFlingerLatency();
-                if (r == null) r = tryTimeStats();
+                if (r == null) {
+                    r = tryTimeStats();
+                    sleepMs = 1000; // timestats หนักกว่า จึงอ่านห่างขึ้น
+                }
                 why = whyLat + "|" + whyTs;
                 if (r != null) {
                     postFps(r.fps, "surface");
                 } else {
-                    // 2) fallback: ตัวนับสะสมจาก gfxinfo
-                    long count = queryGfxFrameCount();
-                    long now = System.nanoTime();
-                    if (count >= 0) {
-                        if (lastFrameCount >= 0 && count >= lastFrameCount && lastPollNanos != 0) {
-                            double elapsedSec = (now - lastPollNanos) / 1_000_000_000.0;
-                            if (elapsedSec > 0.2) {
-                                int fps = (int) Math.round((count - lastFrameCount) / elapsedSec);
-                                postFps(fps, "gfxinfo:" + why);
-                            }
-                        }
-                        lastFrameCount = count;
-                        lastPollNanos = now;
-                    } else {
-                        // 3) ทั้งสองวิธีใช้ไม่ได้
-                        logOnce("none: pkg=" + pkg + " layer=" + cachedLayerName
-                                + " shellError=" + lastShellError);
-                        postFps(-1, "none:" + why);
-                    }
+                    logOnce("none: pkg=" + pkg + " layer=" + cachedLayerName
+                            + " shellError=" + lastShellError + " why=" + why);
+                    postFps(-1, "none:" + why);
                 }
                 Thread.sleep(sleepMs);
             } catch (InterruptedException e) {
@@ -123,6 +104,12 @@ public class RealFpsMonitor {
             } catch (Exception e) {
                 try { Thread.sleep(1000); } catch (InterruptedException ignored) { break; }
             }
+        }
+        // ปิด timestats ตอนเลิกวัด ไม่ให้ระบบเก็บสถิติค้างไว้
+        if (tsEnabled) {
+            Thread.interrupted();
+            runShell("dumpsys SurfaceFlinger --timestats -disable -clear");
+            tsEnabled = false;
         }
     }
 
@@ -160,7 +147,7 @@ public class RealFpsMonitor {
 
             long uptime = SystemClock.uptimeMillis();
             if (uptime < latencyDisabledUntil) return null;
-            if (cachedLayerName == null || uptime - lastLayerLookup > 5000) {
+            if (cachedLayerName == null || uptime - lastLayerLookup > 15000) {
                 String picked = pickBestLayer();
                 lastLayerLookup = uptime;
                 if (picked != null && !picked.equals(cachedLayerName)) {
@@ -182,8 +169,8 @@ public class RealFpsMonitor {
             whyLat = "ok";
             FpsResult r = computeFps(ts);
             if (r.fps == 0) {
-                // เกมไม่ได้วาด หรือ layer นี้ไม่ใช่ตัวหลัก -> ให้หาใหม่รอบหน้าเผื่อเจอตัวที่ถูก
-                lastLayerLookup = 0;
+                // เกมไม่ได้วาด หรือ layer นี้ไม่ใช่ตัวหลัก -> หาใหม่ในอีกราว 3 วิ (ไม่สแกนถี่ทุกรอบ)
+                lastLayerLookup = Math.min(lastLayerLookup, uptime - 12000);
             }
             return r;
         } catch (Throwable t) {
@@ -404,19 +391,6 @@ public class RealFpsMonitor {
                 || t.startsWith("Task=");
     }
 
-    // ===== วิธีที่ 2: gfxinfo total frames (fallback) =====
-    private long queryGfxFrameCount() {
-        String out = runShell("dumpsys gfxinfo " + pkg);
-        if (out == null) return -1;
-        java.util.regex.Pattern pat =
-                java.util.regex.Pattern.compile("Total frames rendered:\\s*(\\d+)");
-        for (String line : out.split("\n")) {
-            java.util.regex.Matcher m = pat.matcher(line);
-            if (m.find()) return Long.parseLong(m.group(1));
-        }
-        return -1;
-    }
-
     private String runShell(String cmd) {
         try {
             if (!Shizuku.pingBinder()) {
@@ -437,6 +411,7 @@ public class RealFpsMonitor {
             while ((l = r.readLine()) != null) sb.append(l).append('\n');
             try { r.close(); } catch (Exception ignored) {}
             try { p.waitFor(); } catch (Exception ignored) {}
+            try { p.destroy(); } catch (Exception ignored) {}
             lastShellError = null;
             return sb.toString();
         } catch (Throwable t) {

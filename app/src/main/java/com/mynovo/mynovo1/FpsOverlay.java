@@ -41,24 +41,24 @@ public class FpsOverlay {
         if (showing || wm == null) return;
         try {
             tv = new TextView(ctx);
-            tv.setText("FPS --");
+            tv.setText("--\nFPS");
+            tv.setGravity(Gravity.CENTER);
             tv.setTextColor(Color.WHITE);
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
             tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
             tv.setIncludeFontPadding(false);
-            tv.setPadding(dp(8), dp(4), dp(8), dp(4));
+            tv.setPadding(0, 0, 0, 0);
 
             GradientDrawable bg = new GradientDrawable();
             // พื้นดำเข้มเกือบทึบ (เดิม 0xCC000000) ปรับความเข้มได้ที่ตัวเลข FF ด้านหน้า
             bg.setColor(0xF2050507);
-            // มุมโค้งเฉพาะมุมขวาบน เพราะมุมซ้ายล่างชิดขอบจอ
-            float r = dp(6);
-            bg.setCornerRadii(new float[]{0f, 0f, r, r, 0f, 0f, 0f, 0f});
+            // กล่องสี่เหลี่ยมมุมฉาก มีเส้นขอบบาง ๆ
+            bg.setStroke(dp(1), 0x99FFFFFF);
             tv.setBackground(bg);
 
             lp = new WindowManager.LayoutParams(
-                    WindowManager.LayoutParams.WRAP_CONTENT,
-                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    dp(44),
+                    dp(44),
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                             ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                             : WindowManager.LayoutParams.TYPE_PHONE,
@@ -106,15 +106,8 @@ public class FpsOverlay {
     // เรียกจากเธรดหลักเท่านั้น (RealFpsMonitor ส่งผ่าน handler ของ service อยู่แล้ว)
     public void updateValue(int fps, String source) {
         if (tv == null) return;
-        if ("surface".equals(source) && fps >= 0) {
-            tv.setText("FPS " + fps);
-            return;
-        }
-        // [DEBUG ชั่วคราว] แสดงสาเหตุที่วัดไม่ได้ เพื่อหาว่าติดตรงไหน (ลบออกได้เมื่อวัดได้แล้ว)
-        String s = source == null ? "" : source;
-        int c = s.indexOf(':');
-        String reason = c >= 0 ? s.substring(c + 1) : "";
-        if (s.startsWith("gfxinfo")) tv.setText("FPS -- gfx" + fps + " " + reason);
-        else tv.setText("FPS -- " + reason);
+        String text = ("surface".equals(source) && fps >= 0 ? String.valueOf(fps) : "--") + "\nFPS";
+        // เปลี่ยนข้อความเฉพาะตอนค่าเปลี่ยน จะได้ไม่วาดใหม่โดยไม่จำเป็น
+        if (!text.contentEquals(tv.getText())) tv.setText(text);
     }
 }
