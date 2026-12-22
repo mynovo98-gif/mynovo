@@ -82,6 +82,13 @@ public class DPadController {
      */
     private static final boolean FINISH_RAMP_ON_RELEASE = true;
 
+    /**
+     * [GRACE] หน่วงก่อนยกนิ้วจริงหลังปล่อยปุ่มทิศทั้งหมด (ms) เผื่อเปลี่ยนทิศ เช่น ปล่อย W แล้วกด A ห่างกันไม่กี่ ms
+     * ถ้ามีทิศใหม่เข้ามาทันเวลา นิ้วเดิมจะไหลไปทิศใหม่เลย ไม่ยกนิ้ว/แตะใหม่ที่กลางวง (ตัวการเดินสะดุดตอนเปลี่ยนทิศ)
+     * แลกกับหยุดเดินช้าลงเท่าค่านี้ ตั้ง 0 = เหมือนเดิม  ลอง 20-50
+     */
+    private static final long RELEASE_GRACE_MS = 30L;
+
 
     // =====================================================================
 
@@ -360,6 +367,10 @@ public class DPadController {
         // ค้างให้ครบเวลาขั้นต่ำก่อนปล่อย
         long wait = minHoldMs - (SystemClock.uptimeMillis() - downTime);
         if (wait > 0 && !sleepUnlessCancelled(wait, gen)) return;
+        if (cancelled(gen)) return;
+
+        // [GRACE] รอเผื่อมีทิศใหม่เข้ามา (ถ้ามี งานปล่อยนี้ถูกยกเลิก นิ้วไม่หลุด)
+        if (RELEASE_GRACE_MS > 0 && !sleepUnlessCancelled(RELEASE_GRACE_MS, gen)) return;
         if (cancelled(gen)) return;
 
         up();
