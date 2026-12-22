@@ -5838,7 +5838,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         row.addView(createSingleMenuCard(text1, iconRes1, l1));
         if (text2 == null) {
             View spacer = new View(ui());
-            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, dpToPx(84), 1.0f);
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, dpToPx(66), 1.0f);
             sp.setMargins(dpToPx(3), 0, dpToPx(3), 0);
             spacer.setLayoutParams(sp);
             row.addView(spacer);
@@ -5860,15 +5860,19 @@ public class FloatingService extends Service implements MouseController.MouseEve
         cardBg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
         card.setBackground(cardBg);
 
-        // [CARD SMALLER] card 108 -> 84 dp, icon 84 -> 60 dp
-        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(0, dpToPx(84), 1.0f);
+        // [CARD SMALLER, ICON BIGGER] the frame is 66 dp tall (was 84) but the icon is drawn at 88 dp (was 60).
+        // The icon files have a lot of transparent border, so negative top/bottom margins let the visible tile grow
+        // while the card (and the space the icon takes in the layout) shrinks.
+        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(0, dpToPx(66), 1.0f);
         cardParams.setMargins(dpToPx(3), 0, dpToPx(3), 0);
         card.setLayoutParams(cardParams);
 
         ImageView ivIcon = new ImageView(ui());
         ivIcon.setImageResource(iconResId);
         ivIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        ivIcon.setLayoutParams(new LinearLayout.LayoutParams(dpToPx(60), dpToPx(60)));
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dpToPx(88), dpToPx(88));
+        iconLp.setMargins(0, -dpToPx(26), 0, -dpToPx(26));
+        ivIcon.setLayoutParams(iconLp);
         card.addView(ivIcon);
 
         TextView tvLabel = new TextView(ui());
