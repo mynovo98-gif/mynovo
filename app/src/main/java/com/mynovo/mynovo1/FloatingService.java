@@ -201,7 +201,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     // [ENTRY DELAY] wait a moment after entering the game before grabbing keyboard/mouse input,
     // otherwise the game loses focus while starting and the screen stays black
-    private static final long ENTRY_DELAY_MS = 2500;
+    private static final long ENTRY_DELAY_MS = 600;
     private long kbGrabNotBefore = 0;
 
     private volatile boolean isTargetInForeground = true;
@@ -221,8 +221,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // [NO-BLINK] debounce for the foreground detection (checked every 250 ms): a single odd sample (UsageStats vs Shizuku
     // disagree while the game is still starting) must not hide/show every button window. Needs N samples in a row.
     private int fgFlipCount = 0;
-    private static final int FG_ENTER_SAMPLES = 2; // ~0.5 s
-    private static final int FG_LEAVE_SAMPLES = 4; // ~1 s
+    private static final int FG_ENTER_SAMPLES = 1; // next check (~0.25 s)
+    private static final int FG_LEAVE_SAMPLES = 3; // ~0.75 s
 
     private List<View> mappingButtons = new ArrayList<>();
     private Map<View, Integer> buttonKeyMap = new HashMap<>();
@@ -911,6 +911,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 dpadKeyIds[i] = cp.getInt("dpad_key_" + i, dpadKeyIds[i]);
             }
             toggleBtnsKeyId = cp.getInt("toggle_btns_key", -1);
+            buttonsHidden = getSharedPreferences("MynovoCore", MODE_PRIVATE).getBoolean("buttons_hidden", false); // [HIDE REMEMBER]
             lastExtDisplayId = cp.getInt("last_ext_display", -1);
             kbGrabEnabled = cp.getBoolean("kb_grab_enabled", true); // [KB]
             fpsTargetHz = cp.getInt("fps_target_hz", 0);
@@ -1039,10 +1040,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         // [FPS] create the FPS overlay and restore the previously saved on/off state
         try {
+            if (fpsOverlay != null) fpsOverlay.hide(); // [FPS SYNC]
             fpsOverlay = new FpsOverlay(displayContext, windowManager);
             boolean wantFps = getSharedPreferences("MynovoCore", MODE_PRIVATE)
                     .getBoolean("fps_overlay_enabled", false);
             if (wantFps) startFpsFeature();
+            refreshFpsToggleButton(); // [FPS SYNC]
         } catch (Throwable t) {
             Log.e("OVERLAY", "FPS overlay init failed", t);
         }
@@ -2301,6 +2304,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         logoHiddenByUser = true;
         applyLogoHidden(true);
         buttonsHidden = true;
+        saveButtonsHidden();
         applyButtonsHiddenState();
     }
 
@@ -2317,6 +2321,34 @@ public class FloatingService extends Service implements MouseController.MouseEve
         syncButtonsVisibility();
     }
 
+    // [HIDE REMEMBER] stays hidden across games / restarts until the hotkey is pressed again
+    private void saveButtonsHidden() {
+        getSharedPreferences("MynovoCore", MODE_PRIVATE).edit()
+                .putBoolean("buttons_hidden", buttonsHidden).apply();
+    }
+
+    // [BAR HIDE] the top menu bar is hidden while a window is open. Alpha + not touchable (not GONE),
+    // because this window also receives the key presses while a button waits for a key.
+    private boolean menuBarHidden() {
+        return (buttonSettingsView != null && buttonSettingsView.getParent() != null)
+                || (recView != null && recView.getParent() != null)
+                || restSetView != null || crosshairSetView != null
+                || gifChooseView != null || ratioPageView != null;
+    }
+
+    private void syncMenuBar() {
+        if (destroyed || menuView == null || menuParams == null || menuView.getParent() == null) return;
+        boolean hide = menuBarHidden();
+        boolean hidden = (menuParams.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0;
+        menuView.setAlpha(hide ? 0f : 1f);
+        if (hide == hidden) return;
+        if (hide) menuParams.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        else menuParams.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        try {
+            windowManager.updateViewLayout(menuView, menuParams);
+        } catch (Exception ignored) {}
+    }
+
     private void toggleButtonsHidden() {
         if (destroyed || isEditModeActive() || !isTargetInForeground) return;
         // [LOGO HIDE] the hotkey also brings back a logo that was hidden by holding it.
@@ -2327,6 +2359,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (!buttonsHidden) return;
         }
         buttonsHidden = !buttonsHidden;
+        saveButtonsHidden();
         applyButtonsHiddenState();
     }
 
@@ -2369,6 +2402,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         } catch (Exception ignored) {}
         if (id == -1) {
             buttonsHidden = false;
+            saveButtonsHidden();
             applyButtonsHiddenState();
         }
         refreshToggleKeyButton();
@@ -2593,7 +2627,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private void refreshFpsToggleButton() {
-        if (btnFpsToggleRef != null) btnFpsToggleRef.setText(fpsToggleButtonText());
+        if (btnFpsToggleRef == null) return;
+        btnFpsToggleRef.setText(fpsToggleButtonText());
+        styleModeButton(btnFpsToggleRef, fpsOverlay != null && fpsOverlay.isShowing());
     }
 
     private void onFpsToggleButtonClick() {
@@ -3381,6 +3417,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         applyButtonsHiddenState();
         syncEditXyPad(); // [EDIT XY PAD]
+        syncMenuBar(); // [BAR HIDE]
     }
 
     private void setTypingMode(boolean typing) {
@@ -4629,6 +4666,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             rowLayout.addView(createMenuImageButton(getDrawableId("btn_config", R.drawable.btn_b), v -> {
                 if (isWaitingForKey) cancelKeyWait();
                 menuView.setVisibility(View.GONE);
+                refreshFpsToggleButton(); // [FPS SYNC]
                 iconSettingsView.setVisibility(View.VISIBLE);
                 if (floatingView != null) floatingView.setVisibility(View.GONE);
                 updateEditModeUI();
@@ -4880,7 +4918,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             else if (isViewTouched(ratioPageView, x, y)) targetUiView = ratioPageView; // [16:9 PAGE]
             else if (isViewTouched(recView, x, y)) targetUiView = recView; // [REC] window
             else if (isViewTouched(replayBarView, x, y)) targetUiView = replayBarView; // [REC] bottom bar
-            else if (isViewTouched(menuView, x, y)) targetUiView = menuView;
+            else if (!menuBarHidden() && isViewTouched(menuView, x, y)) targetUiView = menuView;
             else if (isViewTouched(addMenuView, x, y)) targetUiView = addMenuView;
             else if (isViewTouched(iconSettingsView, x, y)) targetUiView = iconSettingsView;
             else if (isViewTouched(cloudView, x, y)) targetUiView = cloudView;
@@ -6831,6 +6869,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             btnFpsToggleRefLp.setMargins(0, dpToPx(3), 0, dpToPx(3));
             btnFpsToggleRef.setLayoutParams(btnFpsToggleRefLp);
             layout.addView(btnFpsToggleRef);
+            refreshFpsToggleButton(); // [FPS SYNC]
 
             // [FAKE FPS] ตัวเลขจำลองในกล่อง FPS
             final Button btnFake = createSubMenuOption(fakeFpsText(), "#2E3447", null);
@@ -7756,6 +7795,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         btnReplayKey = null;
         java.util.Arrays.fill(btnReplaySecs, null);
         syncButtonsVisibility(); // bring the bottom bar back
+        syncMenuBar(); // [BAR HIDE]
     }
 
     private void closeSubWindows() {
@@ -8511,32 +8551,22 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (!targetPackage.isEmpty()) {
                     if (targetPackage.equals(currentApp)) {
                         targetSeen = true;
-                        ownAppCount = 0;
                         awaySince = 0;
+                        if (suspended) {
+                            suspended = false;
+                            resumeSystemSettings();
+                        }
+                    } else if (isKnownGame(currentApp)) {
+                        final String game = currentApp; // [KNOWN GAMES] another remembered game came to the front
+                        handler.post(() -> switchGame(game));
                     } else if (pickerOpen) {
-                        // the file picker is open, do not assume the game was left and shut down
                         awaySince = 0;
-                        ownAppCount = 0;
-                    } else if (targetSeen) {
+                    } else if (targetSeen && !suspended) {
                         long nowMs = android.os.SystemClock.uptimeMillis();
                         if (awaySince == 0) awaySince = nowMs;
-                        boolean inOwnApp = getPackageName().equals(currentApp);
-                        ownAppCount = inOwnApp ? ownAppCount + 1 : 0;
-                        boolean stopNow = false;
-                        if (inOwnApp && ownAppCount >= 2) {
-                            stopNow = true;
-                        } else if (!inOwnApp && nowMs - awaySince >= AWAY_STOP_MS) {
-                            killOnDestroy = true;
-                            stopNow = true;
-                        }
-                        if (stopNow) {
-                            isChecking = false;
-                            handler.post(() -> {
-                                if (destroyed) return;
-                                Toast.makeText(FloatingService.this, "ปิดเพราะตรวจว่าออกจากเกม", Toast.LENGTH_LONG).show();
-                                stopSelf();
-                            });
-                            return;
+                        if (nowMs - awaySince >= AWAY_STOP_MS) {
+                            suspended = true; // the service stays alive, only the system settings are put back
+                            suspendSystemSettings();
                         }
                     }
                 }
@@ -8554,9 +8584,62 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     fgFlipCount = 0;
                 }
             } catch (Exception e) {}
-            if (isChecking && !destroyed && monitorHandler != null) monitorHandler.postDelayed(this, 250);
+            if (isChecking && !destroyed && monitorHandler != null) monitorHandler.postDelayed(this, suspended ? 500 : 250);
         }
     };
+
+    // ===== [KNOWN GAMES] =====
+    private volatile boolean suspended = false;
+    private int[] resumeSize = null; // {long, short, portrait} of the screen size to put back
+
+    // the games added in the app (same list MainActivity saves)
+    private boolean isKnownGame(String pkg) {
+        return getSharedPreferences("MynovoPrefs", MODE_PRIVATE)
+                .getStringSet("savedPackagesSet", new java.util.HashSet<String>()).contains(pkg);
+    }
+
+    private void switchGame(String pkg) {
+        if (destroyed || batchLoading || pkg.equals(targetPackage)) return;
+        savePresetToCloud(); // the old game's buttons
+        targetPackage = pkg;
+        targetSeen = true;
+        loadPresetFromCloud();
+        if (realFpsMonitor != null) { realFpsMonitor.stop(); realFpsMonitor = null; }
+        if (isTargetInForeground && fpsWanted()) startFpsFeature();
+    }
+
+    private boolean fpsWanted() {
+        return getSharedPreferences("MynovoCore", MODE_PRIVATE).getBoolean("fps_overlay_enabled", false);
+    }
+
+    private void suspendSystemSettings() {
+        new Thread(() -> {
+            synchronized (this) {
+                resumeSize = null;
+                if (ratio169On()) {
+                    String out = runShizukuShell("wm size");
+                    java.util.regex.Matcher m = out == null ? null : java.util.regex.Pattern
+                            .compile("Override size: (\\d+)x(\\d+)").matcher(out);
+                    if (m != null && m.find()) {
+                        int w = Integer.parseInt(m.group(1)), h = Integer.parseInt(m.group(2));
+                        resumeSize = new int[] { Math.max(w, h), Math.min(w, h), w < h ? 1 : 0 };
+                    }
+                    setRatio169(false);
+                }
+                restoreRefreshRate();
+            }
+        }).start();
+    }
+
+    private void resumeSystemSettings() {
+        new Thread(() -> {
+            synchronized (this) {
+                if (resumeSize != null) setScreenSize(resumeSize[0], resumeSize[1], resumeSize[2] == 1);
+                resumeSize = null;
+            }
+            if (fpsTargetHz > 0) applyRefreshRate(fpsTargetHz);
+        }).start();
+    }
 
     private void applyForegroundChange(boolean nowForeground) {
         releaseAllTapHolds();
@@ -8578,6 +8661,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
         refreshCrosshair(); // [AIM] โชว์เฉพาะตอนอยู่ในเกม
 
         if (nowForeground) {
+            applyLogoHidden(logoHiddenByUser); // [KNOWN GAMES]
+            if (fpsWanted() && fpsOverlay != null && !fpsOverlay.isShowing()) startFpsFeature();
             if (!isEditModeActive() && floatingView.getVisibility() != View.VISIBLE) {
                 floatingView.setVisibility(View.VISIBLE);
             }
@@ -8620,9 +8705,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
             updateEditModeUI();
             // hide all buttons in one pass (isTargetInForeground is already false -> GONE)
             syncButtonsVisibility();
-            // [logo fix] do NOT hide the logo here: if the game is only momentarily detected as "not in front"
-            // the logo used to disappear and only came back after opening another window.
-            // The service stops itself when the game is really closed.
+            // [KNOWN GAMES] the service stays alive outside the game, so hide the logo and FPS box too.
+            // Alpha only (not GONE): the window stays attached and comes straight back.
+            applyLogoHidden(true);
+            if (realFpsMonitor != null) { realFpsMonitor.stop(); realFpsMonitor = null; }
+            if (fpsOverlay != null) fpsOverlay.hide(); // the saved on/off choice is kept
         }
     }
 
@@ -8768,7 +8855,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 && targetPackage.equals(usage)
                 && now - usageChangedAt > 3000
                 && displayConfirmed;
-        long shizukuInterval = stableOnTarget ? 10000 : 1000; // dumpsys is heavy, run it rarely in game
+        long shizukuInterval = stableOnTarget ? 10000 : suspended ? 5000 : 1000; // dumpsys is heavy, run it rarely in game
 
         if (!shizukuBusy && now - lastShizukuCheck >= shizukuInterval) {
             lastShizukuCheck = now;
