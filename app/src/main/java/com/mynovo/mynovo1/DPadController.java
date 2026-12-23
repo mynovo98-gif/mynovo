@@ -65,8 +65,11 @@ public class DPadController {
     private static final long[] SPEED_GAP    = {24, 22, 20, 20, 14, 12, 10, 8,  6,  4};
     private static final long[] SPEED_HOLD   = {25, 25, 25, 25, 20, 18, 16, 14, 12, 10};
 
+    /** [RE-PRESS] minimum time between lifting and touching again (ms) */
+    private static final long MIN_REPRESS_GAP_MS = 10L;
+
     /** หน่วงหลังแตะลง ก่อนเริ่มลากสเต็ปแรก (ms) */
-    private static final long FIRST_MOVE_DELAY_MS = 0L;
+    private static final long FIRST_MOVE_DELAY_MS = 10L;
 
     // ---------------- ระบบสุ่มค่า: ถูกเอาออกแล้ว ----------------
     // จุดแตะ / จุดระหว่างทาง / รัศมี / มุม ใช้ค่าตรงเป๊ะทุกครั้ง
@@ -131,6 +134,11 @@ public class DPadController {
 
     private volatile boolean rampRunning = false;
 
+    // [DIAGONAL RELEASE] letting go of W and D a few ms apart must not turn into a single direction at the end
+    private static final long DIAGONAL_RELEASE_MS = 30L;
+    private volatile boolean trimPending = false;
+    private int lastDx = 0, lastDy = 0; // guarded by this
+
     /**
      * พารามิเตอร์ handler คงไว้ให้ลายเซ็นเดิม (ไม่ต้องแก้ FloatingService)
      * ตอนนี้ไม่ได้ใช้แล้ว เพราะจับเวลาด้วย worker thread แทน
@@ -188,6 +196,7 @@ public class DPadController {
         final boolean active;
         final boolean visualChanged;
         final int dx, dy;
+        final boolean trim; // one key of a diagonal was just released
 
         synchronized (this) {
             boolean wasW = isW, wasA = isA, wasS = isS, wasD = isD;
@@ -215,6 +224,9 @@ public class DPadController {
 
             dx = h;
             dy = v;
+            trim = !isDown && lastDx != 0 && lastDy != 0 && (dx == 0 || dy == 0);
+            lastDx = dx;
+            lastDy = dy;
 
             visualChanged = (active != visualActive);
             visualActive = active;
@@ -228,7 +240,7 @@ public class DPadController {
 
         if (active) {
             int[] cr = getCenterAndRadius();
-            submitMove(cr[0], cr[1], cr[2], dx, dy);
+            submitMove(cr[0], cr[1], cr[2], dx, dy, trim ? DIAGONAL_RELEASE_MS : 0L);
         } else {
             submitRelease();
         }
@@ -239,6 +251,7 @@ public class DPadController {
         synchronized (this) {
             isW = isA = isS = isD = false;
             lastH = lastV = 0;
+            lastDx = lastDy = 0;
             if (visualActive) {
                 visualActive = false;
                 postVisual(false);
@@ -261,15 +274,24 @@ public class DPadController {
     //  ส่งคำสั่งเข้า worker
     // =====================================================================
 
-    private void submitMove(final int cx, final int cy, final int r, final int dx, final int dy) {
+    private void submitMove(final int cx, final int cy, final int r, final int dx, final int dy,
+                            final long delayMs) {
         final int gen = generation.incrementAndGet();
+        trimPending = delayMs > 0;
         wake();
-        submit(() -> runMove(gen, cx, cy, r, dx, dy));
+        submit(() -> {
+            if (delayMs > 0) {
+                // wait: if the other key is released too, this turn is cancelled
+                if (!sleepUnlessCancelled(delayMs, gen)) return;
+                trimPending = false;
+            }
+            runMove(gen, cx, cy, r, dx, dy);
+        });
     }
 
     private void submitRelease() {
         final int gen;
-        if (FINISH_RAMP_ON_RELEASE && rampRunning) {
+        if (FINISH_RAMP_ON_RELEASE && rampRunning && !trimPending) {
             // ปล่อยให้ลากจนสุดก่อน ไม่ยกเลิกงานที่กำลังวิ่ง
             gen = generation.get();
         } else {
@@ -304,10 +326,11 @@ public class DPadController {
         if (touching && execValid && dx == execDx && dy == execDy) return;
 
         execValid = false;
+        final boolean turning = touching; // finger already down = changing direction
 
         if (!touching) {
             // ห่างจากการปล่อยครั้งก่อนให้พอ (delayResponseTime ของซอต)
-            long wait = repressGapMs - (SystemClock.uptimeMillis() - lastUpTime);
+            long wait = Math.max(MIN_REPRESS_GAP_MS, repressGapMs) - (SystemClock.uptimeMillis() - lastUpTime);
             if (wait > 0 && !sleepUnlessCancelled(wait, gen)) return;
             if (cancelled(gen)) return;
 
@@ -321,8 +344,6 @@ public class DPadController {
             curX = sx;
             curY = sy;
             downTime = SystemClock.uptimeMillis();
-
-            if (FIRST_MOVE_DELAY_MS > 0 && !sleepUnlessCancelled(FIRST_MOVE_DELAY_MS, gen)) return;
         }
 
         // ปลายทาง: มุมจากทิศที่กด (0° = ขึ้น, ตามเข็มนาฬิกา) + สุ่มมุม/รัศมีเล็กน้อย
@@ -337,10 +358,14 @@ public class DPadController {
 
         // ลากจาก "ตำแหน่งนิ้วตอนนี้" ไปปลายทาง เป็นสเต็ปๆ
         final float sx = curX, sy = curY;
-        final int steps = rampSteps;
+        // [DIRECT TURN] sliding from one edge to another passes through other directions, so jump straight there
+        final int steps = turning ? 1 : rampSteps;
         final long interval = rampIntervalMs;
         rampRunning = true;
         try {
+            // [RE-PRESS] counted from touch down, so a very quick tap still moves before it is released
+            long settle = FIRST_MOVE_DELAY_MS - (SystemClock.uptimeMillis() - downTime);
+            if (settle > 0 && !sleepUnlessCancelled(settle, gen)) return;
             for (int i = 1; i <= steps; i++) {
                 if (cancelled(gen) || host.isDestroyed()) return;
 
