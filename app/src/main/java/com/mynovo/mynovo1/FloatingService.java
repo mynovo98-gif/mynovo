@@ -75,6 +75,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private Runnable cancelToggleKeyRunnable = null;
     private Button btnToggleKeyRef = null;
 
+    // [MENU KEY] คีย์ลัดเปิด/ปิดหน้าตั้งค่า (-1 = ยังไม่ตั้ง) ใช้ระบบรอปุ่มร่วมกับคีย์ซ่อนปุ่ม
+    private volatile int menuKeyId = -1;
+    private boolean toggleWaitIsMenu = false;
+    private Button btnMenuKeyRef = null;
+    private volatile boolean escBackOn = false; // [ESC BACK] เปิด = ESC ทำงานเป็นปุ่มย้อนกลับ
+
     // [TOGGLE KEY HOLD] short press on the hotkey = toggle buttons hidden/shown (as before);
     // holding the hotkey for 0.5 s = hide the logo AND all buttons together (same hold duration as the logo's own long-press).
     private boolean toggleKeyLongPressFired = false;
@@ -113,6 +119,19 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private Button btnRecoilToggle = null;
     private Button btnRecoilDown = null;
     private Button btnRecoilUp = null;
+    private SeekBar recoilBarRef = null;
+    private TextView recoilValueRef = null;
+    // [RECOIL OVERLAY]
+    private TextView recoilChip = null;
+    private LinearLayout recoilPanel = null;
+    private WindowManager recoilWm = null;
+    private final Runnable recoilOverlayTick = new Runnable() {
+        @Override public void run() {
+            if (destroyed) { removeRecoilOverlay(); return; }
+            updateRecoilOverlay();
+            handler.postDelayed(this, 500);
+        }
+    };
     private volatile boolean recoilRunning = false;
 
     private volatile int lastExtDisplayId = -1;
@@ -954,6 +973,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 dpadKeyIds[i] = cp.getInt("dpad_key_" + i, dpadKeyIds[i]);
             }
             toggleBtnsKeyId = cp.getInt("toggle_btns_key", -1);
+            menuKeyId = cp.getInt("menu_key", -1); // [MENU KEY]
+            escBackOn = cp.getBoolean("esc_back", false); // [ESC BACK]
             buttonsHidden = getSharedPreferences("MynovoCore", MODE_PRIVATE).getBoolean("buttons_hidden", false); // [HIDE REMEMBER]
             lastExtDisplayId = cp.getInt("last_ext_display", -1);
             kbGrabEnabled = cp.getBoolean("kb_grab_enabled", true); // [KB]
@@ -999,6 +1020,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (mouseController != null) { mouseController.destroy(); mouseController = null; }
         } catch (Throwable ignored) { mouseController = null; }
         try {
+            removeRecoilOverlay();
             if (fpsOverlay != null) { fpsOverlay.hide(); fpsOverlay = null; }
         } catch (Throwable ignored) { fpsOverlay = null; }
     }
@@ -2446,19 +2468,59 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // ===== Hotkey to show/hide all buttons =====
 
     private String toggleKeyButtonText() {
-        if (isWaitingToggleKey) return Lang.tr("Press a hotkey... (BACK = cancel)");
+        if (isWaitingToggleKey && !toggleWaitIsMenu) return Lang.tr("Press a hotkey... (BACK = cancel)");
         return Lang.tr("Hotkey: ") + (toggleBtnsKeyId == -1
                 ? Lang.tr("not set (tap to choose)") : labelOfId(toggleBtnsKeyId));
     }
 
     private void refreshToggleKeyButton() {
         if (btnToggleKeyRef != null) btnToggleKeyRef.setText(toggleKeyButtonText());
+        if (btnMenuKeyRef != null) btnMenuKeyRef.setText(menuKeyButtonText());
+    }
+
+    // ===== [MENU KEY] =====
+    private String menuKeyButtonText() {
+        if (isWaitingToggleKey && toggleWaitIsMenu) return Lang.tr("Press a hotkey... (BACK = cancel)");
+        return Lang.tr("Hotkey: ") + (menuKeyId == -1
+                ? Lang.tr("not set (tap to choose)") : labelOfId(menuKeyId));
+    }
+
+    private void startMenuKeyWait() {
+        startToggleKeyWait();
+        toggleWaitIsMenu = true;
+        refreshToggleKeyButton();
+    }
+
+    private void setMenuKey(int id) {
+        menuKeyId = id;
+        getSharedPreferences("MynovoCore", MODE_PRIVATE).edit().putInt("menu_key", id).apply();
+        refreshToggleKeyButton();
+    }
+
+    private void openSettingsByKey() {
+        if (destroyed || menuView == null || iconSettingsView == null) return;
+        if (isEditModeActive()) { // กดซ้ำ = ปิดเมนูกลับเข้าเกม
+            closeSubWindows();
+            menuView.setVisibility(View.GONE);
+            if (floatingView != null) floatingView.setVisibility(View.VISIBLE);
+        } else {
+            releaseAllTapHolds();
+            if (dPadController != null) dPadController.release();
+            stopAllRapidTaps();
+            isMenuShown = true;
+            menuView.setVisibility(View.GONE);
+            refreshFpsToggleButton();
+            iconSettingsView.setVisibility(View.VISIBLE);
+            if (floatingView != null) floatingView.setVisibility(View.GONE);
+        }
+        updateEditModeUI();
     }
 
     private void startToggleKeyWait() {
         if (isWaitingForKey) cancelKeyWait();
         if (dpadWaitSlot >= 0) cancelDpadWait();
         isWaitingToggleKey = true;
+        toggleWaitIsMenu = false;
         refreshToggleKeyButton();
         syncKeyListening(); // [GAME PAUSE FIX] take window focus only while waiting for a key press
         if (cancelToggleKeyRunnable != null) handler.removeCallbacks(cancelToggleKeyRunnable);
@@ -2470,6 +2532,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (cancelToggleKeyRunnable != null) handler.removeCallbacks(cancelToggleKeyRunnable);
         cancelToggleKeyRunnable = null;
         isWaitingToggleKey = false;
+        toggleWaitIsMenu = false;
         refreshToggleKeyButton();
         syncKeyListening();
     }
@@ -2505,7 +2568,20 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 return;
             }
         }
+        final boolean forMenu = toggleWaitIsMenu;
+        int otherKey = forMenu ? toggleBtnsKeyId : menuKeyId;
+        if ((otherKey != -1 && keyMatches(otherKey, e))
+                || (recKeyId != -1 && keyMatches(recKeyId, e))) {
+            Toast.makeText(this, "ปุ่มนี้ถูกใช้เป็นคีย์ลัดอื่นแล้ว", Toast.LENGTH_SHORT).show();
+            cancelToggleKeyWait();
+            return;
+        }
         cancelToggleKeyWait();
+        if (forMenu) {
+            setMenuKey(makeKeyId(e.getKeyCode(), e.getScanCode()));
+            Toast.makeText(this, Lang.tr("Hotkey set to ") + labelOfId(menuKeyId), Toast.LENGTH_SHORT).show();
+            return;
+        }
         setToggleKey(makeKeyId(e.getKeyCode(), e.getScanCode()));
         Toast.makeText(this, Lang.tr("Hotkey set to ") + labelOfId(toggleBtnsKeyId),
                 Toast.LENGTH_SHORT).show();
@@ -2766,7 +2842,197 @@ public class FloatingService extends Service implements MouseController.MouseEve
         } catch (Exception ignored) {}
     }
 
+    // ===== [RECOIL OVERLAY] ป้ายแสดงค่าช่วยลาก แตะเพื่อปรับ =====
+    private boolean recoilOverlayEnabled() {
+        return getSharedPreferences("MynovoCore", MODE_PRIVATE).getBoolean("recoil_overlay", true);
+    }
+
+    private String recoilChipText() {
+        if (!recoilOn || !vipOk()) return "ช่วยลาก: ปิด";
+        return "ช่วยลาก " + (recoilDir == 1 ? "↓ " : "↑ ") + recoilStrength;
+    }
+
+    private WindowManager.LayoutParams recoilParams(int xDp, int yDp) {
+        WindowManager.LayoutParams p = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+                overlayType(),
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT);
+        p.gravity = Gravity.TOP | Gravity.START;
+        p.x = dpToPx(xDp);
+        p.y = dpToPx(yDp);
+        return p;
+    }
+
+    private void updateRecoilOverlay() {
+        boolean want = windowManager != null && isTargetInForeground && !isEditModeActive()
+                && !buttonsHidden && recoilOverlayEnabled();
+        if (!want) { removeRecoilOverlay(); return; }
+        if (recoilChip == null) {
+            try {
+                TextView chip = new TextView(ui());
+                chip.setTextColor(Color.WHITE);
+                chip.setTextSize(9f);
+                chip.setPadding(dpToPx(6), dpToPx(3), dpToPx(6), dpToPx(3));
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(0xCC1B1F2D);
+                bg.setCornerRadius(dpToPx(10));
+                chip.setBackground(bg);
+                recoilWm = windowManager;
+                WindowManager.LayoutParams cp = recoilParams(8, 90);
+                SharedPreferences sp = getSharedPreferences("MynovoCore", MODE_PRIVATE);
+                cp.x = sp.getInt("recoil_x", cp.x);
+                cp.y = sp.getInt("recoil_y", cp.y);
+                attachRecoilDrag(chip, cp);
+                recoilWm.addView(chip, cp);
+                recoilChip = chip;
+            } catch (Exception e) { return; }
+        }
+        String text = recoilChipText();
+        if (!text.contentEquals(recoilChip.getText())) recoilChip.setText(text);
+    }
+
+    private boolean recoilDragOn() {
+        return getSharedPreferences("MynovoCore", MODE_PRIVATE).getBoolean("recoil_drag", false);
+    }
+
+    private String recoilLockText() {
+        return recoilDragOn() ? "เลื่อนป้าย: ได้" : "เลื่อนป้าย: ล็อค";
+    }
+
+    // แตะ = เปิดแผง, ลาก = ย้ายป้าย (เฉพาะตอนเปิดให้เลื่อน)
+    private void attachRecoilDrag(final TextView chip, final WindowManager.LayoutParams p) {
+        final float[] down = new float[2];
+        final int[] start = new int[2];
+        final boolean[] moved = new boolean[1];
+        final int slop = android.view.ViewConfiguration.get(ui()).getScaledTouchSlop();
+        chip.setOnTouchListener((v, e) -> {
+            switch (e.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    down[0] = e.getRawX();
+                    down[1] = e.getRawY();
+                    start[0] = p.x;
+                    start[1] = p.y;
+                    moved[0] = false;
+                    return true;
+                case android.view.MotionEvent.ACTION_MOVE: {
+                    float dx = e.getRawX() - down[0], dy = e.getRawY() - down[1];
+                    if (!recoilDragOn() || (!moved[0] && Math.hypot(dx, dy) < slop)) return true;
+                    if (!moved[0]) closeRecoilPanel();
+                    moved[0] = true;
+                    p.x = Math.max(0, Math.min(maxScreenWidth - chip.getWidth(), start[0] + Math.round(dx)));
+                    p.y = Math.max(0, Math.min(maxScreenHeight - chip.getHeight(), start[1] + Math.round(dy)));
+                    try { recoilWm.updateViewLayout(chip, p); } catch (Exception ignored) {}
+                    return true;
+                }
+                case android.view.MotionEvent.ACTION_UP:
+                    if (moved[0]) {
+                        getSharedPreferences("MynovoCore", MODE_PRIVATE).edit()
+                                .putInt("recoil_x", p.x).putInt("recoil_y", p.y).apply();
+                    } else {
+                        toggleRecoilPanel();
+                    }
+                    return true;
+                default:
+                    return true;
+            }
+        });
+    }
+
+    private void toggleRecoilPanel() {
+        if (recoilPanel != null) { closeRecoilPanel(); return; }
+        if (!vipOk()) { toastVipOnly(); return; }
+        try {
+            LinearLayout box = new LinearLayout(ui());
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setPadding(dpToPx(4), dpToPx(4), dpToPx(4), dpToPx(4));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(0xF21B1F2D);
+            bg.setCornerRadius(dpToPx(10));
+            box.setBackground(bg);
+
+            box.addView(createSubMenuOption("เปิด / ปิด", "#2E3447", v -> {
+                recoilOn = !recoilOn;
+                if (!recoilOn) stopRecoil();
+                onRecoilOverlayChanged();
+            }));
+            box.addView(createSubMenuOption("สลับ ลง / ขึ้น", "#2E3447", v -> {
+                recoilDir = -recoilDir;
+                onRecoilOverlayChanged();
+            }));
+            LinearLayout row = new LinearLayout(ui());
+            for (int step : new int[]{-5, -1, 1, 5}) {
+                Button b = createSubMenuOption((step > 0 ? "+" : "") + step, "#2E3447", v -> {
+                    recoilStrength = Math.max(0, Math.min(100, recoilStrength + step));
+                    onRecoilOverlayChanged();
+                });
+                b.setLayoutParams(new LinearLayout.LayoutParams(dpToPx(34), dpToPx(28)));
+                row.addView(b);
+            }
+            box.addView(row);
+            final Button btnLock = createSubMenuOption(recoilLockText(), "#2E3447", null);
+            btnLock.setOnClickListener(v -> {
+                getSharedPreferences("MynovoCore", MODE_PRIVATE).edit()
+                        .putBoolean("recoil_drag", !recoilDragOn()).apply();
+                btnLock.setText(recoilLockText());
+            });
+            box.addView(btnLock);
+            box.addView(createSubMenuOption("ปิดแผง", "#FF5555", v -> closeRecoilPanel()));
+
+            shrinkRecoilPanel(box);
+            // แผงเปิดใต้ป้าย ไม่ว่าป้ายจะถูกเลื่อนไปตรงไหน
+            WindowManager.LayoutParams chipLp = (WindowManager.LayoutParams) recoilChip.getLayoutParams();
+            WindowManager.LayoutParams boxParams = recoilParams(0, 0);
+            boxParams.x = chipLp.x;
+            boxParams.y = chipLp.y + recoilChip.getHeight() + dpToPx(2);
+            recoilWm.addView(box, boxParams);
+            recoilPanel = box;
+        } catch (Exception e) {
+            Log.e("OVERLAY", "recoil panel failed", e);
+        }
+    }
+
+    // ย่อตัวอักษรและปุ่มในแผงให้เล็ก
+    private void shrinkRecoilPanel(LinearLayout box) {
+        for (int i = 0; i < box.getChildCount(); i++) {
+            View c = box.getChildAt(i);
+            if (c instanceof LinearLayout) { shrinkRecoilPanel((LinearLayout) c); continue; }
+            if (!(c instanceof Button)) continue;
+            Button b = (Button) c;
+            b.setTextSize(10f);
+            b.setMinHeight(0);
+            b.setMinimumHeight(0);
+            b.setMinWidth(0);
+            b.setMinimumWidth(0);
+            b.setPadding(0, 0, 0, 0);
+            if (box.getOrientation() == LinearLayout.VERTICAL) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dpToPx(136), dpToPx(28));
+                lp.setMargins(0, dpToPx(1), 0, dpToPx(1));
+                b.setLayoutParams(lp);
+            }
+        }
+    }
+
+    private void onRecoilOverlayChanged() {
+        saveRecoil();
+        refreshRecoilUi();
+        if (recoilChip != null) recoilChip.setText(recoilChipText());
+    }
+
+    private void closeRecoilPanel() {
+        try { if (recoilPanel != null) recoilWm.removeView(recoilPanel); } catch (Exception ignored) {}
+        recoilPanel = null;
+    }
+
+    private void removeRecoilOverlay() {
+        closeRecoilPanel();
+        try { if (recoilChip != null) recoilWm.removeView(recoilChip); } catch (Exception ignored) {}
+        recoilChip = null;
+    }
+
     private void refreshRecoilUi() {
+        if (recoilBarRef != null) recoilBarRef.setProgress(recoilStrength);
+        if (recoilValueRef != null) recoilValueRef.setText(Lang.tr("ความแรง: ") + recoilStrength);
         if (btnRecoilToggle == null) return;
         boolean on = recoilOn && vipOk();
         btnRecoilToggle.setText((on ? Lang.tr("Recoil: ON") : Lang.tr("Recoil: OFF"))
@@ -2831,6 +3097,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
         SeekBar bar = new SeekBar(ui());
         bar.setMax(100);
         bar.setProgress(recoilStrength);
+        recoilBarRef = bar;
+        recoilValueRef = tv;
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
                 if (!vipOk()) {
@@ -2845,6 +3113,20 @@ public class FloatingService extends Service implements MouseController.MouseEve
         });
         box.addView(bar);
 
+            // [RECOIL OVERLAY]
+            box.addView(createCompactLabel("ป้ายลอยช่วยลาก"));
+            final Button btnChip = createSubMenuOption(
+                    recoilOverlayEnabled() ? "เปิดอยู่ (แตะเพื่อปิด)" : "ปิดอยู่ (แตะเพื่อเปิด)", "#2E3447", null);
+            btnChip.setLayoutParams(new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(38)));
+            styleModeButton(btnChip, recoilOverlayEnabled());
+            btnChip.setOnClickListener(v -> {
+                boolean on = !recoilOverlayEnabled();
+                getSharedPreferences("MynovoCore", MODE_PRIVATE).edit().putBoolean("recoil_overlay", on).apply();
+                btnChip.setText(on ? "เปิดอยู่ (แตะเพื่อปิด)" : "ปิดอยู่ (แตะเพื่อเปิด)");
+                styleModeButton(btnChip, on);
+            });
+            box.addView(btnChip);
         refreshRecoilUi();
         return box;
     }
@@ -3276,6 +3558,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (e.getKeyCode() == KeyEvent.KEYCODE_UNKNOWN && e.getScanCode() == 0) { cancelHkWait(); return; }
         if (dpadKeyOf(e) != -1) {
             Toast.makeText(this, Lang.tr("This key is used by the D-Pad (walk buttons)"), Toast.LENGTH_SHORT).show();
+            cancelHkWait();
+            return;
+        }
+        if (menuKeyId != -1 && keyMatches(menuKeyId, e)) {
+            Toast.makeText(this, "ปุ่มนี้เป็นคีย์ลัดเปิดตั้งค่าแล้ว", Toast.LENGTH_SHORT).show();
             cancelHkWait();
             return;
         }
@@ -5312,6 +5599,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 return;
             }
         }
+        if (menuKeyId != -1 && keyMatches(menuKeyId, e)) {
+            Toast.makeText(this, "ปุ่มนี้เป็นคีย์ลัดเปิดตั้งค่าแล้ว", Toast.LENGTH_SHORT).show();
+            cancelDpadWait();
+            return;
+        }
         if (toggleBtnsKeyId != -1 && keyMatches(toggleBtnsKeyId, e)) {
             Toast.makeText(this, Lang.tr("This key is already the show/hide buttons hotkey"), Toast.LENGTH_SHORT).show();
             cancelDpadWait();
@@ -5494,6 +5786,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private boolean isKeyAllowedForButton(View btn, KeyEvent ev) {
+        if (menuKeyId != -1 && keyMatches(menuKeyId, ev)) {
+            Toast.makeText(this, "ปุ่มนี้เป็นคีย์ลัดเปิดตั้งค่าแล้ว", Toast.LENGTH_SHORT).show();
+            return false;
+        }
+
         if (toggleBtnsKeyId != -1 && keyMatches(toggleBtnsKeyId, ev)) {
             Toast.makeText(this, Lang.tr("This key is already the show/hide buttons hotkey"), Toast.LENGTH_SHORT).show();
             return false;
@@ -5621,6 +5918,24 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (isDown && event.getRepeatCount() == 0 && !isEditModeActive() && isTargetInForeground
                     && !tapDebounced(0x7100 + event.getKeyCode())) {
                 toggleRecording();
+            }
+            return true;
+        }
+
+        // [ESC BACK] ตอนอยู่ในเกมเท่านั้น (ตอนแก้ปุ่ม/พิมพ์ ESC ทำงานตามเดิม)
+        if (escBackOn && keyCode == KeyEvent.KEYCODE_ESCAPE && isTargetInForeground
+                && !isTypingMode && !isEditModeActive()) {
+            if (isDown && event.getRepeatCount() == 0 && !tapDebounced(0x7300)) {
+                new Thread(() -> runShizukuShell("input keyevent 4")).start();
+            }
+            return true;
+        }
+
+        // [MENU KEY] เปิด/ปิดหน้าตั้งค่า
+        if (menuKeyId != -1 && !isTypingMode && keyMatches(menuKeyId, event)) {
+            if (isDown && event.getRepeatCount() == 0 && isTargetInForeground
+                    && !tapDebounced(0x7200 + event.getKeyCode())) {
+                openSettingsByKey();
             }
             return true;
         }
@@ -6946,6 +7261,40 @@ public class FloatingService extends Service implements MouseController.MouseEve
             toggleRow.addView(btnClearKey);
             layout.addView(toggleRow);
 
+            handler.removeCallbacks(recoilOverlayTick);
+            handler.post(recoilOverlayTick);
+
+            // [ESC BACK]
+            layout.addView(createCompactLabel("ปุ่ม ESC ออกเกม (ย้อนกลับ)"));
+            final Button btnEsc = createSubMenuOption(
+                    escBackOn ? "เปิดอยู่ (แตะเพื่อปิด)" : "ปิดอยู่ (แตะเพื่อเปิด)", "#2E3447", null);
+            btnEsc.setLayoutParams(new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(38)));
+            styleModeButton(btnEsc, escBackOn);
+            btnEsc.setOnClickListener(v -> {
+                escBackOn = !escBackOn;
+                getSharedPreferences("MynovoCore", MODE_PRIVATE).edit().putBoolean("esc_back", escBackOn).apply();
+                btnEsc.setText(escBackOn ? "เปิดอยู่ (แตะเพื่อปิด)" : "ปิดอยู่ (แตะเพื่อเปิด)");
+                styleModeButton(btnEsc, escBackOn);
+            });
+            layout.addView(btnEsc);
+
+            // [MENU KEY]
+            layout.addView(createCompactLabel("คีย์ลัดเปิดตั้งค่า"));
+            LinearLayout menuKeyRow = new LinearLayout(ui());
+            menuKeyRow.setOrientation(LinearLayout.HORIZONTAL);
+            menuKeyRow.setGravity(Gravity.CENTER_VERTICAL);
+            btnMenuKeyRef = createSubMenuOption(menuKeyButtonText(), "#2E3447", v -> startMenuKeyWait());
+            btnMenuKeyRef.setLayoutParams(new LinearLayout.LayoutParams(0, dpToPx(38), 3f));
+            Button btnClearMenuKey = createSubMenuOption(Lang.tr("Clear"), "#FF5555",
+                    v -> { cancelToggleKeyWait(); setMenuKey(-1); });
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0, dpToPx(38), 1f);
+            mlp.leftMargin = dpToPx(8);
+            btnClearMenuKey.setLayoutParams(mlp);
+            menuKeyRow.addView(btnMenuKeyRef);
+            menuKeyRow.addView(btnClearMenuKey);
+            layout.addView(menuKeyRow);
+
             // [FPS] toggle the floating FPS display (replaces the old exclusive keyboard grab button)
             layout.addView(createCompactLabel(Lang.tr("Show FPS")));
             btnFpsToggleRef = createSubMenuOption(fpsToggleButtonText(), "#2E3447",
@@ -6956,6 +7305,24 @@ public class FloatingService extends Service implements MouseController.MouseEve
             btnFpsToggleRef.setLayoutParams(btnFpsToggleRefLp);
             layout.addView(btnFpsToggleRef);
             refreshFpsToggleButton(); // [FPS SYNC]
+
+            // [FPS SIZE] ปรับขนาดกล่อง FPS
+            final int curSize = fpsOverlay == null ? 100 : fpsOverlay.getSize();
+            final TextView sizeLabel = createCompactLabel("ขนาด FPS: " + curSize + "%");
+            layout.addView(sizeLabel);
+            SeekBar sizeBar = new SeekBar(ui());
+            sizeBar.setMax(FpsOverlay.SIZE_MAX - FpsOverlay.SIZE_MIN);
+            sizeBar.setProgress(curSize - FpsOverlay.SIZE_MIN);
+            sizeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override public void onProgressChanged(SeekBar bar, int p, boolean fromUser) {
+                    if (!fromUser || fpsOverlay == null) return;
+                    fpsOverlay.setSize(p + FpsOverlay.SIZE_MIN);
+                    sizeLabel.setText("ขนาด FPS: " + (p + FpsOverlay.SIZE_MIN) + "%");
+                }
+                @Override public void onStartTrackingTouch(SeekBar bar) {}
+                @Override public void onStopTrackingTouch(SeekBar bar) {}
+            });
+            addTightSeekBar(layout, sizeBar);
 
             // [FAKE FPS] ตัวเลขจำลองในกล่อง FPS
             final Button btnFake = createSubMenuOption(fakeFpsText(), "#2E3447", null);
@@ -7729,6 +8096,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             removeViewSafely(iconSettingsView);
             removeViewSafely(cloudView);
             btnToggleKeyRef = null;
+            btnMenuKeyRef = null;
             btnFpsToggleRef = null;
             btnRecoilToggle = null;
             btnRecoilDown = null;
@@ -9045,6 +9413,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         // [FPS] stop the monitor and hide the overlay
         try {
             if (realFpsMonitor != null) { realFpsMonitor.stop(); realFpsMonitor = null; }
+            removeRecoilOverlay();
             if (fpsOverlay != null) { fpsOverlay.hide(); fpsOverlay = null; }
         } catch (Throwable ignored) {}
 

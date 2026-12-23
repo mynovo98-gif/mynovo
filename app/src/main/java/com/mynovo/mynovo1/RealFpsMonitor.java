@@ -81,14 +81,16 @@ public class RealFpsMonitor {
     }
 
     private void loop() {
+        // [LAG FIX] ให้เกมได้ CPU ก่อนตัววัด
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
         while (running) {
-            long sleepMs = 700;
+            long sleepMs = 1000;
             try {
                 // 1) วิธีแม่นสุด: SurfaceFlinger layer latency
                 FpsResult r = trySurfaceFlingerLatency();
                 if (r == null) {
                     r = tryTimeStats();
-                    sleepMs = 1000; // timestats หนักกว่า จึงอ่านห่างขึ้น
+                    sleepMs = 2000; // timestats หนักกว่า จึงอ่านห่างขึ้น
                 }
                 why = whyLat + "|" + whyTs;
                 if (r != null) {
@@ -147,7 +149,7 @@ public class RealFpsMonitor {
 
             long uptime = SystemClock.uptimeMillis();
             if (uptime < latencyDisabledUntil) return null;
-            if (cachedLayerName == null || uptime - lastLayerLookup > 15000) {
+            if (cachedLayerName == null || uptime - lastLayerLookup > 60000) {
                 String picked = pickBestLayer();
                 lastLayerLookup = uptime;
                 if (picked != null && !picked.equals(cachedLayerName)) {
@@ -170,7 +172,7 @@ public class RealFpsMonitor {
             FpsResult r = computeFps(ts);
             if (r.fps == 0) {
                 // เกมไม่ได้วาด หรือ layer นี้ไม่ใช่ตัวหลัก -> หาใหม่ในอีกราว 3 วิ (ไม่สแกนถี่ทุกรอบ)
-                lastLayerLookup = Math.min(lastLayerLookup, uptime - 12000);
+                lastLayerLookup = Math.min(lastLayerLookup, uptime - 57000);
             }
             return r;
         } catch (Throwable t) {
@@ -324,7 +326,7 @@ public class RealFpsMonitor {
                 tsEnabled = true;
             }
 
-            String out = runShell("dumpsys SurfaceFlinger --timestats -dump -maxlayers 2000"
+            String out = runShell("dumpsys SurfaceFlinger --timestats -dump -maxlayers 256"
                     + " | grep -E 'layerName|totalFrames'");
             long now = System.nanoTime();
             if (out == null) { whyTs = "ts-sh"; return null; }
@@ -349,7 +351,7 @@ public class RealFpsMonitor {
             }
 
             // [DEBUG] ดูใน logcat ว่า timestats เห็น layer ของเกมไหม
-            Log.d(TAG, "timestats layers=" + all + " matched=" + cur);
+            // [LAG FIX] ไม่เขียน log ทุกรอบ
 
             FpsResult r = null;
             if (cur.isEmpty()) {

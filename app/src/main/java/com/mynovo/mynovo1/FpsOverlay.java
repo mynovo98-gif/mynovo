@@ -6,19 +6,11 @@ import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
-import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.WindowManager;
 import android.widget.TextView;
 
-/**
- * กล่อง FPS ชิดมุมซ้ายล่างของจอ
- * - ถ้ามี res/drawable/fps_bg.png จะใช้รูปเป็นพื้นหลัง (คำว่า FPS อยู่ในรูป) แล้ววางตัวเลขด้านขวา
- * - ถ้าไม่มีรูป จะแสดงกล่องแบบเดิม
- * - แตะทะลุได้ (ไม่รับทัช/โฟกัส)
- * - แสดงตัวเลขเฉพาะเมื่อ source == "surface" ไม่เช่นนั้นแสดง "--"
- */
 public class FpsOverlay {
 
     private final Context ctx;
@@ -72,6 +64,34 @@ public class FpsOverlay {
             if (FAKE_VALUES[i] == cur) next = FAKE_VALUES[(i + 1) % FAKE_VALUES.length];
         }
         setFake(next);
+    }
+
+    // ===== [FPS SIZE] ขนาดกล่อง FPS เป็นเปอร์เซ็นต์ =====
+    public static final int SIZE_MIN = 50;
+    public static final int SIZE_MAX = 300;
+
+    public int getSize() {
+        return ctx.getSharedPreferences("MynovoCore", Context.MODE_PRIVATE).getInt("fps_size", 100);
+    }
+
+    public void setSize(int percent) {
+        int v = Math.max(SIZE_MIN, Math.min(SIZE_MAX, percent));
+        ctx.getSharedPreferences("MynovoCore", Context.MODE_PRIVATE).edit().putInt("fps_size", v).apply();
+        if (tv == null || lp == null || !showing) return;
+        applySize();
+        try { wm.updateViewLayout(tv, lp); } catch (Exception ignored) {}
+    }
+
+    private void applySize() {
+        float k = getSize() / 100f;
+        lp.width = dp((useImage ? IMG_W : 44) * k);
+        lp.height = dp((useImage ? IMG_H : 44) * k);
+        if (useImage) {
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12 * k);
+            tv.setPadding(dp(IMG_NUMBER_LEFT * k), 0, dp(4 * k), 0);
+        } else {
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13 * k);
+        }
     }
 
     public FpsOverlay(Context ctx, WindowManager wm) {
@@ -144,6 +164,7 @@ public class FpsOverlay {
                 } catch (Throwable ignored) {}
             }
 
+            applySize(); // [FPS SIZE]
             wm.addView(tv, lp);
             showing = true;
             fakeHandler.removeCallbacks(fakeTick);
@@ -173,6 +194,6 @@ public class FpsOverlay {
         String text = label("surface".equals(source) && fps >= 0 ? String.valueOf(fps) : "--");
         // เปลี่ยนข้อความเฉพาะตอนค่าเปลี่ยน
         if (!text.contentEquals(tv.getText())) tv.setText(text);
-        if (!"surface".equals(source)) Log.d("FpsOverlay", "fps=" + fps + " source=" + source);
+        // [LAG FIX] ไม่เขียน log ทุกรอบ
     }
 }
