@@ -4690,7 +4690,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (id != null) { tv.setText(labelOfId(id)); return; }
         String type = c.getTag() != null ? c.getTag().toString() : "NORMAL";
         int dpadResId = getDrawableId("ic_dpad_blue", 0);
-        if (type.equals("DPAD") && dpadResId != 0) {
+        if ((type.equals("DPAD") && dpadResId != 0)
+                || (type.equals("RAPID_FIRE") && getDrawableId("btn_rapid", 0) != 0)) {
             tv.setText("");
         } else {
             tv.setText(type.equals("DPAD") ? "JOY"
@@ -6141,8 +6142,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
         card.setLayoutParams(cardParams);
 
         ImageView ivIcon = new ImageView(ui());
-        // ใช้รูปเดียวกับตัวปุ่มจริง / ไม่มีรูป (Rapid tap) = ไอคอนเส้น
-        final String[] iconNames = {"btn_circle_outline", "ic_dpad_blue", "btn_fps_eye", "", "btn_fire"};
+        // ใช้รูปเดียวกับตัวปุ่มจริง / ไม่มีไฟล์รูป = ไอคอนเส้น
+        final String[] iconNames = {"btn_circle_outline", "ic_dpad_blue", "btn_fps_eye", "btn_rapid", "btn_fire"};
         int iconRes = iconNames[iconType].isEmpty() ? 0 : getDrawableId(iconNames[iconType], 0);
         if (iconRes != 0) {
             ivIcon.setImageResource(iconRes);
@@ -7641,8 +7642,14 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     }
                 }
                 else if (type.equals("RAPID_FIRE")) {
-                    label = "RAPID";
-                    mapBtn.setBackground(makeButtonBg());
+                    int rapidRes = getDrawableId("btn_rapid", 0);
+                    if (rapidRes != 0) {
+                        mapBtn.setBackgroundResource(rapidRes);
+                        label = "";
+                    } else {
+                        label = "RAPID";
+                        mapBtn.setBackground(makeButtonBg());
+                    }
                 }
                 else if (type.equals("MOUSE_LOCK")) {
                     label = "LOCK";
@@ -8737,4 +8744,4 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         super.onDestroy();
     }
-}
+}ล

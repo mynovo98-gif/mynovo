@@ -682,6 +682,12 @@ public class MouseController {
     private static final int BIT_SENS_X = 0;
     private static final int BIT_SENS_Y = 0;
 
+    // ===== จุดเริ่มเร่งตอนสบัด (ระบบบิต) =====
+    private static final float BIT_START_SCALE = 2.0f; // มาก = ต้องสบัดแรงกว่าถึงเริ่มเร่ง
+    private static final float BIT_TAU_MS = 25f;       // ความนุ่มตอนไล่ความเร็ว
+    private static final float BIT_IDLE_MS = 80f;      // หยุดนานเกินนี้ = เริ่มหันใหม่
+    private float bitSpeed = 0f;
+
     private long lastMoveNs = 0;
 
     // [ฟีเจอร์ล็อค VIP] ไม่ใช่ VIP = บังคับโหมดคงที่เสมอ (ไม่ใช่แค่ไม่ยอมเปลี่ยนค่า)
@@ -1330,8 +1336,14 @@ public class MouseController {
                                 ? (BIT_SENS_X > 0 ? BIT_SENS_X / 500f : xOrigSens)
                                 : gain * viewSensX * CONST_X_SPEED_SCALE;
                         float fvx = Math.abs(dx * sx) / dtMs;
-                        if (fvx > bitRef) {
-                            bitK = Math.min(bitMax, 1f + bitGain * (fvx / bitRef - 1f));
+                        if (dtMsFull > BIT_IDLE_MS) {
+                            bitSpeed = 0f; // ครั้งแรกที่เริ่มหัน = ค่าแกน X ตรงๆ
+                        } else {
+                            bitSpeed += (fvx - bitSpeed) * (dtMs / (dtMs + BIT_TAU_MS));
+                        }
+                        final float start = bitRef * BIT_START_SCALE;
+                        if (bitSpeed > start) {
+                            bitK = Math.min(bitMax, 1f + bitGain * (bitSpeed / start - 1f));
                         }
                     }
 

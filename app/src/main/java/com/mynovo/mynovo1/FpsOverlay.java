@@ -28,10 +28,10 @@ public class FpsOverlay {
     private boolean showing = false;
     private boolean useImage = false;
 
-    // ขนาดกล่องตอนใช้รูป (dp) ประมาณ 4:1
-    private static final int IMG_W = 92;
+    // ขนาดกล่องตอนใช้รูป (dp) ประมาณ 3.5:1
+    private static final int IMG_W = 76;
     private static final int IMG_H = 22;
-    private static final int IMG_NUMBER_LEFT = 42; // ตัวเลขเริ่มหลังคำว่า FPS
+    private static final int IMG_NUMBER_LEFT = 35; // ตัวเลขเริ่มหลังคำว่า FPS
 
     // ===== [FAKE FPS] ตัวเลขจำลอง ไม่ใช่ค่าที่วัดได้จริง (0 = ปิด) =====
     private static final int[] FAKE_VALUES = {0, 60, 90, 120, 144};
@@ -102,7 +102,10 @@ public class FpsOverlay {
             if (useImage) {
                 tv.setBackgroundResource(imageId);
                 tv.setGravity(Gravity.CENTER);
-                tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12); // ให้สูงเท่าคำว่า FPS ในรูป
+                tv.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
+                tv.setTextScaleX(1.3f); // ตัวกว้างแบบเดียวกับตัวหนังสือ
+                tv.setTextColor(0xFFFFFFFF); // สีตัวเลข
                 tv.setPadding(dp(IMG_NUMBER_LEFT), 0, dp(4), 0);
             } else {
                 tv.setGravity(Gravity.CENTER);
