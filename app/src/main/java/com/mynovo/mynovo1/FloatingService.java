@@ -75,12 +75,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private Runnable cancelToggleKeyRunnable = null;
     private Button btnToggleKeyRef = null;
 
-    // [BACK KEY] hotkey that sends Android BACK to the game (-1 = not set)
-    private volatile int backKeyId = -1;
-    private boolean isWaitingBackKey = false;
-    private Button btnBackKeyRef = null;
-    private final Runnable cancelBackKeyRunnable = this::cancelBackKeyWait;
-
     // [TOGGLE KEY HOLD] short press on the hotkey = toggle buttons hidden/shown (as before);
     // holding the hotkey for 0.5 s = hide the logo AND all buttons together (same hold duration as the logo's own long-press).
     private boolean toggleKeyLongPressFired = false;
@@ -116,6 +110,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private volatile boolean recoilOn = false;
     private volatile int recoilDir = 1;          // 1 = pull down, -1 = pull up
     private volatile int recoilStrength = 20;    // 0-100
+    // [RECOIL PATTERN] strength (0-200) for every RECOIL_STEP_MS of firing; empty = use recoilStrength
+    private static final long RECOIL_STEP_MS = 50;
+    private static final int RECOIL_PATTERN_MAX = 200;
+    private volatile String recoilPatternText = "";
+    private volatile int[] recoilPattern = new int[0];
+    private long recoilStartNs = 0;
     private Button btnRecoilToggle = null;
     private Button btnRecoilDown = null;
     private Button btnRecoilUp = null;
@@ -960,7 +960,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 dpadKeyIds[i] = cp.getInt("dpad_key_" + i, dpadKeyIds[i]);
             }
             toggleBtnsKeyId = cp.getInt("toggle_btns_key", -1);
-            backKeyId = cp.getInt("back_key", -1); // [BACK KEY]
             buttonsHidden = getSharedPreferences("MynovoCore", MODE_PRIVATE).getBoolean("buttons_hidden", false); // [HIDE REMEMBER]
             lastExtDisplayId = cp.getInt("last_ext_display", -1);
             kbGrabEnabled = cp.getBoolean("kb_grab_enabled", true); // [KB]
@@ -975,6 +974,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             recoilOn = cp.getBoolean("recoil_on", false);
             recoilDir = cp.getInt("recoil_dir", 1) >= 0 ? 1 : -1;
             recoilStrength = Math.max(0, Math.min(100, cp.getInt("recoil_strength", 20)));
+            recoilPatternText = cp.getString("recoil_pattern", "");
+            recoilPattern = parseRecoilPattern(recoilPatternText);
             // [REC] screen recording / instant replay
             recKeyId = cp.getInt("rec_key", -1);
             replayKeyId = -1; // the separate "save clip" hotkey was removed
@@ -1219,7 +1220,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             mouseLeftToken = 0;
             if (isWaitingForKey) cancelKeyWait();
             if (isWaitingToggleKey) cancelToggleKeyWait();
-            if (isWaitingBackKey) cancelBackKeyWait();
             closeSubWindows();
             closeButtonSettings();
             closeWarningDialog();
@@ -2466,7 +2466,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private void startToggleKeyWait() {
         if (isWaitingForKey) cancelKeyWait();
         if (dpadWaitSlot >= 0) cancelDpadWait();
-        if (isWaitingBackKey) cancelBackKeyWait();
         isWaitingToggleKey = true;
         refreshToggleKeyButton();
         syncKeyListening(); // [GAME PAUSE FIX] take window focus only while waiting for a key press
@@ -2498,7 +2497,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private void assignToggleKey(KeyEvent e) {
-        if (isBackKeyConflict(e)) { cancelToggleKeyWait(); return; }
         if (e.getKeyCode() == KeyEvent.KEYCODE_UNKNOWN && e.getScanCode() == 0) {
             cancelToggleKeyWait();
             return;
@@ -2519,78 +2517,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         setToggleKey(makeKeyId(e.getKeyCode(), e.getScanCode()));
         Toast.makeText(this, Lang.tr("Hotkey set to ") + labelOfId(toggleBtnsKeyId),
                 Toast.LENGTH_SHORT).show();
-    }
-
-    // ===== [BACK KEY] hotkey that sends Android BACK =====
-
-    private String backKeyButtonText() {
-        if (isWaitingBackKey) return Lang.tr("Press a hotkey... (BACK = cancel)");
-        return Lang.tr("Hotkey: ") + (backKeyId == -1
-                ? Lang.tr("not set (tap to choose)") : labelOfId(backKeyId));
-    }
-
-    private void refreshBackKeyButton() {
-        if (btnBackKeyRef != null) btnBackKeyRef.setText(backKeyButtonText());
-    }
-
-    private void startBackKeyWait() {
-        if (isWaitingForKey) cancelKeyWait();
-        if (isWaitingToggleKey) cancelToggleKeyWait();
-        if (dpadWaitSlot >= 0) cancelDpadWait();
-        if (hkWait != 0) cancelHkWait();
-        isWaitingBackKey = true;
-        refreshBackKeyButton();
-        syncKeyListening();
-        handler.removeCallbacks(cancelBackKeyRunnable);
-        handler.postDelayed(cancelBackKeyRunnable, 10000);
-    }
-
-    private void cancelBackKeyWait() {
-        handler.removeCallbacks(cancelBackKeyRunnable);
-        isWaitingBackKey = false;
-        refreshBackKeyButton();
-        syncKeyListening();
-    }
-
-    private void setBackKey(int id) {
-        backKeyId = id;
-        getSharedPreferences("MynovoCore", MODE_PRIVATE).edit().putInt("back_key", id).apply();
-        refreshBackKeyButton();
-    }
-
-    private void assignBackKey(KeyEvent e) {
-        if (e.getKeyCode() == KeyEvent.KEYCODE_UNKNOWN && e.getScanCode() == 0) {
-            cancelBackKeyWait();
-            return;
-        }
-        boolean used = dpadKeyOf(e) != -1 || isKeyMapped(e)
-                || (toggleBtnsKeyId != -1 && keyMatches(toggleBtnsKeyId, e))
-                || (recKeyId != -1 && keyMatches(recKeyId, e))
-                || (replayKeyId != -1 && keyMatches(replayKeyId, e));
-        cancelBackKeyWait();
-        if (used) {
-            Toast.makeText(this, "ปุ่มนี้ถูกใช้อยู่แล้ว ให้ลบออกก่อน", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        setBackKey(makeKeyId(e.getKeyCode(), e.getScanCode()));
-    }
-
-    private void sendSystemBack() {
-        final int display = gameDisplayId;
-        new Thread(() -> {
-            String out = runShizukuShell(display > 0
-                    ? "input -d " + display + " keyevent 4"
-                    : "input keyevent 4");
-            if (out == null) handler.post(() -> Toast.makeText(this,
-                    "ย้อนกลับไม่ได้: Shizuku ไม่ได้เชื่อมต่อ", Toast.LENGTH_SHORT).show());
-        }, "SendBack").start();
-    }
-
-    // Used when another hotkey or button tries to take the BACK key
-    private boolean isBackKeyConflict(KeyEvent e) {
-        if (backKeyId == -1 || !keyMatches(backKeyId, e)) return false;
-        Toast.makeText(this, "ปุ่มนี้เป็นคีย์ลัดย้อนกลับอยู่", Toast.LENGTH_SHORT).show();
-        return true;
     }
 
     // ===== [KB] Exclusive keyboard grab =====
@@ -2844,6 +2770,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     .putBoolean("recoil_on", recoilOn)
                     .putInt("recoil_dir", recoilDir)
                     .putInt("recoil_strength", recoilStrength)
+                    .putString("recoil_pattern", recoilPatternText)
                     .apply();
         } catch (Exception ignored) {}
     }
@@ -2927,8 +2854,78 @@ public class FloatingService extends Service implements MouseController.MouseEve
         });
         box.addView(bar);
 
+        addRecoilPatternRow(box); // [RECOIL PATTERN]
+
         refreshRecoilUi();
         return box;
+    }
+
+    // [RECOIL PATTERN] "20 40 30 50" -> {20, 40, 30, 50}; anything that is not a digit separates values
+    private static int[] parseRecoilPattern(String text) {
+        if (text == null) return new int[0];
+        int[] tmp = new int[RECOIL_PATTERN_MAX];
+        int n = 0;
+        for (String part : text.split("[^0-9]+")) {
+            if (part.isEmpty() || n >= tmp.length) continue;
+            // more than 3 digits is above the limit anyway (also avoids a parse overflow)
+            tmp[n++] = part.length() > 3 ? 200 : Math.min(200, Integer.parseInt(part));
+        }
+        return java.util.Arrays.copyOf(tmp, n);
+    }
+
+    private String recoilPatternInfo() {
+        int n = recoilPattern.length;
+        return n == 0 ? "ว่าง = ใช้แถบความแรง"
+                : n + " ค่า (" + (n * RECOIL_STEP_MS) + " ms) หลังจากนั้นใช้ค่าสุดท้าย";
+    }
+
+    private void addRecoilPatternRow(LinearLayout box) {
+        box.addView(createSettingsLabel("ชุดแรงลาก (0-200) ค่าละ 50 ms คั่นด้วยเว้นวรรค"));
+
+        final EditText et = new EditText(ui());
+        et.setText(recoilPatternText);
+        et.setHint("20 40 30 50 50 50");
+        et.setHintTextColor(Color.parseColor("#5C6280"));
+        et.setTextColor(Color.WHITE);
+        et.setTextSize(14f);
+        et.setMaxLines(4);
+        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        et.setPadding(dpToPx(10), dpToPx(8), dpToPx(10), dpToPx(8));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#151823"));
+        bg.setCornerRadius(dpToPx(8));
+        bg.setStroke(dpToPx(1), Color.parseColor("#44496B"));
+        et.setBackground(bg);
+        box.addView(et, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        final TextView info = createSettingsLabel(recoilPatternInfo());
+        box.addView(info);
+
+        et.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable s) {
+                if (!vipOk()) return;
+                recoilPatternText = s.toString();
+                recoilPattern = parseRecoilPattern(recoilPatternText);
+                info.setText(recoilPatternInfo());
+                saveRecoil();
+            }
+        });
+        et.setOnFocusChangeListener((v, has) -> { if (!has) setSettingsFocusable(false); });
+        et.setOnTouchListener((v, ev) -> {
+            if (!vipOk()) {
+                if (ev.getAction() == MotionEvent.ACTION_DOWN) toastVipOnly();
+                return true;
+            }
+            if (ev.getAction() == MotionEvent.ACTION_DOWN) {
+                setSettingsFocusable(true); // let the keyboard type into this field
+                et.post(et::requestFocus);
+            }
+            return false;
+        });
     }
 
     private int recoilLogN = 0;
@@ -2945,7 +2942,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
             float dtMs = recoilLastNs == 0 ? 8f
                     : Math.min(40f, (now - recoilLastNs) / 1_000_000f);
             recoilLastNs = now;
-            injectRecoil(0f, recoilDir * recoilStrength * 0.0125f * dtMs);
+            int strength = recoilStrength;
+            final int[] pattern = recoilPattern; // [RECOIL PATTERN]
+            if (pattern.length > 0) {
+                long step = (now - recoilStartNs) / (RECOIL_STEP_MS * 1_000_000L);
+                strength = pattern[(int) Math.min(step, pattern.length - 1)];
+            }
+            injectRecoil(0f, recoilDir * strength * 0.0125f * dtMs);
             handler.postDelayed(this, 8);
         }
     };
@@ -2953,6 +2956,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private void startRecoil() {
         if (!vipOk() || !recoilOn || recoilRunning || destroyed) return;
         recoilLastNs = 0;
+        recoilStartNs = System.nanoTime(); // [RECOIL PATTERN] every new burst starts at the first value
         recoilRunning = true;
         handler.post(recoilTick);
     }
@@ -3334,7 +3338,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private void startHkWait(int which) {
         if (isWaitingForKey) cancelKeyWait();
         if (isWaitingToggleKey) cancelToggleKeyWait();
-        if (isWaitingBackKey) cancelBackKeyWait();
         if (dpadWaitSlot >= 0) cancelDpadWait();
         hkWait = which;
         refreshRecUi();
@@ -3354,7 +3357,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private void assignHkKey(KeyEvent e) {
-        if (isBackKeyConflict(e)) { cancelHkWait(); return; }
         final int which = hkWait;
         if (which == 0) return;
         if (e.getKeyCode() == KeyEvent.KEYCODE_UNKNOWN && e.getScanCode() == 0) { cancelHkWait(); return; }
@@ -5167,7 +5169,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // and animations until the menu closes. That is the "game stops" seen when starting a recording from the menu.
     // Now the focus is taken only while the app is really waiting for a key press (assigning a key / hotkey).
     private boolean waitingForAnyKey() {
-        return isWaitingForKey || isWaitingToggleKey || isWaitingBackKey || dpadWaitSlot >= 0 || hkWait != 0;
+        return isWaitingForKey || isWaitingToggleKey || dpadWaitSlot >= 0 || hkWait != 0;
     }
 
     private void syncKeyListening() {
@@ -5204,7 +5206,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
 
         if (isWaitingToggleKey) cancelToggleKeyWait();
-        if (isWaitingBackKey) cancelBackKeyWait();
         if (dpadWaitSlot >= 0) cancelDpadWait();
 
         if (isWaitingForKey && pendingMappingButton != null && pendingMappingButton != container) {
@@ -5365,7 +5366,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private void startDpadWait(int slot) {
         if (isWaitingForKey) cancelKeyWait();
         if (isWaitingToggleKey) cancelToggleKeyWait();
-        if (isWaitingBackKey) cancelBackKeyWait();
         dpadWaitSlot = slot;
         refreshDpadKeyButtons();
         syncKeyListening(); // [GAME PAUSE FIX] take window focus only while waiting for a key press
@@ -5385,7 +5385,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     // Assign the pressed key to the walk slot we are waiting on. Duplicates are refused.
     private void assignDpadKey(KeyEvent e) {
-        if (isBackKeyConflict(e)) { cancelDpadWait(); return; }
         final int slot = dpadWaitSlot;
         if (slot < 0) return;
         if (e.getKeyCode() == KeyEvent.KEYCODE_UNKNOWN && e.getScanCode() == 0) {
@@ -5581,8 +5580,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private boolean isKeyAllowedForButton(View btn, KeyEvent ev) {
-        if (isBackKeyConflict(ev)) return false;
-
         if (toggleBtnsKeyId != -1 && keyMatches(toggleBtnsKeyId, ev)) {
             Toast.makeText(this, Lang.tr("This key is already the show/hide buttons hotkey"), Toast.LENGTH_SHORT).show();
             return false;
@@ -5673,10 +5670,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (event.getAction() == KeyEvent.ACTION_DOWN) cancelDpadWait();
                 return true;
             }
-            if (isWaitingBackKey) {
-                if (event.getAction() == KeyEvent.ACTION_DOWN) cancelBackKeyWait();
-                return true;
-            }
             if (isWaitingToggleKey) {
                 if (event.getAction() == KeyEvent.ACTION_DOWN) cancelToggleKeyWait();
                 return true;
@@ -5694,12 +5687,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         // Waiting for a new walk (D-Pad) key
         if (dpadWaitSlot >= 0) {
             if (isDown && event.getRepeatCount() == 0) assignDpadKey(event);
-            return true;
-        }
-
-        // [BACK KEY] waiting for a key
-        if (isWaitingBackKey) {
-            if (isDown && event.getRepeatCount() == 0) assignBackKey(event);
             return true;
         }
 
@@ -5739,13 +5726,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 }
                 toggleKeyLongPressFired = false;
             }
-            return true;
-        }
-
-        // [BACK KEY] send BACK once per press, swallow down and up
-        if (backKeyId != -1 && keyMatches(backKeyId, event)
-                && !isEditModeActive() && isTargetInForeground) {
-            if (isDown && event.getRepeatCount() == 0) sendSystemBack();
             return true;
         }
 
@@ -6892,7 +6872,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         try {
             final LinearLayout outer = sidePanel(Lang.tr("System Settings"), v -> {
                 if (isWaitingToggleKey) cancelToggleKeyWait();
-                if (isWaitingBackKey) cancelBackKeyWait();
                 if (isWaitingForKey) cancelKeyWait();
                 iconSettingsView.setVisibility(View.GONE);
                 menuView.setVisibility(View.VISIBLE);
@@ -7052,23 +7031,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             toggleRow.addView(btnToggleKeyRef);
             toggleRow.addView(btnClearKey);
             layout.addView(toggleRow);
-
-            // [BACK KEY] settings row
-            layout.addView(createCompactLabel("คีย์ลัดย้อนกลับ"));
-            LinearLayout backRow = new LinearLayout(ui());
-            backRow.setOrientation(LinearLayout.HORIZONTAL);
-            backRow.setGravity(Gravity.CENTER_VERTICAL);
-            btnBackKeyRef = createSubMenuOption(backKeyButtonText(), "#2E3447",
-                    v -> startBackKeyWait());
-            btnBackKeyRef.setLayoutParams(new LinearLayout.LayoutParams(0, dpToPx(38), 3f));
-            Button btnClearBack = createSubMenuOption(Lang.tr("Clear"), "#FF5555",
-                    v -> { cancelBackKeyWait(); setBackKey(-1); });
-            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, dpToPx(38), 1f);
-            blp.leftMargin = dpToPx(8);
-            btnClearBack.setLayoutParams(blp);
-            backRow.addView(btnBackKeyRef);
-            backRow.addView(btnClearBack);
-            layout.addView(backRow);
 
             // [FPS] toggle the floating FPS display (replaces the old exclusive keyboard grab button)
             layout.addView(createCompactLabel(Lang.tr("Show FPS")));
@@ -7846,7 +7808,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (destroyed || windowManager == null) return;
         try {
             if (isWaitingToggleKey) cancelToggleKeyWait();
-            if (isWaitingBackKey) cancelBackKeyWait();
             if (isWaitingForKey) cancelKeyWait();
             closeButtonSettings();
             removeViewSafely(menuView);
@@ -7854,7 +7815,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             removeViewSafely(iconSettingsView);
             removeViewSafely(cloudView);
             btnToggleKeyRef = null;
-            btnBackKeyRef = null;
             btnFpsToggleRef = null;
             btnRecoilToggle = null;
             btnRecoilDown = null;
