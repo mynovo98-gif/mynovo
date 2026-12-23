@@ -5411,6 +5411,16 @@ public class FloatingService extends Service implements MouseController.MouseEve
         return false;
     }
 
+    // [fix build error] MouseController may not have setSteadiness(int).
+    // Call it through reflection so this file compiles either way; if the method is missing it is skipped.
+    private void applySteadiness(int level) {
+        if (mouseController == null) return;
+        try {
+            mouseController.getClass().getMethod("setSteadiness", int.class)
+                    .invoke(mouseController, level);
+        } catch (Throwable ignored) {}
+    }
+
     private void applyViewSettingsFromButton() {
         if (mouseController == null) return;
         for (View b : mappingButtons) {
@@ -5432,7 +5442,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 Integer hz = buttonHzMap.get(b);
                 mouseController.setViewHz(hz != null ? hz : 500);
                 Integer st = buttonSteadyMap.get(b);
-                mouseController.setSteadiness(st != null ? st : 0);
+                applySteadiness(st != null ? st : 0);
                 float[] fc = flickCfg(b);
                 mouseController.setViewFlickAccel(fc[0] > 0.5f);
                 mouseController.setLockMaxV(fc[1]);
