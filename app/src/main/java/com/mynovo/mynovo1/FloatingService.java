@@ -457,6 +457,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
             String prev = sp.getString("ratio169_prev", "");
             if (runShizukuShell("wm size " + (prev.isEmpty() ? "reset" : prev)) == null) return false;
             sp.edit().remove("ratio169_prev").commit();
+            if (sp.contains("ratio_dens_prev")) { // [MENU SIZE]
+                String d = sp.getString("ratio_dens_prev", "");
+                if (runShizukuShell("wm density " + (d.isEmpty() ? "reset" : d)) != null) {
+                    sp.edit().remove("ratio_dens_prev").commit();
+                }
+            }
             return true;
         }
         if (sp.contains("ratio169_prev")) return true;
@@ -560,6 +566,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     final boolean ok = setRatio169(false);
                     handler.post(() -> {
                         refreshRatioButtons();
+                        if (ok) rebuildMenusAfterResize();
                         if (!ok) Toast.makeText(this, "เปลี่ยนไม่ได้ เช็ก Shizuku", Toast.LENGTH_SHORT).show();
                     });
                 }).start();
@@ -628,7 +635,40 @@ public class FloatingService extends Service implements MouseController.MouseEve
             sp.edit().putString("ratio169_prev", ov.find() ? ov.group(1) : "").commit();
         }
         String size = portrait ? shortSide + "x" + longSide : longSide + "x" + shortSide;
-        return runShizukuShell("wm size " + size) != null;
+        if (runShizukuShell("wm size " + size) == null) return false;
+        compensateDensity(sp, longSide, shortSide);
+        return true;
+    }
+
+    // [MENU SIZE] a smaller resolution is scaled up to fill the panel, which makes every menu look bigger.
+    // Lower the density by the same factor so menus keep their real on-screen size.
+    private void compensateDensity(android.content.SharedPreferences sp, int longSide, int shortSide) {
+        String sizeOut = runShizukuShell("wm size");
+        String densOut = runShizukuShell("wm density");
+        if (sizeOut == null || densOut == null) return;
+        java.util.regex.Matcher ph = java.util.regex.Pattern.compile("Physical size: (\\d+)x(\\d+)").matcher(sizeOut);
+        java.util.regex.Matcher pd = java.util.regex.Pattern.compile("Physical density: (\\d+)").matcher(densOut);
+        if (!ph.find() || !pd.find()) return;
+        if (!sp.contains("ratio_dens_prev")) {
+            java.util.regex.Matcher od = java.util.regex.Pattern.compile("Override density: (\\d+)").matcher(densOut);
+            sp.edit().putString("ratio_dens_prev", od.find() ? od.group(1) : "").commit();
+        }
+        String prev = sp.getString("ratio_dens_prev", "");
+        int base = Integer.parseInt(prev.isEmpty() ? pd.group(1) : prev);
+        int a = Integer.parseInt(ph.group(1)), b = Integer.parseInt(ph.group(2));
+        // how much the new resolution is scaled up on the panel (16:9 with black bars = 1.0)
+        float k = Math.min(Math.max(a, b) / (float) longSide, Math.min(a, b) / (float) shortSide);
+        runShizukuShell("wm density " + Math.max(72, Math.round(base / k)));
+    }
+
+    // [MENU SIZE] menus are built with fixed pixel sizes: build them again once the new density is active
+    private void rebuildMenusAfterResize() {
+        handler.postDelayed(() -> {
+            if (destroyed || ratioPageView == null) return;
+            closeRatioPage();
+            rebuildMenusForLanguage();
+            openRatioPage();
+        }, 800);
     }
 
     private void applyScreenSize(final int longSide, final int shortSide, final boolean portrait) {
@@ -636,6 +676,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             final boolean ok = setScreenSize(longSide, shortSide, portrait);
             handler.post(() -> {
                 refreshRatioButtons();
+                if (ok) rebuildMenusAfterResize();
                 if (!ok) Toast.makeText(this, "เปลี่ยนไม่ได้ เช็ก Shizuku", Toast.LENGTH_SHORT).show();
             });
         }).start();
