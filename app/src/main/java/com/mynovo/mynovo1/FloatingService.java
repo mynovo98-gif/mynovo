@@ -234,6 +234,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private Map<View, Float> buttonSensYDownMap = new HashMap<>(); // [Y-DOWN] ไม่มีค่า = ใช้เท่ากับ Y ขึ้น
     private Map<View, Boolean> buttonSensYDownOnMap = new HashMap<>(); // [Y-DOWN] สวิตช์เปิด/ปิด (ไม่มีค่า = ปิด)
     private Map<View, Integer> buttonHzMap = new HashMap<>();
+    private Map<View, Integer> buttonSteadyMap = new HashMap<>(); // ความนิ่ง 0-10
     private Map<View, float[]> buttonFlickMap = new HashMap<>();
 
     // [0]=flick mode (1=bit) [1]=lockMaxV [2..4]=bit params [5]=ty
@@ -431,7 +432,37 @@ public class FloatingService extends Service implements MouseController.MouseEve
         refreshRateButtons();
     }
 
+    // ===== [16:9] เปลี่ยนสัดส่วนจอด้วย wm size ผ่าน Shizuku =====
+    private boolean ratio169On() {
+        return getSharedPreferences("MynovoSettings", MODE_PRIVATE).contains("ratio169_prev");
+    }
+
+    private synchronized boolean setRatio169(boolean on) {
+        android.content.SharedPreferences sp = getSharedPreferences("MynovoSettings", MODE_PRIVATE);
+        if (!on) {
+            if (!sp.contains("ratio169_prev")) return true;
+            String prev = sp.getString("ratio169_prev", "");
+            if (runShizukuShell("wm size " + (prev.isEmpty() ? "reset" : prev)) == null) return false;
+            sp.edit().remove("ratio169_prev").commit();
+            return true;
+        }
+        if (sp.contains("ratio169_prev")) return true;
+        String out = runShizukuShell("wm size");
+        if (out == null) return false;
+        java.util.regex.Matcher ph = java.util.regex.Pattern.compile("Physical size: (\\d+)x(\\d+)").matcher(out);
+        if (!ph.find()) return false;
+        java.util.regex.Matcher ov = java.util.regex.Pattern.compile("Override size: (\\d+x\\d+)").matcher(out);
+        String prev = ov.find() ? ov.group(1) : "";
+        int w = Integer.parseInt(ph.group(1));
+        int h = Integer.parseInt(ph.group(2));
+        if (w < h) h = w * 16 / 9; else w = h * 16 / 9;
+        sp.edit().putString("ratio169_prev", prev).commit(); // จำค่าเดิมก่อนเปลี่ยน
+        runShizukuShell("wm size " + w + "x" + h);
+        return true;
+    }
+
     private void restoreNavBlocking() {
+        setRatio169(false);
         restoreRefreshRate();
         runShizukuShell("appops set " + getPackageName() + " PROJECT_MEDIA default"); // [REC]
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -936,7 +967,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             buttonAlphaMap.clear();
             buttonSensXMap.clear();
             buttonSensYMap.clear(); buttonSensYDownMap.clear(); buttonSensYDownOnMap.clear();
-            buttonHzMap.clear();
+            buttonHzMap.clear(); buttonSteadyMap.clear();
             buttonFlickMap.clear();
             clearAllRapidData();
 
@@ -1367,16 +1398,15 @@ public class FloatingService extends Service implements MouseController.MouseEve
             dialogLayout.setPadding(dpToPx(20), dpToPx(20), dpToPx(20), dpToPx(20));
 
             GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.parseColor("#1E2235"));
+            bg.setColor(Color.parseColor("#151823"));
             bg.setCornerRadius(dpToPx(20));
-            bg.setStroke(dpToPx(1), Color.parseColor("#3B4261"));
+            bg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
             dialogLayout.setBackground(bg);
 
             TextView tvTitle = new TextView(ui());
             tvTitle.setText(titleText);
-            tvTitle.setTextColor(Color.parseColor("#8BE9FD"));
-            tvTitle.setTextSize(16f);
-            tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+            tvTitle.setTextColor(Color.WHITE);
+            tvTitle.setTextSize(14f);
             tvTitle.setPadding(0, 0, 0, dpToPx(10));
             dialogLayout.addView(tvTitle);
 
@@ -3837,7 +3867,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             GradientDrawable bg = new GradientDrawable();
             bg.setColor(Color.parseColor("#151823"));
             bg.setCornerRadius(dpToPx(20));
-            bg.setStroke(dpToPx(1), Color.parseColor("#44496B"));
+            bg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
             card.setBackground(bg);
 
             TextView title = restLabel(Lang.tr("เลือก GIF สำหรับพรีเช็ต ") + (restPreset + 1));
@@ -4354,7 +4384,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             GradientDrawable menuBg = new GradientDrawable();
             menuBg.setColor(Color.parseColor("#DD161925"));
             menuBg.setCornerRadius(dpToPx(12));
-            menuLayout.setBackground(menuBg);
+            menuLayout.setBackground(windowBg());
 
             LinearLayout rowLayout = new LinearLayout(ui());
             rowLayout.setOrientation(LinearLayout.HORIZONTAL);
@@ -5025,9 +5055,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
         });
 
         TextView minus = createStepButton("-");
-        minus.setOnClickListener(v -> bar.setProgress(Math.max(0, bar.getProgress() - 1)));
+        minus.setOnClickListener(v -> { bar.setProgress(Math.max(0, bar.getProgress() - 1)); savePresetToCloud(); });
         TextView plus = createStepButton("+");
-        plus.setOnClickListener(v -> bar.setProgress(Math.min(bar.getMax(), bar.getProgress() + 1)));
+        plus.setOnClickListener(v -> { bar.setProgress(Math.min(bar.getMax(), bar.getProgress() + 1)); savePresetToCloud(); });
 
         row.addView(minus);
         row.addView(bar);
@@ -5401,6 +5431,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 mouseController.setViewSensitivity(sx != null ? sx : 1f, syUp, sepDown ? syd : syUp);
                 Integer hz = buttonHzMap.get(b);
                 mouseController.setViewHz(hz != null ? hz : 500);
+                Integer st = buttonSteadyMap.get(b);
+                mouseController.setSteadiness(st != null ? st : 0);
                 float[] fc = flickCfg(b);
                 mouseController.setViewFlickAccel(fc[0] > 0.5f);
                 mouseController.setLockMaxV(fc[1]);
@@ -5917,9 +5949,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
         });
 
         TextView minus = createStepButton("-");
-        minus.setOnClickListener(v -> bar.setProgress(Math.max(0, bar.getProgress() - 1)));
+        minus.setOnClickListener(v -> { bar.setProgress(Math.max(0, bar.getProgress() - 1)); savePresetToCloud(); });
         TextView plus = createStepButton("+");
-        plus.setOnClickListener(v -> bar.setProgress(Math.min(bar.getMax(), bar.getProgress() + 1)));
+        plus.setOnClickListener(v -> { bar.setProgress(Math.min(bar.getMax(), bar.getProgress() + 1)); savePresetToCloud(); });
 
         row.addView(minus);
         row.addView(bar);
@@ -6390,24 +6422,36 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }).start();
     }
 
+    // สไตล์หน้าต่างเดียวกับ "ตั้งค่าเป้ากลางจอ"
+    private GradientDrawable windowBg() {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(Color.parseColor("#151823"));
+        g.setCornerRadius(dpToPx(20));
+        g.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
+        return g;
+    }
+
+    private GradientDrawable closeBg() {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(Color.parseColor("#44496B"));
+        g.setCornerRadius(dpToPx(10));
+        return g;
+    }
+
     private void createIconSettingsWindow() {
         try {
             final LinearLayout outer = new LinearLayout(ui());
             outer.setOrientation(LinearLayout.VERTICAL);
             outer.setPadding(dpToPx(20), dpToPx(20), dpToPx(20), dpToPx(20));
 
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.parseColor("#282B3E"));
-            bg.setCornerRadius(0); // [LAYOUT FIX] มุมเหลี่ยม ไม่โค้งมน
-            bg.setStroke(dpToPx(2), Color.parseColor("#44496B"));
-            outer.setBackground(bg);
+            outer.setBackground(windowBg());
 
             TextView tvTitle = new TextView(ui());
             tvTitle.setText(Lang.tr("System Settings"));
             tvTitle.setTextColor(Color.WHITE);
-            tvTitle.setTextSize(18f);
-            tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
-            tvTitle.setGravity(Gravity.CENTER);
+            tvTitle.setTextSize(14f);
+            tvTitle.setTypeface(null, android.graphics.Typeface.NORMAL);
+            tvTitle.setGravity(Gravity.START);
             tvTitle.setPadding(0, 0, 0, dpToPx(8));
             outer.addView(tvTitle);
 
@@ -6637,6 +6681,33 @@ public class FloatingService extends Service implements MouseController.MouseEve
             layout.addView(rateRow);
             refreshRateButtons();
 
+            // [16:9] ปุ่มเปิด/ปิดสัดส่วนจอ 16:9 (รูป res/drawable/btn_ratio_169.png)
+            layout.addView(createCompactLabel("ตั้งค่าหน้าจอ"));
+            final Button btnRatio = createSubMenuOption(
+                    ratio169On() ? "16:9 เปิดอยู่" : "16:9 ปิดอยู่", "#2E3447", null);
+            btnRatio.setLayoutParams(new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(44)));
+            int ratioIcon = getDrawableId("btn_ratio_169", 0);
+            if (ratioIcon != 0) {
+                android.graphics.drawable.Drawable d = getResources().getDrawable(ratioIcon, null);
+                d.setBounds(0, 0, dpToPx(32), dpToPx(32));
+                btnRatio.setCompoundDrawables(d, null, null, null);
+                btnRatio.setPadding(dpToPx(12), 0, dpToPx(12), 0);
+            }
+            styleModeButton(btnRatio, ratio169On());
+            btnRatio.setOnClickListener(v -> {
+                final boolean on = !ratio169On();
+                new Thread(() -> {
+                    final boolean ok = setRatio169(on);
+                    btnRatio.post(() -> {
+                        btnRatio.setText(!ok ? "เปลี่ยนไม่ได้ เช็ก Shizuku"
+                                : ratio169On() ? "16:9 เปิดอยู่" : "16:9 ปิดอยู่");
+                        styleModeButton(btnRatio, ratio169On());
+                    });
+                }).start();
+            });
+            layout.addView(btnRatio);
+
             // pointer location (same system option as in Developer options), switched through Shizuku
             layout.addView(createCompactLabel("ตำแหน่งตัวชี้"));
             final Button btnPointer = createSubMenuOption("...", "#2E3447", null);
@@ -6666,8 +6737,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
             Button btnClose = new Button(ui());
             btnClose.setText(Lang.tr("CLOSE"));
-            btnClose.setTextColor(Color.parseColor("#282B3E"));
-            btnClose.setBackgroundColor(Color.WHITE);
+            btnClose.setTextColor(Color.WHITE);
+            btnClose.setBackground(closeBg());
             btnClose.setTextSize(12f);
             LinearLayout.LayoutParams btnParams = new LinearLayout.LayoutParams(dpToPx(100), dpToPx(40));
             btnParams.gravity = Gravity.END;
@@ -6734,7 +6805,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         buttonAlphaMap.clear();
         buttonSensXMap.clear();
         buttonSensYMap.clear(); buttonSensYDownMap.clear(); buttonSensYDownOnMap.clear();
-        buttonHzMap.clear();
+        buttonHzMap.clear(); buttonSteadyMap.clear();
         buttonFlickMap.clear();
         clearAllRapidData();
 
@@ -6784,9 +6855,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
             TextView tvTitle = new TextView(ui());
             tvTitle.setText(Lang.tr("บันทึกปุ่ม"));
-            tvTitle.setTextColor(Color.parseColor("#8BE9FD"));
-            tvTitle.setTextSize(16f);
-            tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+            tvTitle.setTextColor(Color.WHITE);
+            tvTitle.setTextSize(14f);
             tvTitle.setGravity(Gravity.CENTER);
             tvTitle.setPadding(0, 0, 0, dpToPx(6));
             card.addView(tvTitle);
@@ -7468,8 +7538,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
             Button btnC = new Button(ui());
             btnC.setText(Lang.tr("CLOSE"));
-            btnC.setTextColor(Color.parseColor("#1B1E2E"));
-            btnC.setBackgroundColor(Color.WHITE);
+            btnC.setTextColor(Color.WHITE);
+            btnC.setBackground(closeBg());
             btnC.setTextSize(12f);
             LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dpToPx(100), dpToPx(40));
             cp.gravity = Gravity.END;
@@ -7716,7 +7786,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     buttonSensYMap.remove(mapBtnContainer);
                     buttonSensYDownMap.remove(mapBtnContainer);
                     buttonSensYDownOnMap.remove(mapBtnContainer);
-                    buttonHzMap.remove(mapBtnContainer);
+                    buttonHzMap.remove(mapBtnContainer); buttonSteadyMap.remove(mapBtnContainer);
                     buttonFlickMap.remove(mapBtnContainer);
                     savePresetToCloud();
                     syncEditXyPad(); // [EDIT XY PAD]
@@ -7933,21 +8003,17 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
             int bgRes = getDrawableId("bg_settings", 0);
             if (bgRes != 0) {
-                outer.setBackgroundResource(bgRes);
+                outer.setBackground(windowBg());
             } else {
-                GradientDrawable bg = new GradientDrawable();
-                bg.setColor(Color.parseColor("#1B1E2E"));
-                bg.setCornerRadius(dpToPx(16));
-                bg.setStroke(dpToPx(2), Color.parseColor("#44496B"));
-                outer.setBackground(bg);
+                outer.setBackground(windowBg());
             }
 
             TextView tvTitle = new TextView(ui());
             tvTitle.setText(Lang.tr("Button Settings"));
             tvTitle.setTextColor(Color.WHITE);
-            tvTitle.setTextSize(18f);
-            tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
-            tvTitle.setGravity(Gravity.CENTER);
+            tvTitle.setTextSize(14f);
+            tvTitle.setTypeface(null, android.graphics.Typeface.NORMAL);
+            tvTitle.setGravity(Gravity.START);
             tvTitle.setPadding(0, 0, 0, dpToPx(4));
             outer.addView(tvTitle);
 
@@ -7984,6 +8050,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 layout.addView(constExtra);
 
                 addHzRow(layout, container);
+                Integer stNow = buttonSteadyMap.get(container);
+                addIntRow(layout, "ความนิ่ง (0 = ปิด): ", 0, 10, stNow != null ? stNow : 0, v -> {
+                    buttonSteadyMap.put(container, v);
+                    applyViewSettingsFromButton();
+                });
                 addFlickSettings(layout, container, constExtra);
                 addStraightLineSettings(layout, container);
             }
@@ -8042,8 +8113,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
             Button btnClose = new Button(ui());
             btnClose.setText(Lang.tr("CLOSE"));
-            btnClose.setTextColor(Color.parseColor("#1B1E2E"));
-            btnClose.setBackgroundColor(Color.WHITE);
+            btnClose.setTextColor(Color.WHITE);
+            btnClose.setBackground(closeBg());
             btnClose.setTextSize(12f);
             LinearLayout.LayoutParams btnP = new LinearLayout.LayoutParams(dpToPx(100), dpToPx(40));
             btnP.gravity = Gravity.END;
@@ -8099,6 +8170,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (sydonv != null) obj.put("sydon", (boolean) sydonv);
                 Integer hzv = buttonHzMap.get(btn);
                 if (hzv != null) obj.put("hz", (int) hzv);
+                Integer stv = buttonSteadyMap.get(btn);
+                if (stv != null) obj.put("st", (int) stv);
                 float[] fc = buttonFlickMap.get(btn);
                 if (fc != null) {
                     obj.put("fm", (int) fc[0]);
@@ -8153,7 +8226,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 buttonAlphaMap.clear();
                 buttonSensXMap.clear();
                 buttonSensYMap.clear(); buttonSensYDownMap.clear(); buttonSensYDownOnMap.clear();
-                buttonHzMap.clear();
+                buttonHzMap.clear(); buttonSteadyMap.clear();
                 buttonFlickMap.clear();
                 clearAllRapidData();
                 if (dPadController != null) dPadController.release();
@@ -8185,6 +8258,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                             if (obj.has("sydon")) buttonSensYDownOnMap.put(added, obj.getBoolean("sydon"));
                             else if (obj.has("syd")) buttonSensYDownOnMap.put(added, true); // พรีเซ็ตที่เซฟค่าลงไว้ก่อนมีสวิตช์ = เปิด
                             if (obj.has("hz")) buttonHzMap.put(added, obj.getInt("hz"));
+                            if (obj.has("st")) buttonSteadyMap.put(added, obj.getInt("st"));
                             if (obj.has("fm")) {
                                 final float sl0 = (float) obj.optDouble("sl", 0.0);
                                 final float sa0 = (float) obj.optDouble("sa", 10.0);
@@ -8716,7 +8790,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         mappingButtons.clear();
         buttonKeyMap.clear();
         buttonTextViewMap.clear();
-        buttonHzMap.clear();
+        buttonHzMap.clear(); buttonSteadyMap.clear();
         buttonFlickMap.clear();
         try { clearAllRapidData(); } catch (Exception ignored) {}
         rapidFireRunnables.clear();
