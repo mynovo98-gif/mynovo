@@ -184,15 +184,23 @@ public class ScreenRecorder {
         return new int[]{align16(Math.round(sw * s)), align16(Math.round(sh * s))};
     }
 
-    /** Returns null if no encoder on this phone supports the combination. H.264 first, then HEVC. */
+    private static boolean isHardware(MediaCodecInfo info) {
+        if (Build.VERSION.SDK_INT >= 29) return info.isHardwareAccelerated();
+        String n = info.getName().toLowerCase(Locale.US);
+        return !n.startsWith("omx.google.") && !n.startsWith("c2.android.");
+    }
+
+    /** Returns null if no encoder on this phone supports the combination.
+     *  Hardware encoders first (H.264, then HEVC); software only as a last resort. */
     static Pick pick(int w, int h, int fps, int bps) {
         String[] mimes = Build.VERSION.SDK_INT >= 24
                 ? new String[]{MediaFormat.MIMETYPE_VIDEO_AVC, MediaFormat.MIMETYPE_VIDEO_HEVC}
                 : new String[]{MediaFormat.MIMETYPE_VIDEO_AVC};
         MediaCodecInfo[] all = new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos();
-        for (String mime : mimes) {
+        for (int pass = 0; pass < 2; pass++) for (String mime : mimes) {
             for (MediaCodecInfo info : all) {
                 if (!info.isEncoder()) continue;
+                if (isHardware(info) != (pass == 0)) continue;
                 try {
                     MediaCodecInfo.CodecCapabilities c = info.getCapabilitiesForType(mime);
                     MediaCodecInfo.VideoCapabilities v = c.getVideoCapabilities();
@@ -390,6 +398,7 @@ public class ScreenRecorder {
         if (Build.VERSION.SDK_INT >= 29) f.setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps);
         f.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 500_000L);
 
+        Log.i(TAG, "video encoder: " + p.codec + " " + width + "x" + height + " @" + fps);
         encoder = MediaCodec.createByCodecName(p.codec);
         encoder.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
         inputSurface = encoder.createInputSurface();

@@ -5490,6 +5490,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         int keyCode = event.getKeyCode();
         if (keyCode == KeyEvent.KEYCODE_BACK) {
+            // [RIGHT CLICK ASSIGN] with the system cursor shown, a right click can arrive as a BACK from the mouse
+            boolean fromMouse = (event.getSource() & android.view.InputDevice.SOURCE_MOUSE)
+                    == android.view.InputDevice.SOURCE_MOUSE;
+            if (fromMouse && isWaitingForKey && pendingMappingButton != null) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN) assignMouseRightToPending();
+                return true;
+            }
             if (hkWait != 0) { // [REC]
                 if (event.getAction() == KeyEvent.ACTION_DOWN) cancelHkWait();
                 return true;
@@ -8027,7 +8034,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
                                     && android.os.SystemClock.uptimeMillis() - keyWaitStartTime >= DOUBLE_CLICK_TIME_DELTA) {
                                 handler.removeCallbacks(longPressRun);
                                 handledAsDouble = true;
-                                assignMouseLeftToPending();
+                                if ((event.getButtonState() & MotionEvent.BUTTON_SECONDARY) != 0) {
+                                    assignMouseRightToPending();
+                                } else {
+                                    assignMouseLeftToPending();
+                                }
                                 return true;
                             }
                             initialX = btnParams.x; initialY = btnParams.y;
