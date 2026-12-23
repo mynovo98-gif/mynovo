@@ -677,6 +677,11 @@ public class MouseController {
     // ระบบบิต: ตัวคูณสูงสุด
     private volatile float bitMax = 4.0f;
 
+    // ===== ความไวแกน X / Y ของระบบบิต (แยกจากระบบคงที่) =====
+    // หน่วยเดียวกับหน้าตั้งค่า เช่น 350 / 0 = ใช้ค่าเดียวกับระบบคงที่
+    private static final int BIT_SENS_X = 0;
+    private static final int BIT_SENS_Y = 0;
+
     private long lastMoveNs = 0;
 
     // [ฟีเจอร์ล็อค VIP] ไม่ใช่ VIP = บังคับโหมดคงที่เสมอ (ไม่ใช่แค่ไม่ยอมเปลี่ยนค่า)
@@ -1320,7 +1325,11 @@ public class MouseController {
                     float bitK = 1f;
                     if (viewFlickAccel && bitGain > 0f) {
                         float dtMs = Math.max(1f, Math.min(32f, dtMsFull));
-                        float fvx = Math.abs(dx * gain * viewSensX) / dtMs;
+                        // วัดความเร็วจากค่าความไวที่ใช้หมุนจริง
+                        final float sx = (X_DIST_MODEL == 3 && X_USE_ORIG_SENS)
+                                ? (BIT_SENS_X > 0 ? BIT_SENS_X / 500f : xOrigSens)
+                                : gain * viewSensX * CONST_X_SPEED_SCALE;
+                        float fvx = Math.abs(dx * sx) / dtMs;
                         if (fvx > bitRef) {
                             bitK = Math.min(bitMax, 1f + bitGain * (fvx / bitRef - 1f));
                         }
@@ -1343,20 +1352,22 @@ public class MouseController {
                                         : Math.max(-MAX_FRAME_DELTA_X, Math.min(MAX_FRAME_DELTA_X, sumDx)))
                                 : dx;
                         final float mvX = ((X_DIST_MODEL == 3 && X_USE_ORIG_SENS)
-                                ? dxIn * xOrigSens
+                                ? dxIn * (viewFlickAccel && BIT_SENS_X > 0 ? BIT_SENS_X / 500f : xOrigSens)
                                 : dx * gain * viewSensX * CONST_X_SPEED_SCALE) * bitK;
 
                         // แกน Y: ชะลอเฉพาะตอนนิ้วเสมือนอยู่นอกจอ
-                        if (Y_USE_ORIG_SENS && yOrigSens > 0f) {
+                        final boolean bitY = viewFlickAccel && BIT_SENS_Y > 0;
+                        if (Y_USE_ORIG_SENS && (yOrigSens > 0f || bitY)) {
                             // แบบต้นฉบับ: dy ดิบ x (verticalSensitivity/500) เหมือนแกน X
                             // [แก้] ใช้ dy ที่ผ่าน SLC เมื่อเปิด SLC แกนใดแกนหนึ่ง (เดิมเช็คแค่ slcYEnabled ทำให้ SLC แกน X ไม่มีผลต่อ Y)
                             final float dyIn = (slcXEnabled || slcYEnabled)
                                     ? dy
                                     : Math.max(-1_000_000f, Math.min(1_000_000f, sumDy));
                             final float yDownRatio = viewSensY > 0f ? viewSensYDown / viewSensY : 1f;
+                            final float yUp = bitY ? BIT_SENS_Y / 500f : yOrigSens;
                             final float yMul = dyIn > 0f
-                                    ? (yOrigSensDown > 0f ? yOrigSensDown : yOrigSens * yDownRatio) // ลง
-                                    : yOrigSens;                                                      // ขึ้น
+                                    ? (!bitY && yOrigSensDown > 0f ? yOrigSensDown : yUp * yDownRatio) // ลง
+                                    : yUp;                                                             // ขึ้น
                             viewY += dyIn * yMul;
                         } else {
                             viewY += dy * gain * (dy > 0f ? viewSensYDown : viewSensY)

@@ -180,6 +180,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private boolean flashTapOn = true;
     // [DPAD SPEED] walk button speed level 1-10 (saved permanently)
     private int dpadSpeedLevel = DPadController.DEFAULT_SPEED_LEVEL;
+    private int dpadRadiusPct = Math.round(DPadController.DEFAULT_RADIUS_RATIO * 100f); // [DPAD RADIUS]
     private Button btnFlashOn = null;
     private Button btnFlashOff = null;
 
@@ -660,6 +661,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             flashTapOn = cp.getBoolean("flash_tap", true); // [FLASH TAP]
             dpadSpeedLevel = Math.max(DPadController.MIN_SPEED_LEVEL, Math.min(DPadController.MAX_SPEED_LEVEL,
                     cp.getInt("dpad_speed", DPadController.DEFAULT_SPEED_LEVEL))); // [DPAD SPEED]
+            dpadRadiusPct = Math.max(10, Math.min(150, cp.getInt("dpad_radius", dpadRadiusPct))); // [DPAD RADIUS]
             loadRestPreset(cp.getInt("rest_preset", 0)); // [REST]
             // [RECOIL]
             recoilOn = cp.getBoolean("recoil_on", false);
@@ -5042,6 +5044,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void addDpadKeySettings(LinearLayout layout) {
         addDpadSpeedSettings(layout); // [DPAD SPEED]
+        // [DPAD RADIUS] ระยะลากจากกึ่งกลาง เป็น % ของขนาดปุ่มเดิน
+        addIntRow(layout, "รัศมีการลาก (%): ", 10, 150, dpadRadiusPct, v -> {
+            dpadRadiusPct = v;
+            if (dPadController != null) dPadController.setRadiusRatio(v / 100f);
+            getSharedPreferences("MynovoCore", MODE_PRIVATE).edit().putInt("dpad_radius", v).apply();
+        });
         layout.addView(createSettingsLabel(Lang.tr("Walk keys (D-Pad)")));
         LinearLayout row1 = cloudRow();
         LinearLayout row2 = cloudRow();
@@ -6133,7 +6141,15 @@ public class FloatingService extends Service implements MouseController.MouseEve
         card.setLayoutParams(cardParams);
 
         ImageView ivIcon = new ImageView(ui());
-        ivIcon.setImageDrawable(createMenuIcon(iconType));
+        // ใช้รูปเดียวกับตัวปุ่มจริง / ไม่มีรูป (Rapid tap) = ไอคอนเส้น
+        final String[] iconNames = {"btn_circle_outline", "ic_dpad_blue", "btn_fps_eye", "", "btn_fire"};
+        int iconRes = iconNames[iconType].isEmpty() ? 0 : getDrawableId(iconNames[iconType], 0);
+        if (iconRes != 0) {
+            ivIcon.setImageResource(iconRes);
+            ivIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        } else {
+            ivIcon.setImageDrawable(createMenuIcon(iconType));
+        }
         card.addView(ivIcon, new LinearLayout.LayoutParams(dpToPx(34), dpToPx(34)));
 
         TextView tvLabel = new TextView(ui());
@@ -6265,7 +6281,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
         if (tapDotsView != null && tapDotsWm == windowManager && tapDotsView.getParent() != null) return;
         removeTapDots();
-        TapDotsView v = new TapDotsView(ui(), dpToPx(14));
+        TapDotsView v = new TapDotsView(ui(), dpToPx(10));
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT, overlayType(),
@@ -6275,7 +6291,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.TOP | Gravity.START;
-        lp.alpha = 0.7f; // above 0.8 Android 12+ blocks touches passing through
+        lp.alpha = 0.45f; // above 0.8 Android 12+ blocks touches passing through
         if (Build.VERSION.SDK_INT >= 28) {
             lp.layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
@@ -7595,6 +7611,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 // [FLASH TAP] apply the saved on/off state
                 dPadController.setFlashTap(flashTapOn);
                 dPadController.setSpeedLevel(dpadSpeedLevel); // [DPAD SPEED]
+                dPadController.setRadiusRatio(dpadRadiusPct / 100f); // [DPAD RADIUS]
             }
 
             TextView mapBtn = new TextView(ui());
@@ -7949,7 +7966,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
             if ("HIDE_MOUSE".equals(type)) {
-                // [EDIT XY PAD] X / Y speed now sits beside the view button in edit mode
+                // [EDIT XY PAD] X / Y speed: here and also beside the view button in edit mode
+                addSensXYPad(layout, container);
                 addYDownSettings(layout, container); // [Y-DOWN]
 
                 // [removed] the "X axis boost" and "stickiness" rows were removed from the View settings.
