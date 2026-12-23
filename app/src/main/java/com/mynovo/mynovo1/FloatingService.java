@@ -7264,6 +7264,28 @@ public class FloatingService extends Service implements MouseController.MouseEve
             handler.removeCallbacks(recoilOverlayTick);
             handler.post(recoilOverlayTick);
 
+            // [EXIT APP]
+            layout.addView(createCompactLabel("ปิดแอปทั้งหมด"));
+            final Button btnExit = createSubMenuOption("กดอีกครั้งเพื่อยืนยัน", "#FF5555", null);
+            btnExit.setLayoutParams(new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(38)));
+            btnExit.setText(Lang.tr("ปิดแอป"));
+            final boolean[] exitArmed = {false};
+            btnExit.setOnClickListener(v -> {
+                if (!exitArmed[0]) {
+                    exitArmed[0] = true;
+                    btnExit.setText("กดอีกครั้งเพื่อยืนยัน");
+                    handler.postDelayed(() -> {
+                        exitArmed[0] = false;
+                        if (btnExit.getParent() != null) btnExit.setText(Lang.tr("ปิดแอป"));
+                    }, 3000);
+                    return;
+                }
+                killOnDestroy = true;
+                stopSelf();
+            });
+            layout.addView(btnExit);
+
             // [ESC BACK]
             layout.addView(createCompactLabel("ปุ่ม ESC ออกเกม (ย้อนกลับ)"));
             final Button btnEsc = createSubMenuOption(
