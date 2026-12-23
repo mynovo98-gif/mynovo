@@ -8047,10 +8047,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 refreshRapidMode.run();
 
                 Integer r = buttonIntervalMap.get(container);
-                addIntRow(layout, Lang.tr("Interval between taps (ms): "), 2, 500, r != null ? r : 100,
+                addIntRow(layout, Lang.tr("Interval between taps (ms): "), 1, 500, r != null ? r : 100,
                         v -> buttonIntervalMap.put(container, v));
                 Integer p = buttonPressMsMap.get(container);
-                addIntRow(layout, Lang.tr("Click duration (ms): "), 2, 100, p != null ? p : 25,
+                addIntRow(layout, Lang.tr("Click duration (ms): "), 1, 100, p != null ? p : 25,
                         v -> buttonPressMsMap.put(container, v));
             }
 
@@ -8206,7 +8206,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                             } else if (obj.has("rate")) {
                                 // old presets stored taps/sec, convert to ms
                                 int oldRate = Math.max(1, obj.getInt("rate"));
-                                buttonIntervalMap.put(added, Math.max(2, Math.round(1000f / oldRate)));
+                                buttonIntervalMap.put(added, Math.max(1, Math.round(1000f / oldRate)));
                             }
                             if (obj.has("tg")) buttonRapidToggleMap.put(added, obj.getInt("tg") == 1);
                             if (obj.has("pms")) buttonPressMsMap.put(added, obj.getInt("pms"));

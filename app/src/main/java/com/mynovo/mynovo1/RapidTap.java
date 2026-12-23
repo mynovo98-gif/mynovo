@@ -25,7 +25,7 @@ public class RapidTap {
     public static final float MIN_RATE = 1f;
     public static final float MAX_RATE = 30f;
     private static final long MIN_PRESS_MS = 1L;
-    public static final long MIN_INTERVAL_MS = 2L;
+    public static final long MIN_INTERVAL_MS = 1L;
 
     // event ที่ค้างในคิว TouchSimulator ได้สูงสุดกี่ตัวก่อนจะข้ามรอบแตะ
     private static final int MAX_PENDING = 3;
@@ -68,7 +68,7 @@ public class RapidTap {
     private final int pointerId;
     private volatile float x, y;
     private volatile float rate = 10f;
-    // ช่วงห่างระหว่างการแตะแต่ละครั้ง (ms) ตั้งตรงๆ ได้ละเอียดถึง 2ms
+    // ช่วงห่างระหว่างการแตะแต่ละครั้ง (ms) ตั้งตรงๆ ได้ละเอียดถึง 1ms
     private volatile long intervalMs = 100L;
     private volatile long pressMs = 25L;
 
@@ -160,9 +160,9 @@ public class RapidTap {
             long press = Math.min(pressMs, Math.max(MIN_PRESS_MS, interval - 1L));
             handler.postAtTime(upRunnable, start + press);
             // [สมูท] คำนวณรอบถัดไปจากเวลาที่ "ตั้งใจ" ไม่ใช่เวลาที่ทำงานจริง (ถ้าช้าไปไม่เกิน 1 interval)
-            // จังหวะจึงไม่เพี้ยนสะสม แต่ต้องเว้นหลังปล่อยนิ้วอย่างน้อย 2ms ไม่ให้ขึ้น-ลงติดกันจนเกมรวมเป็นแตะเดียว
+            // จังหวะจึงไม่เพี้ยนสะสม แต่ต้องเว้นหลังปล่อยนิ้ว2ms (ยกเว้นตั้งช่วงสั้นมาก) ไม่ให้ขึ้น-ลงติดกันจนเกมรวมเป็นแตะเดียว
             long base = (plannedDownAt != 0 && start - plannedDownAt < interval) ? plannedDownAt : start;
-            nextDownAt = Math.max(base + interval, start + press + 2L);
+            nextDownAt = Math.max(base + interval, start + press + Math.max(0L, Math.min(2L, interval - press)));
             plannedDownAt = nextDownAt;
         }
     };
