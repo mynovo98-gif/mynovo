@@ -433,6 +433,19 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     // ===== [16:9] เปลี่ยนสัดส่วนจอด้วย wm size ผ่าน Shizuku =====
+    private Button ratioSettingsBtn; // ปุ่มในหน้าตั้งค่า
+    private ImageView ratioBarBtn;   // ปุ่มบนแถบตั้งค่า 2
+
+    // ให้สถานะของทั้งสองปุ่มตรงกัน
+    private void refreshRatioButtons() {
+        boolean on = ratio169On();
+        if (ratioSettingsBtn != null) {
+            ratioSettingsBtn.setText(on ? "16:9 เปิดอยู่" : "16:9 ปิดอยู่");
+            styleModeButton(ratioSettingsBtn, on);
+        }
+        if (ratioBarBtn != null) ratioBarBtn.setAlpha(on ? 1f : 0.5f);
+    }
+
     private boolean ratio169On() {
         return getSharedPreferences("MynovoSettings", MODE_PRIVATE).contains("ratio169_prev");
     }
@@ -2822,6 +2835,37 @@ public class FloatingService extends Service implements MouseController.MouseEve
             btn.setOnClickListener(v -> onReplayBarClick());
             bar.addView(btn);
 
+            // [16:9] ถ้ามีรูป btn_ratio_169 จะเรียง 4 ปุ่มเท่าๆ กัน: พักจอ, กล้อง, เป้า, 16:9
+            final int ratioRes = getDrawableId("btn_ratio_169", 0);
+            if (ratioRes != 0) {
+                ilp.rightMargin = Math.round(iconSize * 0.565f);
+                ImageView ratio = new ImageView(ui());
+                ratio.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                ratio.setImageResource(ratioRes);
+                FrameLayout.LayoutParams glp = new FrameLayout.LayoutParams(iconSize, iconSize);
+                glp.gravity = Gravity.CENTER;
+                glp.leftMargin = Math.round(iconSize * 1.7f);
+                ratio.setLayoutParams(glp);
+                ratio.setClickable(true);
+                ratio.setContentDescription("สัดส่วนจอ 16:9");
+                ratioBarBtn = ratio;
+                refreshRatioButtons(); // จาง = ปิดอยู่
+                ratio.setOnClickListener(v -> {
+                    final boolean on = !ratio169On();
+                    new Thread(() -> {
+                        final boolean ok = setRatio169(on);
+                        ratio.post(() -> {
+                            refreshRatioButtons();
+                            Toast.makeText(FloatingService.this,
+                                    !ok ? "เปลี่ยนไม่ได้ เช็ก Shizuku"
+                                            : ratio169On() ? "16:9 เปิดอยู่" : "16:9 ปิดอยู่",
+                                    Toast.LENGTH_SHORT).show();
+                        });
+                    }).start();
+                });
+                bar.addView(ratio);
+            }
+
             // crosshair icon to the right of the camera (image: res/drawable/btn_aim.png), opens crosshair settings
             int aimRes = getDrawableId("btn_aim", 0);
             if (aimRes != 0) {
@@ -2830,7 +2874,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 aim.setImageResource(aimRes);
                 FrameLayout.LayoutParams alp = new FrameLayout.LayoutParams(iconSize, iconSize);
                 alp.gravity = Gravity.CENTER;
-                alp.leftMargin = Math.round(iconSize * 1.4f);
+                alp.leftMargin = Math.round(iconSize * (ratioRes != 0 ? 0.565f : 1.4f));
                 aim.setLayoutParams(alp);
                 aim.setClickable(true);
                 aim.setContentDescription("เป้ากลางจอ");
@@ -2845,7 +2889,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             restBtn.setContentDescription("พักหน้าจอ");
             FrameLayout.LayoutParams rlp = new FrameLayout.LayoutParams(iconSize, iconSize);
             rlp.gravity = Gravity.CENTER;
-            rlp.rightMargin = Math.round(iconSize * 1.4f);
+            rlp.rightMargin = Math.round(iconSize * (ratioRes != 0 ? 1.7f : 1.4f));
             restBtn.setLayoutParams(rlp);
             restBtn.setOnClickListener(v -> openRestSettings());
             bar.addView(restBtn);
@@ -3861,25 +3905,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (destroyed || windowManager == null) return;
         closeGifChooser();
         try {
-            LinearLayout card = new LinearLayout(ui());
-            card.setOrientation(LinearLayout.VERTICAL);
-            card.setPadding(dpToPx(14), dpToPx(12), dpToPx(14), dpToPx(12));
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.parseColor("#151823"));
-            bg.setCornerRadius(dpToPx(20));
-            bg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
-            card.setBackground(bg);
-
-            TextView title = restLabel(Lang.tr("เลือก GIF สำหรับพรีเช็ต ") + (restPreset + 1));
-            title.setTextSize(14f);
-            title.setTextColor(Color.WHITE);
-            card.addView(title);
+            LinearLayout card = sidePanel(Lang.tr("เลือก GIF สำหรับพรีเช็ต ") + (restPreset + 1),
+                    v -> closeGifChooser());
 
             java.io.File[] files = listGifLibrary();
-            ScrollView sv = new ScrollView(ui());
             LinearLayout list = new LinearLayout(ui());
             list.setOrientation(LinearLayout.VERTICAL);
-            sv.addView(list);
+            addSideScroll(card, list);
 
             if (files.length == 0) {
                 TextView empty = restLabel(Lang.tr("ยังไม่มี GIF ที่อัปโหลด\nไปที่หน้าแรกของแอป กดปุ่มปากกา แล้วกด \"อัปโหลด GIF\""));
@@ -3913,19 +3945,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 r.addView(del);
                 list.addView(r);
             }
-            card.addView(sv, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(170)));
+            
 
-            LinearLayout actions = cloudRow();
-            actions.setPadding(0, dpToPx(8), 0, 0);
-            actions.addView(createSubMenuOption(Lang.tr("CLOSE"), "#2E3447", v -> closeGifChooser()));
-            card.addView(actions);
-
-            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                    dpToPx(340), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
-            lp.gravity = Gravity.CENTER;
-            windowManager.addView(card, lp);
+            windowManager.addView(card, sidePanelParams());
             gifChooseView = card;
             bringCursorToFront();
         } catch (Exception e) {
@@ -3965,23 +3987,19 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (menuView != null) menuView.setVisibility(View.GONE);
             if (floatingView != null) floatingView.setVisibility(View.GONE);
 
+            LinearLayout panel = sidePanel(Lang.tr("ตั้งค่าพักหน้าจอ"), v -> {
+                saveRestPreset();
+                closeRestSettings();
+                if (menuView != null) menuView.setVisibility(View.VISIBLE);
+                isMenuShown = true;
+                updateEditModeUI();
+            });
             LinearLayout card = new LinearLayout(ui());
             card.setOrientation(LinearLayout.VERTICAL);
-            card.setPadding(dpToPx(16), dpToPx(12), dpToPx(16), dpToPx(12));
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.parseColor("#151823"));
-            bg.setCornerRadius(dpToPx(20));
-            bg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
-            card.setBackground(bg);
+            addSideScroll(panel, card);
 
-            // ----- หัวข้อ + พรีเช็ต 1/2/3 อยู่แถวเดียวกัน -----
+            // ----- พรีเช็ต 1/2/3 -----
             LinearLayout head = cloudRow();
-            head.setGravity(Gravity.CENTER_VERTICAL);
-            TextView title = restLabel(Lang.tr("ตั้งค่าพักหน้าจอ"));
-            title.setTextSize(14f);
-            title.setTextColor(Color.WHITE);
-            head.addView(title, new LinearLayout.LayoutParams(0,
-                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
             final Button[] presetBtns = new Button[3];
             for (int i = 0; i < 3; i++) {
                 final int slot = i;
@@ -3992,7 +4010,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     saveRestPreset();
                     if (restRefreshUi != null) restRefreshUi.run();
                 });
-                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dpToPx(78), dpToPx(36));
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dpToPx(36), 1f);
                 p.setMargins(dpToPx(3), 0, dpToPx(3), 0);
                 presetBtns[i].setLayoutParams(p);
                 presetBtns[i].setPadding(0, 0, 0, 0);
@@ -4081,13 +4099,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (floatingView != null) floatingView.setVisibility(View.VISIBLE);
                 showRestScreen();
             }));
-            actions.addView(createSubMenuOption(Lang.tr("CLOSE"), "#2E3447", v -> {
-                saveRestPreset();
-                closeRestSettings();
-                if (menuView != null) menuView.setVisibility(View.VISIBLE);
-                isMenuShown = true;
-                updateEditModeUI();
-            }));
+            
             card.addView(actions);
 
             // อัปเดตทุกส่วนของหน้าตามพรีเช็ตปัจจุบัน
@@ -4103,13 +4115,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             };
             restRefreshUi.run();
 
-            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                    dpToPx(400), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
-            lp.gravity = Gravity.CENTER;
-
-            windowManager.addView(card, lp);
-            restSetView = card;
+            windowManager.addView(panel, sidePanelParams());
+            restSetView = panel;
             bringCursorToFront();
             updateEditModeUI();
         } catch (Exception e) {
@@ -4231,14 +4238,15 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (floatingView != null) floatingView.setVisibility(View.GONE);
             loadCrosshairSettings();
 
+            LinearLayout panel = sidePanel(Lang.tr("ตั้งค่าเป้ากลางจอ"), v -> {
+                closeCrosshairSettings();
+                if (menuView != null) menuView.setVisibility(View.VISIBLE);
+                isMenuShown = true;
+                updateEditModeUI();
+            });
             LinearLayout card = new LinearLayout(ui());
             card.setOrientation(LinearLayout.VERTICAL);
-            card.setPadding(dpToPx(14), dpToPx(10), dpToPx(14), dpToPx(12));
-
-            TextView title = restLabel(Lang.tr("ตั้งค่าเป้ากลางจอ"));
-            title.setTextSize(14f);
-            title.setTextColor(Color.WHITE);
-            card.addView(title);
+            addSideScroll(panel, card);
 
             final Button toggle = createSubMenuOption("", "#2E3447", null);
             toggle.setLayoutParams(new LinearLayout.LayoutParams(
@@ -4331,42 +4339,77 @@ public class FloatingService extends Service implements MouseController.MouseEve
             });
             card.addView(alphaBar);
 
-            Button close = createSubMenuOption(Lang.tr("CLOSE"), "#44496B", v -> {
-                closeCrosshairSettings();
-                if (menuView != null) menuView.setVisibility(View.VISIBLE);
-                isMenuShown = true;
-                updateEditModeUI();
-            });
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(40));
-            clp.topMargin = dpToPx(8);
-            card.addView(close, clp);
-
-            android.widget.ScrollView scroll = new android.widget.ScrollView(ui());
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.parseColor("#151823"));
-            bg.setCornerRadius(dpToPx(20));
-            bg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
-            scroll.setBackground(bg);
-            scroll.addView(card);
-
-            // ชิดซ้าย เพื่อให้เห็นเป้ากลางจอขณะปรับ
-            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                    dpToPx(290),
-                    Math.min(dpToPx(360), Math.round(realScreenSize()[1] * 0.9f)),
-                    overlayType(),
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
-            lp.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
-            lp.x = dpToPx(16);
-
-            windowManager.addView(scroll, lp);
-            crosshairSetView = scroll;
+            windowManager.addView(panel, sidePanelParams());
+            crosshairSetView = panel;
             refreshCrosshair();
             bringCursorToFront();
             updateEditModeUI();
         } catch (Exception e) {
             Log.e("AIM", "openCrosshairSettings failed", e);
         }
+    }
+
+    // ===== [SIDE PANEL] one shared style for every settings window (same as "Add control") =====
+    private static final int SIDE_PANEL_DP = 300;
+
+    private LinearLayout sidePanel(String title, View.OnClickListener onClose) {
+        LinearLayout panel = new LinearLayout(ui());
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dpToPx(8), dpToPx(4), dpToPx(8), dpToPx(8));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#151823"));
+        bg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
+        panel.setBackground(bg);
+
+        LinearLayout header = new LinearLayout(ui());
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(0, 0, 0, dpToPx(4));
+
+        TextView tv = new TextView(ui());
+        tv.setText(title);
+        tv.setTextColor(Color.WHITE);
+        tv.setTextSize(15f);
+        tv.setTypeface(null, android.graphics.Typeface.BOLD);
+        header.addView(tv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView x = new TextView(ui());
+        x.setText("X");
+        x.setTextColor(Color.parseColor("#8C92A4"));
+        x.setTextSize(16f);
+        x.setGravity(Gravity.CENTER);
+        x.setPadding(dpToPx(12), dpToPx(6), dpToPx(6), dpToPx(6));
+        x.setOnClickListener(onClose);
+        header.addView(x);
+        panel.addView(header);
+        return panel;
+    }
+
+    // the content scrolls and takes all the height left under the header
+    private void addSideScroll(LinearLayout panel, View content) {
+        ScrollView sv = new ScrollView(ui());
+        sv.setFillViewport(true);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        showScrollBar(sv);
+        content.setPadding(content.getPaddingLeft(), content.getPaddingTop(), dpToPx(6), content.getPaddingBottom());
+        sv.addView(content, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        panel.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+    }
+
+    // full height, flush to the left edge
+    private WindowManager.LayoutParams sidePanelParams() {
+        WindowManager.LayoutParams p = new WindowManager.LayoutParams(
+                dpToPx(SIDE_PANEL_DP), WindowManager.LayoutParams.MATCH_PARENT, overlayType(),
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT);
+        p.gravity = Gravity.TOP | Gravity.START;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        }
+        return p;
     }
 
     private void createMenuWindow() {
@@ -5520,25 +5563,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         layout.addView(row);
     }
 
-    // [XY PAD] Two columns side by side:   ▲      ▲
-    //                                      X 1.00  Y 1.00
-    //                                      ▼      ▼
-    // Tap = one step (0.01); hold = keeps repeating (5x faster after ~1 s). The value shown is the value in use.
-    private void addSensXYPad(LinearLayout layout, final View container) {
-        layout.addView(createSettingsLabel(Lang.tr("X axis speed: ").replace(":", "").trim() + " / "
-                + Lang.tr("Y axis speed: ").replace(":", "").trim()));
-        LinearLayout row = new LinearLayout(ui());
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER);
-        row.addView(createSensColumn(container, 0, "X"));
-        View gap = new View(ui());
-        gap.setLayoutParams(new LinearLayout.LayoutParams(dpToPx(48), 1));
-        row.addView(gap);
-        row.addView(createSensColumn(container, 1, "Y"));
-        layout.addView(row, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-    }
-
     private View createSensColumn(final View container, final int axis, final String letter) {
         final float MIN = 0.01f, MAX = 10.0f, STEP = 0.01f;
         final Map<View, Float> map = axis == 0 ? buttonSensXMap : buttonSensYMap;
@@ -6450,33 +6474,17 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void createIconSettingsWindow() {
         try {
-            final LinearLayout outer = new LinearLayout(ui());
-            outer.setOrientation(LinearLayout.VERTICAL);
-            outer.setPadding(dpToPx(20), dpToPx(20), dpToPx(20), dpToPx(20));
+            final LinearLayout outer = sidePanel(Lang.tr("System Settings"), v -> {
+                if (isWaitingToggleKey) cancelToggleKeyWait();
+                if (isWaitingForKey) cancelKeyWait();
+                iconSettingsView.setVisibility(View.GONE);
+                menuView.setVisibility(View.VISIBLE);
+                updateEditModeUI();
+            });
 
-            outer.setBackground(windowBg());
-
-            TextView tvTitle = new TextView(ui());
-            tvTitle.setText(Lang.tr("System Settings"));
-            tvTitle.setTextColor(Color.WHITE);
-            tvTitle.setTextSize(14f);
-            tvTitle.setTypeface(null, android.graphics.Typeface.NORMAL);
-            tvTitle.setGravity(Gravity.START);
-            tvTitle.setPadding(0, 0, 0, dpToPx(8));
-            outer.addView(tvTitle);
-
-            // [LAYOUT FIX] ScrollView ธรรมดาแบบ weight=1 กินพื้นที่ที่เหลือทั้งหมด
-            // (แทนแบบเดิมที่จำกัดความสูงตายตัว ทำให้เหลือพื้นที่ว่างด้านล่างเยอะ)
-            android.widget.ScrollView sv = new android.widget.ScrollView(ui());
-            sv.setFillViewport(true);
-            sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
             final LinearLayout layout = new LinearLayout(ui());
             layout.setOrientation(LinearLayout.VERTICAL);
-            sv.addView(layout, new android.widget.ScrollView.LayoutParams(
-                    android.widget.ScrollView.LayoutParams.MATCH_PARENT,
-                    android.widget.ScrollView.LayoutParams.WRAP_CONTENT));
-            outer.addView(sv, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+            addSideScroll(outer, layout);
 
             // Language: Thai / English / Portuguese (Brazil)
             // [LAYOUT FIX] เรียงปุ่มภาษาแนวตั้งแทนแนวนอน เพราะแถบแคบลง ปุ่มแนวนอนจะบีบจนข้อความล้น
@@ -6710,13 +6718,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 new Thread(() -> {
                     final boolean ok = setRatio169(on);
                     btnRatio.post(() -> {
-                        btnRatio.setText(!ok ? "เปลี่ยนไม่ได้ เช็ก Shizuku"
-                                : ratio169On() ? "16:9 เปิดอยู่" : "16:9 ปิดอยู่");
-                        styleModeButton(btnRatio, ratio169On());
+                        refreshRatioButtons();
+                        if (!ok) btnRatio.setText("เปลี่ยนไม่ได้ เช็ก Shizuku");
                     });
                 }).start();
             });
             layout.addView(btnRatio);
+            ratioSettingsBtn = btnRatio;
 
             // pointer location (same system option as in Developer options), switched through Shizuku
             layout.addView(createCompactLabel("ตำแหน่งตัวชี้"));
@@ -6745,29 +6753,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
             // [REC] screen recording + instant replay
 
-            Button btnClose = new Button(ui());
-            btnClose.setText(Lang.tr("CLOSE"));
-            btnClose.setTextColor(Color.WHITE);
-            btnClose.setBackground(closeBg());
-            btnClose.setTextSize(12f);
-            LinearLayout.LayoutParams btnParams = new LinearLayout.LayoutParams(dpToPx(100), dpToPx(40));
-            btnParams.gravity = Gravity.END;
-            btnParams.topMargin = dpToPx(10);
-            btnClose.setLayoutParams(btnParams);
-            btnClose.setOnClickListener(v -> {
-                if (isWaitingToggleKey) cancelToggleKeyWait();
-                if (isWaitingForKey) cancelKeyWait();
-                iconSettingsView.setVisibility(View.GONE);
-                menuView.setVisibility(View.VISIBLE);
-                updateEditModeUI();
-            });
-            outer.addView(btnClose);
+            
 
-            // [LAYOUT FIX] แคบลง (400dp -> 260dp) และสูงเต็มจอ (ชิดบน-ล่าง) ตามที่ขอ
-            configParams = new WindowManager.LayoutParams(
-                    dpToPx(260), WindowManager.LayoutParams.MATCH_PARENT, overlayType(),
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
-            configParams.gravity = Gravity.CENTER;
+            configParams = sidePanelParams();
 
             iconSettingsView = outer;
             iconSettingsView.setVisibility(View.GONE);
@@ -6854,31 +6842,17 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void createCloudWindow() {
         try {
-            LinearLayout card = new LinearLayout(ui());
-            card.setOrientation(LinearLayout.VERTICAL);
-            card.setPadding(dpToPx(16), dpToPx(14), dpToPx(16), dpToPx(10));
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.parseColor("#151823"));
-            bg.setCornerRadius(dpToPx(20));
-            bg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
-            card.setBackground(bg);
+            LinearLayout card = sidePanel(Lang.tr("บันทึกปุ่ม"), v -> {
+                if (isWaitingForKey) cancelKeyWait();
+                setCloudFocusable(false);
+                cloudView.setVisibility(View.GONE);
+                menuView.setVisibility(View.VISIBLE);
+                updateEditModeUI();
+            });
 
-            TextView tvTitle = new TextView(ui());
-            tvTitle.setText(Lang.tr("บันทึกปุ่ม"));
-            tvTitle.setTextColor(Color.WHITE);
-            tvTitle.setTextSize(14f);
-            tvTitle.setGravity(Gravity.CENTER);
-            tvTitle.setPadding(0, 0, 0, dpToPx(6));
-            card.addView(tvTitle);
-
-            android.widget.ScrollView sv = makeCappedScrollView(dpToPx(170));
             LinearLayout body = new LinearLayout(ui());
             body.setOrientation(LinearLayout.VERTICAL);
-            sv.addView(body, new android.widget.ScrollView.LayoutParams(
-                    android.widget.ScrollView.LayoutParams.MATCH_PARENT,
-                    android.widget.ScrollView.LayoutParams.WRAP_CONTENT));
-            card.addView(sv, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            addSideScroll(card, body);
 
             // ---- Choose from 3 preset slots ----
             body.addView(cloudLabel(Lang.tr("Choose preset")));
@@ -6978,19 +6952,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
                             updateEditModeUI();
                         });
             }));
-            footer.addView(cloudButton(Lang.tr("Close"), "#A0A5C0", v -> {
-                if (isWaitingForKey) cancelKeyWait();
-                setCloudFocusable(false);
-                cloudView.setVisibility(View.GONE);
-                menuView.setVisibility(View.VISIBLE);
-                updateEditModeUI();
-            }));
+            
             card.addView(footer);
 
-            cloudParams = new WindowManager.LayoutParams(
-                    dpToPx(360), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
-            cloudParams.gravity = Gravity.CENTER;
+            cloudParams = sidePanelParams();
 
             cloudView = card;
             cloudView.setVisibility(View.GONE);
@@ -7497,13 +7462,55 @@ public class FloatingService extends Service implements MouseController.MouseEve
         return null;
     }
 
+    // Frame-synced wheel scrolling: fast wheel notches add up into one target
+    private android.widget.ScrollView wheelScrollView;
+    private int wheelScrollTarget;
+    private int wheelScrollLastY;
+    private final Runnable wheelScrollStep = new Runnable() {
+        @Override
+        public void run() {
+            android.widget.ScrollView s = wheelScrollView;
+            if (s == null) return;
+            int y = s.getScrollY();
+            int diff = wheelScrollTarget - y;
+            // Stop when done, closed, or the user dragged the list by hand
+            if (diff == 0 || y != wheelScrollLastY || !s.isAttachedToWindow()) {
+                wheelScrollView = null;
+                return;
+            }
+            int step = Math.round(diff * 0.25f);
+            if (step == 0) step = diff > 0 ? 1 : -1;
+            s.scrollTo(0, y + step);
+            wheelScrollLastY = s.getScrollY();
+            if (wheelScrollLastY == y) {
+                wheelScrollView = null;
+                return;
+            }
+            s.postOnAnimation(this);
+        }
+    };
+
+    private void smoothWheelScroll(android.widget.ScrollView s, int dy) {
+        if (s.getChildCount() == 0) return;
+        int max = Math.max(0, s.getChildAt(0).getHeight()
+                + s.getPaddingTop() + s.getPaddingBottom() - s.getHeight());
+        boolean running = wheelScrollView == s;
+        if (!running && wheelScrollView != null) wheelScrollView.removeCallbacks(wheelScrollStep);
+        int base = running ? wheelScrollTarget : s.getScrollY();
+        wheelScrollTarget = Math.max(0, Math.min(max, base + dy));
+        wheelScrollLastY = s.getScrollY();
+        wheelScrollView = s;
+        s.removeCallbacks(wheelScrollStep);
+        s.postOnAnimation(wheelScrollStep);
+    }
+
     private boolean scrollOpenWindow(float amount) {
-        View[] wins = {recView, buttonSettingsView, cloudView, iconSettingsView, addMenuView};
+        View[] wins = {recView, restSetView, crosshairSetView, buttonSettingsView, cloudView, iconSettingsView, addMenuView};
         for (View w : wins) {
             if (w == null || w.getParent() == null || w.getVisibility() != View.VISIBLE) continue;
             android.widget.ScrollView s = findScroll(w);
             if (s == null) continue;
-            s.smoothScrollBy(0, amount > 0 ? -dpToPx(70) : dpToPx(70));
+            smoothWheelScroll(s, amount > 0 ? -dpToPx(70) : dpToPx(70));
             return true;
         }
         return false;
@@ -7517,56 +7524,16 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (menuView != null) menuView.setVisibility(View.GONE);
             if (floatingView != null) floatingView.setVisibility(View.GONE);
 
-            LinearLayout card = new LinearLayout(ui());
-            card.setOrientation(LinearLayout.VERTICAL);
-            card.setPadding(dpToPx(16), dpToPx(14), dpToPx(16), dpToPx(10));
-            GradientDrawable cbg = new GradientDrawable();
-            cbg.setColor(Color.parseColor("#151823"));
-            cbg.setCornerRadius(dpToPx(20));
-            cbg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
-            card.setBackground(cbg);
-
-            TextView tvT = new TextView(ui());
-            tvT.setText(Lang.tr("Screen recording"));
-            tvT.setTextColor(Color.parseColor("#8BE9FD"));
-            tvT.setTextSize(16f);
-            tvT.setTypeface(null, android.graphics.Typeface.BOLD);
-            tvT.setGravity(Gravity.CENTER);
-            tvT.setPadding(0, 0, 0, dpToPx(6));
-            card.addView(tvT);
-
-            // [WINDOW BIGGER] taller list (reserve 170 -> 110 dp) so less is cut off; the bottom bar is hidden while open
-            android.widget.ScrollView sv = makeCappedScrollView(dpToPx(110));
-            LinearLayout body = new LinearLayout(ui());
-            body.setOrientation(LinearLayout.VERTICAL);
-            body.addView(createRecRow());
-            sv.addView(body, new android.widget.ScrollView.LayoutParams(
-                    android.widget.ScrollView.LayoutParams.MATCH_PARENT,
-                    android.widget.ScrollView.LayoutParams.WRAP_CONTENT));
-            card.addView(sv, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-            Button btnC = new Button(ui());
-            btnC.setText(Lang.tr("CLOSE"));
-            btnC.setTextColor(Color.WHITE);
-            btnC.setBackground(closeBg());
-            btnC.setTextSize(12f);
-            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dpToPx(100), dpToPx(40));
-            cp.gravity = Gravity.END;
-            cp.topMargin = dpToPx(10);
-            btnC.setLayoutParams(cp);
-            btnC.setOnClickListener(v -> {
+            LinearLayout card = sidePanel(Lang.tr("Screen recording"), v -> {
                 closeRecWindow();
                 if (menuView != null) menuView.setVisibility(View.VISIBLE);
                 isMenuShown = true;
                 updateEditModeUI();
             });
-            card.addView(btnC);
 
-            recParams = new WindowManager.LayoutParams(
-                    dpToPx(420), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT); // [WINDOW BIGGER] 360 -> 420 dp
-            recParams.gravity = Gravity.CENTER;
+            addSideScroll(card, createRecRow());
+
+            recParams = sidePanelParams();
 
             recView = card;
             windowManager.addView(recView, recParams);
@@ -7953,20 +7920,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
     }
 
-    private android.widget.ScrollView makeCappedScrollView(final int reservePx) {
-        android.widget.ScrollView sv = new android.widget.ScrollView(ui()) {
-            @Override
-            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-                int maxH = Math.max(dpToPx(120), realScreenSize()[1] - reservePx);
-                super.onMeasure(widthMeasureSpec,
-                        View.MeasureSpec.makeMeasureSpec(maxH, View.MeasureSpec.AT_MOST));
-            }
-        };
-        sv.setFillViewport(false);
-        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        return sv;
-    }
-
     private String buttonTypeName(String type) {
         if ("DPAD".equals(type)) return Lang.tr("Joystick");
         if ("HIDE_MOUSE".equals(type)) return Lang.tr("View");
@@ -8007,25 +7960,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
             final boolean isDpad = "DPAD".equals(container.getTag());
             final String type = container.getTag() != null ? container.getTag().toString() : "NORMAL";
 
-            final LinearLayout outer = new LinearLayout(ui());
-            outer.setOrientation(LinearLayout.VERTICAL);
-            outer.setPadding(dpToPx(24), dpToPx(14), dpToPx(24), dpToPx(20));
-
-            int bgRes = getDrawableId("bg_settings", 0);
-            if (bgRes != 0) {
-                outer.setBackground(windowBg());
-            } else {
-                outer.setBackground(windowBg());
-            }
-
-            TextView tvTitle = new TextView(ui());
-            tvTitle.setText(Lang.tr("Button Settings"));
-            tvTitle.setTextColor(Color.WHITE);
-            tvTitle.setTextSize(14f);
-            tvTitle.setTypeface(null, android.graphics.Typeface.NORMAL);
-            tvTitle.setGravity(Gravity.START);
-            tvTitle.setPadding(0, 0, 0, dpToPx(4));
-            outer.addView(tvTitle);
+            final LinearLayout outer = sidePanel(Lang.tr("Button Settings"), v -> {
+                savePresetToCloud();
+                closeButtonSettings();
+                updateEditModeUI();
+            });
 
             Integer keyId = buttonKeyMap.get(container);
             String keyText = isDpad ? dpadKeysLabel()
@@ -8038,19 +7977,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
             tvSub.setPadding(0, 0, 0, dpToPx(6));
             outer.addView(tvSub);
 
-            android.widget.ScrollView sv = makeCappedScrollView(dpToPx(190));
             final LinearLayout layout = new LinearLayout(ui());
             layout.setOrientation(LinearLayout.VERTICAL);
-            layout.setPadding(dpToPx(6), 0, dpToPx(6), 0);
-            sv.addView(layout, new android.widget.ScrollView.LayoutParams(
-                    android.widget.ScrollView.LayoutParams.MATCH_PARENT,
-                    android.widget.ScrollView.LayoutParams.WRAP_CONTENT));
-            outer.addView(sv, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            addSideScroll(outer, layout);
 
             if ("HIDE_MOUSE".equals(type)) {
-                // [EDIT XY PAD] X / Y speed: here and also beside the view button in edit mode
-                addSensXYPad(layout, container);
+                addSensRow(layout, container, 0); // X speed
+                addSensRow(layout, container, 1); // Y speed
                 addYDownSettings(layout, container); // [Y-DOWN]
 
                 // [removed] the "X axis boost" and "stickiness" rows were removed from the View settings.
@@ -8121,26 +8054,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         v -> buttonPressMsMap.put(container, v));
             }
 
-            Button btnClose = new Button(ui());
-            btnClose.setText(Lang.tr("CLOSE"));
-            btnClose.setTextColor(Color.WHITE);
-            btnClose.setBackground(closeBg());
-            btnClose.setTextSize(12f);
-            LinearLayout.LayoutParams btnP = new LinearLayout.LayoutParams(dpToPx(100), dpToPx(40));
-            btnP.gravity = Gravity.END;
-            btnP.topMargin = dpToPx(18);
-            btnClose.setLayoutParams(btnP);
-            btnClose.setOnClickListener(v -> {
-                savePresetToCloud();
-                closeButtonSettings();
-                updateEditModeUI();
-            });
-            outer.addView(btnClose);
+            
 
-            buttonSettingsParams = new WindowManager.LayoutParams(
-                    dpToPx(360), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
-            buttonSettingsParams.gravity = Gravity.CENTER;
+            buttonSettingsParams = sidePanelParams();
 
             buttonSettingsView = outer;
             windowManager.addView(buttonSettingsView, buttonSettingsParams);

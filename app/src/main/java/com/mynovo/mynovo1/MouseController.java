@@ -57,7 +57,7 @@ public class MouseController {
     // ความทึบของหน้าต่างล็อคเมาส์ (รับ input การขยับ/คลิก) - ถ้าเพิ่มแล้ว D-pad/ปุ่มแตะกลับมากดไม่ลง ให้ลดลง
     private static final float MOUSE_LOCK_ALPHA = 0.05f;
     // ความทึบของหน้าต่างเคอร์เซอร์ (ชั้นที่วาดไอคอนเมาส์)
-    private static final float CURSOR_LAYER_ALPHA = 0.40f;
+    private static final float CURSOR_LAYER_ALPHA = 0.79f;
 
     // true = นิ้วเสมือนลากเลยขอบจอได้ (ใช้กับระบบบิตเท่านั้น) / false = จำกัดในจอแล้วยก-วางใหม่
     private static final boolean VIEW_ALLOW_OFFSCREEN = true;
