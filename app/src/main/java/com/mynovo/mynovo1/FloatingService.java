@@ -474,6 +474,178 @@ public class FloatingService extends Service implements MouseController.MouseEve
         return true;
     }
 
+    // ===== [16:9 PAGE] เลือกสัดส่วน / ปรับกว้างสูงเอง (กว้าง = ด้านยาว, สูง = ด้านสั้น) =====
+    private View ratioPageView = null;
+
+    private void openRatioPage() {
+        if (destroyed || windowManager == null) return;
+        new Thread(() -> {
+            final String out = runShizukuShell("wm size");
+            handler.post(() -> buildRatioPage(out));
+        }).start();
+    }
+
+    private void buildRatioPage(String out) {
+        // the menu may have been closed while the shell was running
+        if (destroyed || ratioPageView != null || iconSettingsView == null
+                || iconSettingsView.getVisibility() != View.VISIBLE) return;
+        java.util.regex.Matcher ph = out == null ? null
+                : java.util.regex.Pattern.compile("Physical size: (\\d+)x(\\d+)").matcher(out);
+        if (ph == null || !ph.find()) {
+            Toast.makeText(this, "อ่านขนาดจอไม่ได้ เช็ก Shizuku", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final int pw = Integer.parseInt(ph.group(1)), ph2 = Integer.parseInt(ph.group(2));
+        final boolean portrait = pw < ph2;
+        final int maxLong = Math.max(pw, ph2), maxShort = Math.min(pw, ph2);
+        java.util.regex.Matcher ov = java.util.regex.Pattern.compile("Override size: (\\d+)x(\\d+)").matcher(out);
+        final int[] size = { maxLong, maxShort };
+        if (ov.find()) {
+            int a = Integer.parseInt(ov.group(1)), b = Integer.parseInt(ov.group(2));
+            size[0] = Math.max(a, b);
+            size[1] = Math.min(a, b);
+        }
+
+        try {
+            LinearLayout panel = sidePanel("ตั้งค่าสัดส่วนจอ", v -> {
+                closeRatioPage();
+                if (iconSettingsView != null) iconSettingsView.setVisibility(View.VISIBLE);
+                updateEditModeUI();
+            });
+            LinearLayout content = new LinearLayout(ui());
+            content.setOrientation(LinearLayout.VERTICAL);
+            addSideScroll(panel, content);
+
+            final TextView tvW = createCompactLabel("");
+            final TextView tvH = createCompactLabel("");
+            final Runnable show = () -> {
+                tvW.setText("กว้าง: " + size[0]);
+                tvH.setText("สูง: " + size[1]);
+            };
+
+            content.addView(createCompactLabel("เลือกสัดส่วน"));
+            final String[] names = { "16:9", "18:9", "4:3" };
+            final float[] ratios = { 16f / 9f, 2f, 4f / 3f };
+            LinearLayout row = new LinearLayout(ui());
+            for (int i = 0; i < names.length; i++) {
+                final float r = ratios[i];
+                Button b = createSubMenuOption(names[i], "#2E3447", v -> {
+                    int l = Math.round(maxShort * r), sh = maxShort;
+                    if (l > maxLong) { l = maxLong; sh = Math.round(maxLong / r); }
+                    size[0] = l;
+                    size[1] = sh;
+                    show.run();
+                    applyScreenSize(size[0], size[1], portrait);
+                });
+                LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, dpToPx(40), 1f);
+                bp.setMargins(dpToPx(3), 0, dpToPx(3), 0);
+                b.setLayoutParams(bp);
+                row.addView(b);
+            }
+            content.addView(row);
+
+            content.addView(tvW);
+            content.addView(createSizeRow(size, 0, maxLong / 2, maxLong, show));
+            content.addView(tvH);
+            content.addView(createSizeRow(size, 1, maxShort / 2, maxShort, show));
+            show.run();
+
+            Button apply = createSubMenuOption("ใช้ขนาดนี้", "#2E3447",
+                    v -> applyScreenSize(size[0], size[1], portrait));
+            Button full = createSubMenuOption("เต็มจอ (ค่าเดิม)", "#2E3447", v -> {
+                size[0] = maxLong;
+                size[1] = maxShort;
+                show.run();
+                new Thread(() -> {
+                    final boolean ok = setRatio169(false);
+                    handler.post(() -> {
+                        refreshRatioButtons();
+                        if (!ok) Toast.makeText(this, "เปลี่ยนไม่ได้ เช็ก Shizuku", Toast.LENGTH_SHORT).show();
+                    });
+                }).start();
+            });
+            for (Button b : new Button[] { apply, full }) {
+                LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(44));
+                bp.topMargin = dpToPx(8);
+                b.setLayoutParams(bp);
+                content.addView(b);
+            }
+
+            iconSettingsView.setVisibility(View.GONE);
+            ratioPageView = panel;
+            windowManager.addView(panel, sidePanelParams());
+            bringCursorToFront();
+            updateEditModeUI();
+        } catch (Exception e) {
+            ratioPageView = null;
+            if (iconSettingsView != null) iconSettingsView.setVisibility(View.VISIBLE);
+            Log.e("OVERLAY", "buildRatioPage failed", e);
+        }
+    }
+
+    private View createSizeRow(final int[] size, final int index, final int min, final int max,
+                               final Runnable show) {
+        final SeekBar bar = new SeekBar(ui());
+        bar.setMax(max - min);
+        bar.setProgress(Math.max(0, Math.min(max, size[index]) - min));
+        bar.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                size[index] = min + progress;
+                show.run();
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {}
+        });
+        final int[] step = { -10, 10 };
+        TextView[] btn = { createStepButton("-"), createStepButton("+") };
+        for (int i = 0; i < 2; i++) {
+            final int d = step[i];
+            btn[i].setOnClickListener(v -> {
+                size[index] = Math.max(min, Math.min(max, size[index] + d));
+                bar.setProgress(size[index] - min);
+                show.run();
+            });
+        }
+        LinearLayout row = new LinearLayout(ui());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(btn[0]);
+        row.addView(bar);
+        row.addView(btn[1]);
+        return row;
+    }
+
+    // remembers the original size once, so the on/off button and service stop can restore it
+    private synchronized boolean setScreenSize(int longSide, int shortSide, boolean portrait) {
+        android.content.SharedPreferences sp = getSharedPreferences("MynovoSettings", MODE_PRIVATE);
+        if (!sp.contains("ratio169_prev")) {
+            String out = runShizukuShell("wm size");
+            if (out == null) return false;
+            java.util.regex.Matcher ov = java.util.regex.Pattern.compile("Override size: (\\d+x\\d+)").matcher(out);
+            sp.edit().putString("ratio169_prev", ov.find() ? ov.group(1) : "").commit();
+        }
+        String size = portrait ? shortSide + "x" + longSide : longSide + "x" + shortSide;
+        return runShizukuShell("wm size " + size) != null;
+    }
+
+    private void applyScreenSize(final int longSide, final int shortSide, final boolean portrait) {
+        new Thread(() -> {
+            final boolean ok = setScreenSize(longSide, shortSide, portrait);
+            handler.post(() -> {
+                refreshRatioButtons();
+                if (!ok) Toast.makeText(this, "เปลี่ยนไม่ได้ เช็ก Shizuku", Toast.LENGTH_SHORT).show();
+            });
+        }).start();
+    }
+
+    private void closeRatioPage() {
+        if (ratioPageView != null) removeViewSafely(ratioPageView);
+        ratioPageView = null;
+    }
+
     private void restoreNavBlocking() {
         setRatio169(false);
         restoreRefreshRate();
@@ -731,6 +903,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         try { removeViewSafely(cloudView); } catch (Throwable ignored) {}
         removeCrosshair(); // [AIM]
         closeCrosshairSettings();
+        closeRatioPage();
         editModeBackgroundView = null;
         floatingView = null;
         menuView = null;
@@ -971,6 +1144,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             removeViewSafely(cloudView);
             removeCrosshair(); // [AIM]
             closeCrosshairSettings();
+            closeRatioPage();
             for (View btn : new ArrayList<>(mappingButtons)) removeViewSafely(btn);
 
             mappingButtons.clear();
@@ -2036,6 +2210,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 || (recView != null && recView.getParent() != null)
                 || restSetView != null
                 || crosshairSetView != null // [AIM]
+                || ratioPageView != null // [16:9 PAGE]
                 || isWaitingForKey;
     }
 
@@ -2835,37 +3010,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             btn.setOnClickListener(v -> onReplayBarClick());
             bar.addView(btn);
 
-            // [16:9] ถ้ามีรูป btn_ratio_169 จะเรียง 4 ปุ่มเท่าๆ กัน: พักจอ, กล้อง, เป้า, 16:9
-            final int ratioRes = getDrawableId("btn_ratio_169", 0);
-            if (ratioRes != 0) {
-                ilp.rightMargin = Math.round(iconSize * 0.565f);
-                ImageView ratio = new ImageView(ui());
-                ratio.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                ratio.setImageResource(ratioRes);
-                FrameLayout.LayoutParams glp = new FrameLayout.LayoutParams(iconSize, iconSize);
-                glp.gravity = Gravity.CENTER;
-                glp.leftMargin = Math.round(iconSize * 1.7f);
-                ratio.setLayoutParams(glp);
-                ratio.setClickable(true);
-                ratio.setContentDescription("สัดส่วนจอ 16:9");
-                ratioBarBtn = ratio;
-                refreshRatioButtons();
-                ratio.setOnClickListener(v -> {
-                    final boolean on = !ratio169On();
-                    new Thread(() -> {
-                        final boolean ok = setRatio169(on);
-                        ratio.post(() -> {
-                            refreshRatioButtons();
-                            Toast.makeText(FloatingService.this,
-                                    !ok ? "เปลี่ยนไม่ได้ เช็ก Shizuku"
-                                            : ratio169On() ? "16:9 เปิดอยู่" : "16:9 ปิดอยู่",
-                                    Toast.LENGTH_SHORT).show();
-                        });
-                    }).start();
-                });
-                bar.addView(ratio);
-            }
-
             // crosshair icon to the right of the camera (image: res/drawable/btn_aim.png), opens crosshair settings
             int aimRes = getDrawableId("btn_aim", 0);
             if (aimRes != 0) {
@@ -2874,7 +3018,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 aim.setImageResource(aimRes);
                 FrameLayout.LayoutParams alp = new FrameLayout.LayoutParams(iconSize, iconSize);
                 alp.gravity = Gravity.CENTER;
-                alp.leftMargin = Math.round(iconSize * (ratioRes != 0 ? 0.565f : 1.4f));
+                alp.leftMargin = Math.round(iconSize * 1.4f);
                 aim.setLayoutParams(alp);
                 aim.setClickable(true);
                 aim.setContentDescription("เป้ากลางจอ");
@@ -2889,7 +3033,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             restBtn.setContentDescription("พักหน้าจอ");
             FrameLayout.LayoutParams rlp = new FrameLayout.LayoutParams(iconSize, iconSize);
             rlp.gravity = Gravity.CENTER;
-            rlp.rightMargin = Math.round(iconSize * (ratioRes != 0 ? 1.7f : 1.4f));
+            rlp.rightMargin = Math.round(iconSize * 1.4f);
             restBtn.setLayoutParams(rlp);
             restBtn.setOnClickListener(v -> openRestSettings());
             bar.addView(restBtn);
@@ -3095,7 +3239,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (destroyed || batchLoading || windowManager == null) return;
         final View[] order = {
                 menuView, addMenuView, iconSettingsView, cloudView,
-                restSetView, crosshairSetView, gifChooseView, buttonSettingsView, recView };
+                restSetView, crosshairSetView, gifChooseView, buttonSettingsView, recView, ratioPageView };
         int sig = 0, bit = 1;
         for (View v : order) { if (winOpen(v)) sig |= bit; bit <<= 1; }
         if (sig == 0) { lastRaiseSig = -1; return; }
@@ -4604,7 +4748,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 && (cloudView == null || cloudView.getVisibility() != View.VISIBLE)
                 && (buttonSettingsView == null || buttonSettingsView.getParent() == null)
                 && (recView == null || recView.getParent() == null)
-                && restSetView == null && crosshairSetView == null;
+                && restSetView == null && crosshairSetView == null && ratioPageView == null;
         if (show) {
             for (View b : mappingButtons) {
                 if (b != null && "HIDE_MOUSE".equals(String.valueOf(b.getTag()))) { target = b; break; }
@@ -4692,6 +4836,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             else if (isViewTouched(gifChooseView, x, y)) targetUiView = gifChooseView;
             else if (isViewTouched(restSetView, x, y)) targetUiView = restSetView;
             else if (isViewTouched(crosshairSetView, x, y)) targetUiView = crosshairSetView; // [AIM]
+            else if (isViewTouched(ratioPageView, x, y)) targetUiView = ratioPageView; // [16:9 PAGE]
             else if (isViewTouched(recView, x, y)) targetUiView = recView; // [REC] window
             else if (isViewTouched(replayBarView, x, y)) targetUiView = replayBarView; // [REC] bottom bar
             else if (isViewTouched(menuView, x, y)) targetUiView = menuView;
@@ -6707,8 +6852,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             layout.addView(createCompactLabel("ตั้งค่าหน้าจอ"));
             final Button btnRatio = createSubMenuOption(
                     ratio169On() ? "16:9 เปิดอยู่" : "16:9 ปิดอยู่", "#2E3447", null);
-            btnRatio.setLayoutParams(new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(44)));
+            btnRatio.setLayoutParams(new LinearLayout.LayoutParams(0, dpToPx(44), 3f));
             styleModeButton(btnRatio, ratio169On());
             btnRatio.setOnClickListener(v -> {
                 final boolean on = !ratio169On();
@@ -6720,7 +6864,15 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     });
                 }).start();
             });
-            layout.addView(btnRatio);
+            Button btnRatioMore = createSubMenuOption("ตั้งค่า", "#2E3447", v -> openRatioPage());
+            LinearLayout.LayoutParams rmLp = new LinearLayout.LayoutParams(0, dpToPx(44), 1f);
+            rmLp.leftMargin = dpToPx(8);
+            btnRatioMore.setLayoutParams(rmLp);
+            LinearLayout ratioRow = new LinearLayout(ui());
+            ratioRow.setOrientation(LinearLayout.HORIZONTAL);
+            ratioRow.addView(btnRatio);
+            ratioRow.addView(btnRatioMore);
+            layout.addView(ratioRow);
             ratioSettingsBtn = btnRatio;
 
             // pointer location (same system option as in Developer options), switched through Shizuku
@@ -7502,7 +7654,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private boolean scrollOpenWindow(float amount) {
-        View[] wins = {recView, restSetView, crosshairSetView, buttonSettingsView, cloudView, iconSettingsView, addMenuView};
+        View[] wins = {ratioPageView, recView, restSetView, crosshairSetView, buttonSettingsView, cloudView, iconSettingsView, addMenuView};
         for (View w : wins) {
             if (w == null || w.getParent() == null || w.getVisibility() != View.VISIBLE) continue;
             android.widget.ScrollView s = findScroll(w);
@@ -7568,6 +7720,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private void closeSubWindows() {
         closeRestSettings(); // [REST]
         closeCrosshairSettings(); // [AIM]
+        closeRatioPage(); // [16:9 PAGE]
         closeRecWindow();
         closeButtonSettings();
         if (addMenuView != null) addMenuView.setVisibility(View.GONE);
@@ -8699,6 +8852,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         try { removeEditXyPad(); } catch (Exception ignored) {}
         try { closeRecWindow(); } catch (Exception ignored) {}
         try { closeCrosshairSettings(); removeCrosshair(); } catch (Exception ignored) {} // [AIM]
+        try { closeRatioPage(); } catch (Exception ignored) {}
 
         try {
             if (mouseController != null) {
