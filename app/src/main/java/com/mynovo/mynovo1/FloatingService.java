@@ -234,6 +234,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private Map<View, Float> buttonSensYDownMap = new HashMap<>(); // [Y-DOWN] ไม่มีค่า = ใช้เท่ากับ Y ขึ้น
     private Map<View, Boolean> buttonSensYDownOnMap = new HashMap<>(); // [Y-DOWN] สวิตช์เปิด/ปิด (ไม่มีค่า = ปิด)
     private Map<View, Integer> buttonHzMap = new HashMap<>();
+    private Map<View, Integer> buttonDelayMap = new HashMap<>(); // [BUTTON DELAY] ms per button
     private Map<View, Integer> buttonSteadyMap = new HashMap<>(); // ความนิ่ง 0-10
     private Map<View, float[]> buttonFlickMap = new HashMap<>();
 
@@ -289,14 +290,44 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private int allocTapPtr() {
         for (int i = 0; i < TAP_PTR_POOL; i++) {
             int p = TAP_PTR_BASE + i;
-            if (!tapHeldPtr.containsValue(p)) return p;
+            if (!tapHeldPtr.containsValue(p) && !delayedPtrs.contains(p)) return p;
         }
         return TAP_PTR_BASE;
     }
 
+    // [BUTTON DELAY] press and release are shifted by the same time, so the hold length stays the same
+    private final Object delayToken = new Object();
+    private final java.util.Set<Integer> delayedPtrs = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    private void afterButtonDelay(View b, Runnable r) {
+        int d = delayMsOf(b);
+        if (d <= 1) r.run();
+        else handler.postAtTime(r, delayToken, android.os.SystemClock.uptimeMillis() + d);
+    }
+
+    private void delayedPress(View b, int ptr, int x, int y) {
+        delayedPtrs.add(ptr);
+        afterButtonDelay(b, () -> TouchSimulator.simulatePress(ptr, x, y));
+    }
+
+    private void delayedRelease(View b, int ptr) {
+        delayedPtrs.add(ptr);
+        afterButtonDelay(b, () -> {
+            TouchSimulator.simulateRelease(ptr);
+            delayedPtrs.remove(ptr);
+        });
+    }
+
+    private void delayedClick(View b, int ptr, int x, int y) {
+        afterButtonDelay(b, () -> TouchSimulator.simulateClick(ptr, x, y));
+    }
+
     private void releaseAllTapHolds() {
+        handler.removeCallbacksAndMessages(delayToken); // drop presses that have not happened yet
         for (Integer p : new ArrayList<>(tapHeldPtr.values())) TouchSimulator.simulateRelease(p);
+        for (Integer p : new ArrayList<>(delayedPtrs)) TouchSimulator.simulateRelease(p);
         tapHeldPtr.clear();
+        delayedPtrs.clear();
     }
 
     private MouseController mouseController;
@@ -1210,7 +1241,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             buttonAlphaMap.clear();
             buttonSensXMap.clear();
             buttonSensYMap.clear(); buttonSensYDownMap.clear(); buttonSensYDownOnMap.clear();
-            buttonHzMap.clear(); buttonSteadyMap.clear();
+            buttonDelayMap.clear(); buttonHzMap.clear(); buttonSteadyMap.clear();
             buttonFlickMap.clear();
             clearAllRapidData();
 
@@ -1337,7 +1368,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         // [SCOPE->FIRE FIX] right click (scope) and fire used to overlap within a few ms: the game lost the look finger.
         // If the scope tap was just sent, wait until SCOPE_FIRE_GAP_MS has passed before pressing fire.
-        final long waitMs = lastScopeClickAt + SCOPE_FIRE_GAP_MS - android.os.SystemClock.uptimeMillis();
+        // [FIRE DELAY] user setting 1-150 ms (1 = no added delay)
+        final View fb = findFireButton();
+        final int fireDelay = delayMsOf(fb != null ? fb : findMouseLeftButton());
+        final long waitMs = Math.max(fireDelay > 1 ? fireDelay : 0,
+                lastScopeClickAt + SCOPE_FIRE_GAP_MS - android.os.SystemClock.uptimeMillis());
         if (waitMs > 0) {
             cancelPendingFire();
             pendingFireReleased = false;
@@ -1369,6 +1404,39 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (pendingFireDown != null) handler.removeCallbacks(pendingFireDown);
         pendingFireDown = null;
         pendingFireReleased = false;
+    }
+
+    private int delayMsOf(View b) {
+        Integer d = b != null ? buttonDelayMap.get(b) : null;
+        return d != null ? d : 1;
+    }
+
+    private void addDelayRow(LinearLayout layout, final View container) {
+        final TextView tv = createSettingsLabel("Button delay: " + delayMsOf(container) + " ms");
+        layout.addView(tv);
+        LinearLayout row = new LinearLayout(ui());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        final SeekBar bar = new SeekBar(ui());
+        bar.setMax(149); // 1..150 ms
+        bar.setProgress(delayMsOf(container) - 1);
+        bar.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                tv.setText("Button delay: " + (progress + 1) + " ms");
+                buttonDelayMap.put(container, progress + 1);
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) { savePresetToCloud(); }
+        });
+        TextView minus = createStepButton("-");
+        minus.setOnClickListener(v -> { bar.setProgress(Math.max(0, bar.getProgress() - 1)); savePresetToCloud(); });
+        TextView plus = createStepButton("+");
+        plus.setOnClickListener(v -> { bar.setProgress(Math.min(bar.getMax(), bar.getProgress() + 1)); savePresetToCloud(); });
+        row.addView(minus);
+        row.addView(bar);
+        row.addView(plus);
+        layout.addView(row);
     }
 
     private void performFireDown() {
@@ -1481,18 +1549,18 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         b.getLocationOnScreen(l);
                         int hptr = allocTapPtr();
                         tapHeldPtr.put(b, hptr);
-                        TouchSimulator.simulatePress(hptr, l[0] + b.getWidth() / 2, l[1] + b.getHeight() / 2);
+                        delayedPress(b, hptr, l[0] + b.getWidth() / 2, l[1] + b.getHeight() / 2);
                     }
                 } else {
                     Integer hp = tapHeldPtr.remove(b);
-                    if (hp != null) TouchSimulator.simulateRelease(hp);
+                    if (hp != null) delayedRelease(b, hp);
                 }
             } else {
                 if (down && !tapDebounced(code * 31 + System.identityHashCode(b))) {
                     int[] loc = new int[2];
                     b.getLocationOnScreen(loc);
                     int ptr = TAP_PTR_BASE + (tapPtrCounter++ % TAP_PTR_POOL);
-                    TouchSimulator.simulateClick(ptr, loc[0] + b.getWidth() / 2, loc[1] + b.getHeight() / 2);
+                    delayedClick(b, ptr, loc[0] + b.getWidth() / 2, loc[1] + b.getHeight() / 2);
                 }
             }
         }
@@ -1542,7 +1610,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 // [FIX] use a pooled pointer id (like every other path) instead of pointer 0
                 lastScopeClickAt = android.os.SystemClock.uptimeMillis(); // [SCOPE->FIRE FIX]
                 int rptr = TAP_PTR_BASE + (tapPtrCounter++ % TAP_PTR_POOL);
-                TouchSimulator.simulateClick(rptr, loc[0] + b.getWidth() / 2, loc[1] + b.getHeight() / 2);
+                delayedClick(b, rptr, loc[0] + b.getWidth() / 2, loc[1] + b.getHeight() / 2);
             }
         }
 
@@ -5602,7 +5670,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 Integer v = en.getValue();
                 if (v != null && keyMatches(v, event)) {
                     Integer hp = tapHeldPtr.remove(en.getKey());
-                    if (hp != null) { TouchSimulator.simulateRelease(hp); h = true; }
+                    if (hp != null) { delayedRelease(en.getKey(), hp); h = true; }
                 }
             }
             if (h) return true;
@@ -5649,7 +5717,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         b.getLocationOnScreen(l);
                         int hptr = allocTapPtr();
                         tapHeldPtr.put(b, hptr);
-                        TouchSimulator.simulatePress(hptr, l[0] + b.getWidth() / 2, l[1] + b.getHeight() / 2);
+                        delayedPress(b, hptr, l[0] + b.getWidth() / 2, l[1] + b.getHeight() / 2);
                     }
                     handled = true;
                     continue;
@@ -5661,7 +5729,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 int[] loc = new int[2];
                 b.getLocationOnScreen(loc);
                 int ptr = TAP_PTR_BASE + (tapPtrCounter++ % TAP_PTR_POOL);
-                TouchSimulator.simulateClick(ptr, loc[0] + b.getWidth() / 2, loc[1] + b.getHeight() / 2);
+                delayedClick(b, ptr, loc[0] + b.getWidth() / 2, loc[1] + b.getHeight() / 2);
                 handled = true;
             }
         }
@@ -7050,7 +7118,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         buttonAlphaMap.clear();
         buttonSensXMap.clear();
         buttonSensYMap.clear(); buttonSensYDownMap.clear(); buttonSensYDownOnMap.clear();
-        buttonHzMap.clear(); buttonSteadyMap.clear();
+        buttonDelayMap.clear(); buttonHzMap.clear(); buttonSteadyMap.clear();
         buttonFlickMap.clear();
         clearAllRapidData();
 
@@ -8006,7 +8074,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     buttonSensYMap.remove(mapBtnContainer);
                     buttonSensYDownMap.remove(mapBtnContainer);
                     buttonSensYDownOnMap.remove(mapBtnContainer);
-                    buttonHzMap.remove(mapBtnContainer); buttonSteadyMap.remove(mapBtnContainer);
+                    buttonDelayMap.remove(mapBtnContainer); buttonHzMap.remove(mapBtnContainer); buttonSteadyMap.remove(mapBtnContainer);
                     buttonFlickMap.remove(mapBtnContainer);
                     savePresetToCloud();
                     syncEditXyPad(); // [EDIT XY PAD]
@@ -8261,6 +8329,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
             }
 
             // [RECOIL MOVED] recoil compensation is set from the fire button's settings
+            // [BUTTON DELAY] every tap button; not rapid tap, joystick or view/lock
+            if (!"RAPID_FIRE".equals(type) && !"DPAD".equals(type)
+                    && !"HIDE_MOUSE".equals(type) && !"MOUSE_LOCK".equals(type)) {
+                addDelayRow(layout, container);
+            }
             if ("FIRE".equals(type)) {
                 layout.addView(createRecoilRow());
             }
@@ -8341,6 +8414,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (sydv != null) obj.put("syd", (double) sydv);
                 Boolean sydonv = buttonSensYDownOnMap.get(btn);
                 if (sydonv != null) obj.put("sydon", (boolean) sydonv);
+                Integer dlv = buttonDelayMap.get(btn);
+                if (dlv != null) obj.put("dl", (int) dlv);
                 Integer hzv = buttonHzMap.get(btn);
                 if (hzv != null) obj.put("hz", (int) hzv);
                 Integer stv = buttonSteadyMap.get(btn);
@@ -8399,7 +8474,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 buttonAlphaMap.clear();
                 buttonSensXMap.clear();
                 buttonSensYMap.clear(); buttonSensYDownMap.clear(); buttonSensYDownOnMap.clear();
-                buttonHzMap.clear(); buttonSteadyMap.clear();
+                buttonDelayMap.clear(); buttonHzMap.clear(); buttonSteadyMap.clear();
                 buttonFlickMap.clear();
                 clearAllRapidData();
                 if (dPadController != null) dPadController.release();
@@ -8430,6 +8505,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                             if (obj.has("syd")) buttonSensYDownMap.put(added, (float) obj.getDouble("syd")); // [Y-DOWN]
                             if (obj.has("sydon")) buttonSensYDownOnMap.put(added, obj.getBoolean("sydon"));
                             else if (obj.has("syd")) buttonSensYDownOnMap.put(added, true); // พรีเซ็ตที่เซฟค่าลงไว้ก่อนมีสวิตช์ = เปิด
+                            if (obj.has("dl")) buttonDelayMap.put(added, obj.getInt("dl"));
                             if (obj.has("hz")) buttonHzMap.put(added, obj.getInt("hz"));
                             if (obj.has("st")) buttonSteadyMap.put(added, obj.getInt("st"));
                             if (obj.has("fm")) {
@@ -8590,7 +8666,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (nowForeground != isTargetInForeground) {
                     // [NO-BLINK] only switch after the new state was seen several times in a row
                     fgFlipCount++;
-                    if (fgFlipCount >= (nowForeground ? FG_ENTER_SAMPLES : FG_LEAVE_SAMPLES)) {
+                    // [FAST LEAVE] a fresh pause event and no other game screen resumed = leave at once
+                    boolean leftNow = !openActivities.containsValue(targetPackage)
+                            && System.currentTimeMillis() - targetPausedStamp < 1500;
+                    if (fgFlipCount >= (nowForeground ? FG_ENTER_SAMPLES : leftNow ? 1 : FG_LEAVE_SAMPLES)) {
                         fgFlipCount = 0;
                         handler.post(() -> {
                             if (!destroyed) applyForegroundChange(nowForeground);
@@ -8859,10 +8938,19 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private long usageChangedAt = 0;
     private String prevUsage = "";
 
+    // [FAST LEAVE] time of the last "game activity paused" event, and whether it has not been handled yet
+    private long targetPausedStamp = 0;
+    private boolean targetJustPaused = false;
+
     private String getForegroundAppRobust() {
         String usage = getForegroundApp();
         long now = android.os.SystemClock.uptimeMillis();
         if (!usage.equals(prevUsage)) { prevUsage = usage; usageChangedAt = now; }
+        if (targetJustPaused) { // [FAST LEAVE] ask Shizuku right away instead of waiting up to 10 s
+            targetJustPaused = false;
+            usageChangedAt = now;
+            lastShizukuCheck = 0;
+        }
 
         // [lag fix] previously ran dumpsys via Shizuku every 1 second all the time (very heavy, made the game/system stutter)
         // now: if UsageStats says the game has been steady in the foreground, check less often (every 2.5 s)
@@ -8911,6 +8999,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 String cls = event.getClassName();
                 if (pkg == null) continue;
                 String key = pkg + "/" + (cls != null ? cls : "");
+                // 2 = ACTIVITY_PAUSED
+                if (type == 2 && pkg.equals(targetPackage) && event.getTimeStamp() > targetPausedStamp) {
+                    targetPausedStamp = event.getTimeStamp();
+                    targetJustPaused = true;
+                    openActivities.remove(key); // [FAST LEAVE] stop counting it as on screen right now
+                }
                 if (type == UsageEvents.Event.ACTIVITY_RESUMED) {
                     openActivities.remove(key);
                     openActivities.put(key, pkg);
@@ -9011,7 +9105,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         mappingButtons.clear();
         buttonKeyMap.clear();
         buttonTextViewMap.clear();
-        buttonHzMap.clear(); buttonSteadyMap.clear();
+        buttonDelayMap.clear(); buttonHzMap.clear(); buttonSteadyMap.clear();
         buttonFlickMap.clear();
         try { clearAllRapidData(); } catch (Exception ignored) {}
         rapidFireRunnables.clear();
