@@ -831,6 +831,18 @@ public class FloatingService extends Service implements MouseController.MouseEve
         return g;
     }
 
+    // [RAPID LOOK] same face as a normal tap button, plus a white ring so it can be told apart
+    private android.graphics.drawable.Drawable makeRapidBg() {
+        int res = getDrawableId("btn_circle_outline", 0);
+        if (res == 0) return makeButtonBg();
+        GradientDrawable ring = new GradientDrawable();
+        ring.setShape(GradientDrawable.OVAL);
+        ring.setColor(Color.TRANSPARENT);
+        ring.setStroke(dpToPx(2), Color.WHITE);
+        return new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[] {
+                getResources().getDrawable(res, getTheme()).mutate(), ring });
+    }
+
     private void rapidStart(View b) {
         if (b == null) return;
         RapidTap rt = rapidTapMap.get(b);
@@ -4837,7 +4849,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         WindowManager.LayoutParams bp = (WindowManager.LayoutParams) target.getLayoutParams();
         if (bp == null) { removeEditXyPad(); return; }
 
-        final int w = dpToPx(56), h = dpToPx(68), tuck = dpToPx(14); // tuck into the button's empty padding
+        final int w = dpToPx(42), h = dpToPx(52), tuck = dpToPx(10); // tuck into the button's empty padding
         int[] scr = realScreenSize();
         int leftX = bp.x - w + tuck;
         int rightX = bp.x + bp.width - tuck;
@@ -4880,12 +4892,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
             TextView t = (TextView) col.getChildAt(i);
             t.setShadowLayer(dpToPx(3), 0, 0, Color.BLACK); // readable on bright scenes
             if (i == 1) { // the number
-                t.setTextSize(13f);
+                t.setTextSize(10f);
                 t.setPadding(0, 0, 0, 0);
             } else { // up / down
                 t.setBackground(null);
-                t.setTextSize(15f);
-                t.setLayoutParams(new LinearLayout.LayoutParams(dpToPx(44), dpToPx(24)));
+                t.setTextSize(10f);
+                t.setLayoutParams(new LinearLayout.LayoutParams(dpToPx(34), dpToPx(17)));
             }
         }
         box.addView(col);
@@ -4987,8 +4999,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (id != null) { tv.setText(labelOfId(id)); return; }
         String type = c.getTag() != null ? c.getTag().toString() : "NORMAL";
         int dpadResId = getDrawableId("ic_dpad_blue", 0);
-        if ((type.equals("DPAD") && dpadResId != 0)
-                || (type.equals("RAPID_FIRE") && getDrawableId("btn_rapid", 0) != 0)) {
+        if (type.equals("DPAD") && dpadResId != 0) {
             tv.setText("");
         } else {
             tv.setText(type.equals("DPAD") ? "JOY"
@@ -7927,14 +7938,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     }
                 }
                 else if (type.equals("RAPID_FIRE")) {
-                    int rapidRes = getDrawableId("btn_rapid", 0);
-                    if (rapidRes != 0) {
-                        mapBtn.setBackgroundResource(rapidRes);
-                        label = "";
-                    } else {
-                        label = "RAPID";
-                        mapBtn.setBackground(makeButtonBg());
-                    }
+                    label = "RAPID";
+                    mapBtn.setBackground(makeRapidBg());
                 }
                 else if (type.equals("MOUSE_LOCK")) {
                     label = "LOCK";
