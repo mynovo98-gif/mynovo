@@ -443,7 +443,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             ratioSettingsBtn.setText(on ? "16:9 เปิดอยู่" : "16:9 ปิดอยู่");
             styleModeButton(ratioSettingsBtn, on);
         }
-        if (ratioBarBtn != null) ratioBarBtn.setAlpha(on ? 1f : 0.5f);
+        if (ratioBarBtn != null) ratioBarBtn.setAlpha(1f); // ทึบเท่าปุ่มอื่นบนแถบ
     }
 
     private boolean ratio169On() {
@@ -2849,7 +2849,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 ratio.setClickable(true);
                 ratio.setContentDescription("สัดส่วนจอ 16:9");
                 ratioBarBtn = ratio;
-                refreshRatioButtons(); // จาง = ปิดอยู่
+                refreshRatioButtons();
                 ratio.setOnClickListener(v -> {
                     final boolean on = !ratio169On();
                     new Thread(() -> {
@@ -6640,14 +6640,18 @@ public class FloatingService extends Service implements MouseController.MouseEve
             layout.addView(createCompactLabel(Lang.tr("Show FPS")));
             btnFpsToggleRef = createSubMenuOption(fpsToggleButtonText(), "#2E3447",
                     v -> onFpsToggleButtonClick());
-            btnFpsToggleRef.setLayoutParams(new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(38)));
+            LinearLayout.LayoutParams btnFpsToggleRefLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(38));
+            btnFpsToggleRefLp.setMargins(0, dpToPx(3), 0, dpToPx(3));
+            btnFpsToggleRef.setLayoutParams(btnFpsToggleRefLp);
             layout.addView(btnFpsToggleRef);
 
             // [FAKE FPS] ตัวเลขจำลองในกล่อง FPS
             final Button btnFake = createSubMenuOption(fakeFpsText(), "#2E3447", null);
-            btnFake.setLayoutParams(new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(38)));
+            LinearLayout.LayoutParams btnFakeLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(38));
+            btnFakeLp.setMargins(0, dpToPx(3), 0, dpToPx(3));
+            btnFake.setLayoutParams(btnFakeLp);
             layout.addView(btnFake);
 
             // [FAKE FPS] กำหนดตัวเลขเอง: ลากแถบ หรือกด -/+ ทีละ 1
@@ -6699,19 +6703,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
             layout.addView(rateRow);
             refreshRateButtons();
 
-            // [16:9] ปุ่มเปิด/ปิดสัดส่วนจอ 16:9 (รูป res/drawable/btn_ratio_169.png)
+            // [16:9] ปุ่มเปิด/ปิดสัดส่วนจอ 16:9
             layout.addView(createCompactLabel("ตั้งค่าหน้าจอ"));
             final Button btnRatio = createSubMenuOption(
                     ratio169On() ? "16:9 เปิดอยู่" : "16:9 ปิดอยู่", "#2E3447", null);
             btnRatio.setLayoutParams(new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(44)));
-            int ratioIcon = getDrawableId("btn_ratio_169", 0);
-            if (ratioIcon != 0) {
-                android.graphics.drawable.Drawable d = getResources().getDrawable(ratioIcon, null);
-                d.setBounds(0, 0, dpToPx(32), dpToPx(32));
-                btnRatio.setCompoundDrawables(d, null, null, null);
-                btnRatio.setPadding(dpToPx(12), 0, dpToPx(12), 0);
-            }
             styleModeButton(btnRatio, ratio169On());
             btnRatio.setOnClickListener(v -> {
                 final boolean on = !ratio169On();
