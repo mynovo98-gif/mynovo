@@ -2704,6 +2704,18 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     // User pressed Ctrl+Esc: temporarily give the keyboard back to the system
+    // [ESC BACK] ส่งปุ่มย้อนกลับไปยังจอที่เกมกำลังแสดงอยู่ (สำคัญตอนใช้ DeX/จอนอก)
+    private void sendBackKey() {
+        int disp = (gameDisplayId > 0) ? gameDisplayId : 0;
+        String out = (Build.VERSION.SDK_INT >= 31)
+                ? runShizukuShell("input -d " + disp + " keyevent 4")
+                : runShizukuShell("input keyevent 4");
+        if (out != null && out.toLowerCase(java.util.Locale.US).contains("error")) {
+            Log.w("OVERLAY", "ESC back failed: " + out);
+            runShizukuShell("input keyevent 4"); // [fallback] ไม่ระบุจอ
+        }
+    }
+
     private void onKbEscape() {
         if (destroyed) return;
         kbEscaped = true;
@@ -5926,7 +5938,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (escBackOn && keyCode == KeyEvent.KEYCODE_ESCAPE && isTargetInForeground
                 && !isTypingMode && !isEditModeActive()) {
             if (isDown && event.getRepeatCount() == 0 && !tapDebounced(0x7300)) {
-                new Thread(() -> runShizukuShell("input keyevent 4")).start();
+                new Thread(this::sendBackKey).start();
             }
             return true;
         }
