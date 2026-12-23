@@ -2920,8 +2920,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     if (!recoilDragOn() || (!moved[0] && Math.hypot(dx, dy) < slop)) return true;
                     if (!moved[0]) closeRecoilPanel();
                     moved[0] = true;
-                    p.x = Math.max(0, Math.min(maxScreenWidth - chip.getWidth(), start[0] + Math.round(dx)));
-                    p.y = Math.max(0, Math.min(maxScreenHeight - chip.getHeight(), start[1] + Math.round(dy)));
+                    p.x = Math.max(0, Math.min((int) maxScreenWidth - chip.getWidth(), start[0] + Math.round(dx)));
+                    p.y = Math.max(0, Math.min((int) maxScreenHeight - chip.getHeight(), start[1] + Math.round(dy)));
                     try { recoilWm.updateViewLayout(chip, p); } catch (Exception ignored) {}
                     return true;
                 }
