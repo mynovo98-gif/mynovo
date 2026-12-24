@@ -3244,11 +3244,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             final int barH = Math.round(barW * 263f / 1024f);   // same ratio as bar_bottom.png
 
             FrameLayout bar = new FrameLayout(ui());
-            // one single dark layer (stacking bar_bottom.png on a base looked like two overlapping bars)
-            GradientDrawable g = new GradientDrawable();
-            g.setColor(Color.parseColor("#8C0B0E1A")); // [BAR LIGHTER] was #FF080A12 (solid); now ~55% see-through
-            g.setCornerRadius(barH / 4f);
-            bar.setBackground(g);
+            bar.setBackground(windowBg()); // same background as the top menu
 
             ImageView btn = new ImageView(ui());
             btn.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -3292,7 +3288,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             // [CURSOR WINDOW] cursor picker button (res/drawable/btn_cursor.png)
             ImageView cursorBtn = new ImageView(ui());
             cursorBtn.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            cursorBtn.setImageResource(getDrawableId("btn_cursor", android.R.drawable.ic_menu_edit));
+            byte[] cursorIcon = android.util.Base64.decode(BTN_CURSOR_PNG, android.util.Base64.DEFAULT);
+            cursorBtn.setImageBitmap(android.graphics.BitmapFactory.decodeByteArray(cursorIcon, 0, cursorIcon.length));
             cursorBtn.setContentDescription("เคอร์เซอร์เมาส์");
             FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(iconSize, iconSize);
             clp.gravity = Gravity.CENTER;
@@ -4759,6 +4756,30 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     // ===== [CURSOR WINDOW] normal and animated cursors =====
+    // icon of the cursor button, embedded so no drawable file is needed
+    private static final String BTN_CURSOR_PNG =
+            "iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAMAAAD04JH5AAAAwFBMVEUKES37+/sAAAAKEC0DCCYAAB3o6OlmaHjKys+kpK2YmaRW" +
+            "WGqFh5PW1to1OE52eIYDAgUnKkMJDisAAFULES1DRlodITuzs7sIDCUJDSkAAH8NEi67vMIFBxQJECwiJTyPkZwGCRkFBxQNDyoI" +
+            "CiULESwEBhUIGxMMEis+QFhKTGFucH4AAP9/gZDd3eAGDBsAADMIDiwZGR4EEh0ZGTMfJTUfI0AqHBw1NRozMzNFSlpeYHFmZmaf" +
+            "oKvf4OMAAAB5IqsTAAAAQHRSTlP+/wGn/f7/////////////J/+nA5b///+UVQLW/2F4//+UojDRWNESLv///wH//1MKeWOjCjD/" +
+            "EhMKMP8K//8ASMbIFQAABPNJREFUeNrFnAl34jgMgOUgJ4GQC8JNC5TpdGbn3Pve//+zNiEHIbZzOHGsV14Lfa/6kGVJFlbBeJRl" +
+            "/Pjnr91zNJksJv3l/jei59erwRFgXtlFB1Akh+3u9waAYAuK5RIIAfaGcYER5HJTxbPATwijCD5xLfDHC4wmLxyA4AAjyvugChBQ" +
+            "GFVo8AgQIIwtQQlgb7wbXT+8vwMsjRfQIC85wNJ40qE/240xwGcDtQAATQH2xhY0ySW1QIC6ADDeCbDUZwCArbGMLYD6ADBZgh1o" +
+            "lG8xwFYnQBQDHHQCHP6ED6BVfoVXvQCv8KOk/w60d54hklIfVw90EIQtTGT0e1PTPcMQBBMZADyZJJbjMAALiSw2JzdxUBfANAX4" +
+            "RDUDWCMBIFb23LAAjU6IoWWtUR8AOrHLmw7VtQR4SpWtSspwTAugRTIC1ANAcwDTo3osEJKCALPgi+M6oVUm0LENqV8QhKgDoETw" +
+            "X0qA2QsfcaRsmCcfQtxTqvOYPDmPl46xILDT5+BPp3/jiPXA3QZZCmbyg+qCBGcZwHzgVk4rgOTN0ozA0QFQij720GV5h5oQfdud" +
+            "pXkZKcXxAYDmpwH0/PkPIzthZoRScD46Srch0sTMt6/0gcUpIK8QiO0McDgRAMSRZvYgZ69QRR1SBEar9xGND4Brl1SlOASgU3rV" +
+            "9XtagQ9wD3wlVfka3CuENEXOeyEILHBkAUixCGiTCsJv8ggCgCmr3yxKc3pmfidvBQGAxwLMEXhOUCCs5RAEu4CuNnYirm1n3/1S" +
+            "Ubw2CQ9BygrCOJBsL8x/wsfdhhvCE/OLBIJUf+Beo1URum9KuQbFiojkq9+xbyIHAKaQ4BYdVQMUdfkACJIAPqkVu32mnEh2yQgZ" +
+            "CEESAFzSiNCuZJEDuBfJdXJsgyAJUBza62WzakSQtUBI2snmYwOCJACTksUy9WoRZAHojJD2CDXxWdoCDukg51BoBWmAE+kk8zUO" +
+            "C9DBCbJEKehsywPMSUcCvg3kAVYdAcqNxkEA6lIyN0fCsACiukwYkbyBfaAxJZeXf+ML92EPC3httVunmoZSD4AWKZmYUytEJaG4" +
+            "sS67aXfWjc20PgANKdkMUV090CYl551lZQCN0dhWDcCekisyQ8UAjSm5RT+/1xKsG6Nxc0O/D0CLaGwCqgRoEY2PSgHapOSm7no/" +
+            "ADYlW1ZHR+wFwEbjfynb4fNQIYBVLTo4UC6gMoBqSk4+YGaz5EYdAKDLRj62UKhzxJ4ADwckV5gmaz7n6WsBh1f2sknCQ1UAIdfQ" +
+            "TK9Z7Ig9AUqqyskX4WtbR+wLcN/2D1ZmHfELKrJAHo19Wl+vCU5m/QGylMxUP0wDYYXDXWTipGTWzasFW6jGAllK5lzqym68Ef4S" +
+            "DQeAEL/TKXI/cyjp/yTeBRH0JXAEy1u6+yEOhdv4TmVfER4/8sTo1pwQnkHlvebUETd1+XgHV5UA4TH+LKn2gHZVe7EZMVzXFkSH" +
+            "NzAiAKUIUH+9XvPl9l0y4AB6r/cvFa9B44DD3tB4vT1Ih1wuoG3IZZ9OWqEuD/icjXrpGXSCp2TCVeOo18+3CVuNw25ve63jfhhU" +
+            "Bh5Rj/7SyOeoq/Au4EzdTsZ7+wv+2O/TePtPNHk9SlrYvokGn+Nt+SFS7YzbQOfwe7TLBvzFAMlvv19fk/H/LiP+i0XyveYfBiyi" +
+            "5931F0a9YfwPBpY6bd88F7QAAAAASUVORK5CYII=";
     private View cursorSetView = null;
 
     private void closeCursorSettings() {
