@@ -996,6 +996,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         try { removeViewSafely(cloudView); } catch (Throwable ignored) {}
         removeCrosshair(); // [AIM]
         closeCrosshairSettings();
+        closeCursorSettings();
         closeRatioPage();
         editModeBackgroundView = null;
         floatingView = null;
@@ -1239,6 +1240,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             removeViewSafely(cloudView);
             removeCrosshair(); // [AIM]
             closeCrosshairSettings();
+            closeCursorSettings();
             closeRatioPage();
             for (View btn : new ArrayList<>(mappingButtons)) removeViewSafely(btn);
 
@@ -2342,6 +2344,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 || (recView != null && recView.getParent() != null)
                 || restSetView != null
                 || crosshairSetView != null // [AIM]
+                || cursorSetView != null
                 || ratioPageView != null // [16:9 PAGE]
                 || isWaitingForKey;
     }
@@ -2420,7 +2423,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private boolean menuBarHidden() {
         return (buttonSettingsView != null && buttonSettingsView.getParent() != null)
                 || (recView != null && recView.getParent() != null)
-                || restSetView != null || crosshairSetView != null
+                || restSetView != null || crosshairSetView != null || cursorSetView != null
                 || gifChooseView != null || ratioPageView != null;
     }
 
@@ -3248,6 +3251,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             int iconSize = Math.round(barH * 0.86f);
             FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(iconSize, iconSize);
             ilp.gravity = Gravity.CENTER;
+            ilp.rightMargin = Math.round(iconSize * 0.55f);
             btn.setLayoutParams(ilp);
             btn.setClickable(true);
             btn.setOnClickListener(v -> onReplayBarClick());
@@ -3261,7 +3265,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 aim.setImageResource(aimRes);
                 FrameLayout.LayoutParams alp = new FrameLayout.LayoutParams(iconSize, iconSize);
                 alp.gravity = Gravity.CENTER;
-                alp.leftMargin = Math.round(iconSize * 1.4f);
+                alp.leftMargin = Math.round(iconSize * 0.55f);
                 aim.setLayoutParams(alp);
                 aim.setClickable(true);
                 aim.setContentDescription("เป้ากลางจอ");
@@ -3276,10 +3280,22 @@ public class FloatingService extends Service implements MouseController.MouseEve
             restBtn.setContentDescription("พักหน้าจอ");
             FrameLayout.LayoutParams rlp = new FrameLayout.LayoutParams(iconSize, iconSize);
             rlp.gravity = Gravity.CENTER;
-            rlp.rightMargin = Math.round(iconSize * 1.4f);
+            rlp.rightMargin = Math.round(iconSize * 1.65f);
             restBtn.setLayoutParams(rlp);
             restBtn.setOnClickListener(v -> openRestSettings());
             bar.addView(restBtn);
+
+            // [CURSOR WINDOW] cursor picker button (res/drawable/btn_cursor.png)
+            ImageView cursorBtn = new ImageView(ui());
+            cursorBtn.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            cursorBtn.setImageResource(getDrawableId("btn_cursor", android.R.drawable.ic_menu_edit));
+            cursorBtn.setContentDescription("เคอร์เซอร์เมาส์");
+            FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(iconSize, iconSize);
+            clp.gravity = Gravity.CENTER;
+            clp.leftMargin = Math.round(iconSize * 1.65f);
+            cursorBtn.setLayoutParams(clp);
+            cursorBtn.setOnClickListener(v -> openCursorSettings());
+            bar.addView(cursorBtn);
 
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                     barW, barH, overlayType(),
@@ -3482,7 +3498,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (destroyed || batchLoading || windowManager == null) return;
         final View[] order = {
                 menuView, addMenuView, iconSettingsView, cloudView,
-                restSetView, crosshairSetView, gifChooseView, buttonSettingsView, recView, ratioPageView };
+                restSetView, crosshairSetView, cursorSetView, gifChooseView, buttonSettingsView, recView, ratioPageView };
         int sig = 0, bit = 1;
         for (View v : order) { if (winOpen(v)) sig |= bit; bit <<= 1; }
         if (sig == 0) { lastRaiseSig = -1; return; }
@@ -4737,6 +4753,66 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
     }
 
+    // ===== [CURSOR WINDOW] normal and animated cursors =====
+    private View cursorSetView = null;
+
+    private void closeCursorSettings() {
+        removeViewSafely(cursorSetView);
+        cursorSetView = null;
+    }
+
+    private void openCursorSettings() {
+        if (destroyed || windowManager == null) return;
+        try {
+            if (isWaitingForKey) cancelKeyWait();
+            closeSubWindows();
+            if (menuView != null) menuView.setVisibility(View.GONE);
+            if (floatingView != null) floatingView.setVisibility(View.GONE);
+
+            LinearLayout panel = sidePanel(Lang.tr("เคอร์เซอร์เมาส์"), v -> {
+                closeCursorSettings();
+                if (menuView != null) menuView.setVisibility(View.VISIBLE);
+                isMenuShown = true;
+                updateEditModeUI();
+            });
+            LinearLayout card = new LinearLayout(ui());
+            card.setOrientation(LinearLayout.VERTICAL);
+            addSideScroll(panel, card);
+
+            final List<Button> buttons = new ArrayList<>();
+            card.addView(restLabel(Lang.tr("เคอร์เซอร์ปกติ")));
+            addCursorChoice(card, buttons, "normal", "ค่าเดิมของแอป");
+            card.addView(restLabel(Lang.tr("เคอร์เซอร์เคลื่อนไหว")));
+            addCursorChoice(card, buttons, "click", "ดำ เด้งตอนคลิก");
+
+            windowManager.addView(panel, sidePanelParams());
+            cursorSetView = panel;
+            bringCursorToFront();
+            updateEditModeUI();
+        } catch (Exception e) {
+            Log.e("CURSOR", "openCursorSettings failed", e);
+        }
+    }
+
+    private void addCursorChoice(LinearLayout card, List<Button> buttons, String style, String title) {
+        final SharedPreferences cp = getSharedPreferences("MynovoCore", MODE_PRIVATE);
+        final Button b = createSubMenuOption(Lang.tr(title), "#2E3447", null);
+        b.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(40)));
+        b.setTag(style);
+        styleModeButton(b, style.equals(cp.getString("cursor_style", "normal")));
+        b.setOnClickListener(v -> {
+            cp.edit().putString("cursor_style", style).apply();
+            for (Button other : buttons) styleModeButton(other, style.equals(other.getTag()));
+            if (mouseController != null) {
+                mouseController.reloadCursor();
+                bringCursorToFront();
+            }
+        });
+        buttons.add(b);
+        card.addView(b);
+    }
+
     // ===== [SIDE PANEL] one shared style for every settings window (same as "Add control") =====
     private static final int SIDE_PANEL_DP = 300;
 
@@ -4993,7 +5069,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 && (cloudView == null || cloudView.getVisibility() != View.VISIBLE)
                 && (buttonSettingsView == null || buttonSettingsView.getParent() == null)
                 && (recView == null || recView.getParent() == null)
-                && restSetView == null && crosshairSetView == null && ratioPageView == null;
+                && restSetView == null && crosshairSetView == null && cursorSetView == null && ratioPageView == null;
         if (show) {
             for (View b : mappingButtons) {
                 if (b != null && "HIDE_MOUSE".equals(String.valueOf(b.getTag()))) { target = b; break; }
@@ -5081,6 +5157,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             else if (isViewTouched(gifChooseView, x, y)) targetUiView = gifChooseView;
             else if (isViewTouched(restSetView, x, y)) targetUiView = restSetView;
             else if (isViewTouched(crosshairSetView, x, y)) targetUiView = crosshairSetView; // [AIM]
+            else if (isViewTouched(cursorSetView, x, y)) targetUiView = cursorSetView;
             else if (isViewTouched(ratioPageView, x, y)) targetUiView = ratioPageView; // [16:9 PAGE]
             else if (isViewTouched(recView, x, y)) targetUiView = recView; // [REC] window
             else if (isViewTouched(replayBarView, x, y)) targetUiView = replayBarView; // [REC] bottom bar
@@ -7906,7 +7983,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private boolean scrollOpenWindow(float amount) {
-        View[] wins = {ratioPageView, recView, restSetView, crosshairSetView, buttonSettingsView, cloudView, iconSettingsView, addMenuView};
+        View[] wins = {ratioPageView, recView, restSetView, crosshairSetView, cursorSetView, buttonSettingsView, cloudView, iconSettingsView, addMenuView};
         for (View w : wins) {
             if (w == null || w.getParent() == null || w.getVisibility() != View.VISIBLE) continue;
             android.widget.ScrollView s = findScroll(w);
@@ -7973,6 +8050,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private void closeSubWindows() {
         closeRestSettings(); // [REST]
         closeCrosshairSettings(); // [AIM]
+        closeCursorSettings(); // [CURSOR WINDOW]
         closeRatioPage(); // [16:9 PAGE]
         closeRecWindow();
         closeButtonSettings();

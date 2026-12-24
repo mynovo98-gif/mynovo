@@ -440,6 +440,7 @@ public class MouseController {
     private FrameLayout mouseLockView;
     private WindowManager.LayoutParams mouseLockParams;
     private ImageView customCursorView;
+    private ClickCursorDrawable clickCursor; // [CLICK CURSOR]
 
     // หน้าต่างแยกสำหรับเคอร์เซอร์ จะได้ยกขึ้นมาอยู่บนสุดได้
     private FrameLayout cursorLayer;
@@ -1545,6 +1546,7 @@ public class MouseController {
                 }
                 if (!isMouseMode && !pressing) {
                     pressing = true;
+                    if (clickCursor != null) clickCursor.play(); // [CLICK CURSOR]
                     if (!eventListener.onMouseClickUI(cursorX, cursorY, MotionEvent.ACTION_DOWN)) {
                         mouseMoveToken = TouchSimulator.simulateDown(2, (int) cursorX, (int) cursorY);
                     }
@@ -1634,38 +1636,66 @@ public class MouseController {
         return android.graphics.BitmapFactory.decodeFile(path, o2);
     }
 
-    private void ensureCursorView() {
-        if (customCursorView != null || cursorLayer == null) return;
-        customCursorView = new ImageView(context);
-        // [CURSOR] รูปเคอร์เซอร์ที่ผู้ใช้อัปไว้ (filesDir/custom_cursor.png) ใช้ก่อน ถ้าไม่มีใช้ ic_cursor เดิม
-        boolean customLoaded = false;
+    private void setHotspot(int size, float x, float y) {
+        hotSrcW = size; hotSrcH = size; hotMinX = Math.round(x); hotMinY = Math.round(y);
+    }
+
+    // รูปที่ผู้ใช้อัปไว้ (filesDir/custom_cursor.png) ใช้ก่อน ถ้าไม่มีใช้ ic_cursor เดิม
+    private void loadNormalCursor() {
         try {
             java.io.File cf = new java.io.File(context.getFilesDir(), "custom_cursor.png");
             if (cf.exists()) {
-                android.graphics.Bitmap bmp = decodeCursorBitmap(cf.getAbsolutePath()); // [lag fix] ย่อรูปตอนโหลด
+                android.graphics.Bitmap bmp = decodeCursorBitmap(cf.getAbsolutePath());
                 if (bmp != null) {
                     customCursorView.setImageBitmap(bmp);
-                    // รูปที่อัปเอง: ปลายลูกศร/จุดคลิก = มุมซ้ายบนของรูป
                     customCursorView.setScaleType(ImageView.ScaleType.FIT_START);
                     hotSrcW = 0; hotSrcH = 0;
-                    customLoaded = true;
+                    return;
                 }
             }
         } catch (Throwable ignored) {}
         int cursorId = context.getResources().getIdentifier("ic_cursor", "drawable", context.getPackageName());
-        if (customLoaded) {
-            // loaded above
-        } else if (cursorId != 0) {
+        if (cursorId != 0) {
             customCursorView.setImageResource(cursorId);
             try {
                 computeDefaultHotspot(context.getResources().getDrawable(cursorId, null).mutate());
             } catch (Throwable ignored) {}
         } else {
+            hotSrcW = 0; hotSrcH = 0;
             GradientDrawable fallbackCursor = new GradientDrawable();
             fallbackCursor.setShape(GradientDrawable.OVAL);
             fallbackCursor.setColor(Color.parseColor("#FF5555"));
             fallbackCursor.setStroke(4, Color.WHITE);
             customCursorView.setBackground(fallbackCursor);
+        }
+    }
+
+    // [CURSOR STYLE] rebuild the cursor right after the user picks another one
+    public void reloadCursor() {
+        if (destroyed || cursorLayer == null || customCursorView == null) return;
+        int visibility = customCursorView.getVisibility();
+        cursorLayer.removeView(customCursorView);
+        customCursorView = null;
+        ensureCursorView();
+        customCursorView.setVisibility(visibility);
+        customCursorView.setTranslationX(cursorX - hotX);
+        customCursorView.setTranslationY(cursorY - hotY);
+    }
+
+    private void ensureCursorView() {
+        if (customCursorView != null || cursorLayer == null) return;
+        customCursorView = new ImageView(context);
+        // [CURSOR] รูปเคอร์เซอร์ที่ผู้ใช้อัปไว้ (filesDir/custom_cursor.png) ใช้ก่อน ถ้าไม่มีใช้ ic_cursor เดิม
+        // [CURSOR STYLE] "normal" (default) or "click", chosen in the cursor window
+        clickCursor = null;
+        String style = context.getSharedPreferences("MynovoCore", Context.MODE_PRIVATE)
+                .getString("cursor_style", "normal");
+        if ("click".equals(style)) {
+            clickCursor = new ClickCursorDrawable();
+            customCursorView.setImageDrawable(clickCursor);
+            setHotspot(ClickCursorDrawable.SIZE, ClickCursorDrawable.TIP_X, ClickCursorDrawable.TIP_Y);
+        } else {
+            loadNormalCursor();
         }
         FrameLayout.LayoutParams cursorParams = new FrameLayout.LayoutParams(cursorSize, cursorSize);
         cursorParams.gravity = Gravity.TOP | Gravity.START;
