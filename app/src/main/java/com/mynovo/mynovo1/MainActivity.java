@@ -763,7 +763,7 @@ public class MainActivity extends AppCompatActivity {
         layout.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2.4f));
 
         TextView tvTitle = new TextView(this);
-        tvTitle.setText("👑 VIP");
+        tvTitle.setText("VIP");
         tvTitle.setTextColor(Color.parseColor("#F1FA8C"));
         tvTitle.setTextSize(20f);
         tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -808,14 +808,24 @@ public class MainActivity extends AppCompatActivity {
                         .addOnCompleteListener(task -> {
                             if (isFinishing()) return;
                             boolean vip = false;
+                            boolean lifetime = false;
                             java.util.Date exp = null;
-                            if (task.isSuccessful() && task.getResult() != null
-                                    && task.getResult().getTimestamp("expiresAt") != null) {
-                                exp = task.getResult().getTimestamp("expiresAt").toDate();
-                                vip = exp.after(new java.util.Date());
+                            if (task.isSuccessful() && task.getResult() != null && task.getResult().exists()) {
+                                // [LIFETIME] VIP ตลอดชีพ: เช็กก่อน expiresAt เสมอ
+                                // ถอดสิทธิ์ได้ทุกเมื่อ: ลบ field นี้ (หรือลบทั้งเอกสาร vip/{uid}) จาก Firebase Console
+                                Boolean lt = task.getResult().getBoolean("lifetime");
+                                lifetime = lt != null && lt;
+                                if (!lifetime && task.getResult().getTimestamp("expiresAt") != null) {
+                                    exp = task.getResult().getTimestamp("expiresAt").toDate();
+                                    vip = exp.after(new java.util.Date());
+                                }
                             }
-                            if (vip) {
-                                tvStatus.setText("✅ VIP ใช้งานได้ถึง " + exp);
+                            if (lifetime) {
+                                tvStatus.setText("VIP ตลอดชีพ");
+                                tvStatus.setTextColor(Color.parseColor("#4ADE80"));
+                                tvCountdown.setVisibility(View.GONE);
+                            } else if (vip) {
+                                tvStatus.setText("VIP ใช้งานได้ถึง " + exp);
                                 tvStatus.setTextColor(Color.parseColor("#4ADE80"));
                                 tvCountdown.setVisibility(View.VISIBLE);
                                 startVipCountdown(tvCountdown, exp);
@@ -883,13 +893,15 @@ public class MainActivity extends AppCompatActivity {
 
     // แลกโค้ด VIP
     // Firestore: VIP/{CODE} = { days: number (int64), used: false }  (สร้างจาก Firebase Console, ID ต้องเป็นตัวพิมพ์ใหญ่)
-    //            vip/{uid}  = { expiresAt: timestamp, code: string }
+    //            days = -1  => โค้ดตลอดชีพ (lifetime)
+    //            vip/{uid}  = { expiresAt: timestamp, code: string }  หรือ { lifetime: true, code: string }
+    //            ถอดสิทธิ์ VIP ตลอดชีพได้ทุกเมื่อ: ลบ field "lifetime" (หรือทั้งเอกสาร) ใน Console
     // อ่านโค้ด -> เขียน batch (ทำเครื่องหมายโค้ดว่าใช้แล้ว + ต่ออายุ vip) พร้อมกันแบบ atomic
     // ความปลอดภัยอยู่ที่ Firestore Rules (ดูไฟล์ firestore.rules) ไม่ใช่ในแอป
     private void redeemVipCode(final FirebaseUser user, String raw, final Runnable onDone) {
         final String code = raw.trim().toUpperCase(java.util.Locale.ROOT);
         if (!code.matches("[A-Z0-9_-]{3,40}")) {
-            Toast.makeText(this, "❌ รูปแบบโค้ดไม่ถูกต้อง", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "รูปแบบโค้ดไม่ถูกต้อง", Toast.LENGTH_SHORT).show();
             onDone.run();
             return;
         }
@@ -908,12 +920,12 @@ public class MainActivity extends AppCompatActivity {
             // เดิมรวมเป็นข้อความ "ไม่พบโค้ดนี้" เหมือนกัน ทำให้หาสาเหตุไม่ได้
             if (!t1.isSuccessful()) {
                 String msg = t1.getException() != null ? t1.getException().getMessage() : "error";
-                Toast.makeText(this, "❌ อ่านโค้ดไม่สำเร็จ: " + msg, Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "อ่านโค้ดไม่สำเร็จ: " + msg, Toast.LENGTH_LONG).show();
                 onDone.run();
                 return;
             }
             if (t1.getResult() == null || !t1.getResult().exists()) {
-                Toast.makeText(this, "❌ ไม่พบโค้ดนี้", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "ไม่พบโค้ดนี้", Toast.LENGTH_LONG).show();
                 onDone.run();
                 return;
             }
@@ -922,22 +934,26 @@ public class MainActivity extends AppCompatActivity {
             Boolean used = cs.getBoolean("used");
             Long days = cs.getLong("days");
             if (used == null || used) {
-                Toast.makeText(this, "❌ โค้ดนี้ถูกใช้ไปแล้ว", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "โค้ดนี้ถูกใช้ไปแล้ว", Toast.LENGTH_LONG).show();
                 onDone.run();
                 return;
             }
-            if (days == null || days <= 0) {
-                Toast.makeText(this, "❌ โค้ดไม่ถูกต้อง", Toast.LENGTH_LONG).show();
+            if (days == null || (days <= 0 && days != -1)) {
+                Toast.makeText(this, "โค้ดไม่ถูกต้อง", Toast.LENGTH_LONG).show();
                 onDone.run();
                 return;
             }
+            // [LIFETIME] days == -1 = โค้ด VIP ตลอดชีพ (สร้างได้จาก Firebase Console เท่านั้น เพราะ
+            // Firestore Rules ห้าม client เขียนคอลเลกชัน VIP — ถอดสิทธิ์ทีหลังได้โดยลบ field "lifetime"
+            // หรือลบเอกสาร vip/{uid} ทิ้งจาก Console เมื่อไหร่ก็ได้ ไม่ต้องรอหมดอายุ)
+            final boolean isLifetime = (days == -1);
             final long addDays = days;
 
             vipRef.get().addOnCompleteListener(t2 -> {
                 if (isFinishing()) return;
                 // ถ้ายังเป็น VIP อยู่ ให้ต่อจากวันหมดอายุเดิม
                 long base = System.currentTimeMillis();
-                if (t2.isSuccessful() && t2.getResult() != null
+                if (!isLifetime && t2.isSuccessful() && t2.getResult() != null
                         && t2.getResult().getTimestamp("expiresAt") != null) {
                     long old = t2.getResult().getTimestamp("expiresAt").toDate().getTime();
                     if (old > base) base = old;
@@ -950,7 +966,11 @@ public class MainActivity extends AppCompatActivity {
                 codeUpd.put("usedAt", com.google.firebase.firestore.FieldValue.serverTimestamp());
 
                 java.util.Map<String, Object> vipData = new java.util.HashMap<>();
-                vipData.put("expiresAt", newExp);
+                if (isLifetime) {
+                    vipData.put("lifetime", true);
+                } else {
+                    vipData.put("expiresAt", newExp);
+                }
                 vipData.put("code", code);
 
                 com.google.firebase.firestore.WriteBatch batch = db.batch();
@@ -960,12 +980,13 @@ public class MainActivity extends AppCompatActivity {
                     if (isFinishing()) return;
                     onDone.run();
                     if (t3.isSuccessful()) {
-                        Toast.makeText(this, "✅ ใช้โค้ดสำเร็จ +" + addDays + " วัน", Toast.LENGTH_LONG).show();
+                        Toast.makeText(this, isLifetime ? "ใช้โค้ดสำเร็จ: VIP ตลอดชีพ"
+                                : "ใช้โค้ดสำเร็จ +" + addDays + " วัน", Toast.LENGTH_LONG).show();
                         loadVipView(); // โหลดหน้าใหม่เพื่อแสดงวันหมดอายุล่าสุด
                     } else {
                         // [แก้] แสดงสาเหตุจริง (เช่น PERMISSION_DENIED) แทนข้อความเดาเอง
                         String msg = t3.getException() != null ? t3.getException().getMessage() : "";
-                        Toast.makeText(this, "❌ ใช้โค้ดไม่สำเร็จ" + (msg.isEmpty() ? "" : ": " + msg),
+                        Toast.makeText(this, "ใช้โค้ดไม่สำเร็จ" + (msg.isEmpty() ? "" : ": " + msg),
                                 Toast.LENGTH_LONG).show();
                     }
                 });
