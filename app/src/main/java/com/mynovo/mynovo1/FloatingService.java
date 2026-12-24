@@ -2986,6 +2986,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private volatile int recKeyId = -1;      // hotkey: start / stop recording
     private volatile int replayKeyId = -1;   // hotkey: save the last N seconds
     private int replaySecsPref = 30;
+    // [REPLAY TEST] false = normal recording is switched off, only instant replay works
+    private static final boolean NORMAL_REC_ON = false;
     private int hkWait = 0;                  // 1 = waiting for the record hotkey, 2 = for the save-clip hotkey
     private Runnable cancelHkWaitRunnable = null;
     private Button btnRecToggle, btnReplayToggle, btnReplaySave, btnRecKey, btnReplayKey;
@@ -3118,7 +3120,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private volatile boolean recConsentAsked = false;
 
     private void toggleRecording() {
-        if (destroyed || recStopping) return;
+        if (destroyed || recStopping || !NORMAL_REC_ON) return;
         final ScreenRecorder r = rec();
         if (r.isRecording()) {
             // stopping closes the encoder + the mp4 file: do it off the main thread so the overlay/keys never freeze,
@@ -3145,6 +3147,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             recConsentAsked = false;
             final long t0 = android.os.SystemClock.uptimeMillis();
             final boolean ok = rec().startRecording();
+            if (ok) rec().setReplayEnabled(true); // [REPLAY WHILE REC] "Save last clip" works while recording
+
             final long took = android.os.SystemClock.uptimeMillis() - t0;
             handler.post(() -> {
                 if (destroyed) return;
@@ -3432,6 +3436,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         LinearLayout r1 = cloudRow();
         btnRecToggle = createSubMenuOption("", "#2E3447", v -> toggleRecording());
+        if (!NORMAL_REC_ON) btnRecToggle.setVisibility(View.GONE); // [REPLAY TEST]
         r1.addView(btnRecToggle);
         box.addView(r1);
 
@@ -5783,7 +5788,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (recKeyId != -1 && keyMatches(recKeyId, event)) {
             if (isDown && event.getRepeatCount() == 0 && !isEditModeActive() && isTargetInForeground
                     && !tapDebounced(0x7100 + event.getKeyCode())) {
-                toggleRecording();
+                if (NORMAL_REC_ON) toggleRecording();
+                else if (rec().isReplayOn()) saveReplayNow(); // [REPLAY TEST] hotkey = save the last clip
+                else toggleReplay();                          // first press turns instant replay on
             }
             return true;
         }
