@@ -26,27 +26,24 @@ final class RecQuality {
     private static final String KEY_AUDIO_INT = "aint"; // phone sound, default ON
     private static final String KEY_AUDIO_MIC = "amic"; // microphone, default OFF
 
-    // instant replay length (seconds)
-    private static final int[] REPLAY_VALUES = {15, 30, 60};
-    private static final String KEY_REPLAY = "rsec";
-    private static final int DEFAULT_REPLAY = 30;
-
     private static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences("RecQuality", Context.MODE_PRIVATE);
     }
 
-    private static int[] load(Context c) {
+    private static int[] load(Context c, boolean normal) {
         int[] v = new int[3];
-        for (int i = 0; i < 3; i++) v[i] = prefs(c).getInt(KEYS[i], DEFAULTS[i]);
+        for (int i = 0; i < 3; i++) {
+            v[i] = prefs(c).getInt(KEYS[i], DEFAULTS[i]);
+            if (normal) v[i] = prefs(c).getInt("n_" + KEYS[i], v[i]);
+        }
         return v;
     }
 
-    static void apply(Context c, ScreenRecorder r) {
-        int[] v = load(c);
+    static void apply(Context c, ScreenRecorder r, boolean normal) {
+        int[] v = load(c, normal);
         r.setQuality(v[0], v[2] * 1000, v[1]);
         SharedPreferences p = prefs(c);
         r.setAudio(p.getBoolean(KEY_AUDIO_INT, true), p.getBoolean(KEY_AUDIO_MIC, false));
-        r.setReplaySeconds(p.getInt(KEY_REPLAY, DEFAULT_REPLAY));
     }
 
     private static void styleToggle(Button b, boolean on, float d) {
@@ -58,7 +55,7 @@ final class RecQuality {
     }
 
     /** Sound section: choose the sources. Phone sound ON/OFF and microphone ON/OFF, any combination. */
-    private static void addAudioSection(Context ui, ScreenRecorder r, LinearLayout box, float d) {
+    private static void addAudioSection(Context ui, ScreenRecorder r, LinearLayout box, float d, boolean normal) {
         TextView title = new TextView(ui);
         title.setText("เสียง (เลือกเปิด/ปิด)");
         title.setTextColor(Color.parseColor("#A0A5C0"));
@@ -91,7 +88,7 @@ final class RecQuality {
                 prefs(app).edit().putBoolean(key, on).apply();
                 b.setText(name + (on ? ": เปิด" : ": ปิด"));
                 styleToggle(b, on, d);
-                apply(app, r);
+                apply(app, r, normal);
                 if (on && app.checkPermission(android.Manifest.permission.RECORD_AUDIO,
                         android.os.Process.myPid(), android.os.Process.myUid())
                         != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -108,46 +105,6 @@ final class RecQuality {
         box.addView(row);
     }
 
-    /** Replay length section: 15 / 30 / 60 seconds. Takes effect immediately (no restart needed). */
-    private static void addReplaySection(Context ui, ScreenRecorder r, LinearLayout box, float d) {
-        TextView title = new TextView(ui);
-        title.setText("อัดย้อนหลัง (วินาที)");
-        title.setTextColor(Color.parseColor("#A0A5C0"));
-        title.setTextSize(13f);
-        title.setPadding((int) (10 * d), (int) (12 * d), 0, (int) (6 * d));
-        box.addView(title);
-
-        final Context app = ui.getApplicationContext();
-        final Button[] bs = new Button[REPLAY_VALUES.length];
-        LinearLayout row = new LinearLayout(ui);
-        for (int i = 0; i < REPLAY_VALUES.length; i++) {
-            final int sec = REPLAY_VALUES[i];
-            Button b = new Button(ui);
-            b.setText(sec + " วิ");
-            b.setTextSize(12f);
-            b.setAllCaps(false);
-            b.setMinWidth(0);
-            b.setMinimumWidth(0);
-            b.setPadding(0, 0, 0, 0);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, (int) (40 * d), 1f);
-            lp.setMargins((int) (2 * d), 0, (int) (2 * d), 0);
-            row.addView(b, lp);
-            bs[i] = b;
-            b.setOnClickListener(x -> {
-                prefs(app).edit().putInt(KEY_REPLAY, sec).apply();
-                apply(app, r);
-                refreshReplay(app, bs, d);
-            });
-        }
-        box.addView(row);
-        refreshReplay(app, bs, d);
-    }
-
-    private static void refreshReplay(Context c, Button[] bs, float d) {
-        int cur = prefs(c).getInt(KEY_REPLAY, DEFAULT_REPLAY);
-        for (int i = 0; i < bs.length; i++) styleToggle(bs[i], REPLAY_VALUES[i] == cur, d);
-    }
-
     private static boolean supported(Context c, int[] v) {
         try {
             DisplayManager dm = (DisplayManager) c.getSystemService(Context.DISPLAY_SERVICE);
@@ -160,7 +117,7 @@ final class RecQuality {
         }
     }
 
-    static View view(Context ui, ScreenRecorder r) {
+    static View view(Context ui, ScreenRecorder r, boolean normal) {
         float d = ui.getResources().getDisplayMetrics().density;
         LinearLayout box = new LinearLayout(ui);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -192,7 +149,7 @@ final class RecQuality {
                 buttons[g][i] = b;
                 b.setOnClickListener(x -> {
                     Context c = ui.getApplicationContext();
-                    int[] v = load(c);
+                    int[] v = load(c, normal);
                     v[group] = value;
                     // lower the other settings until the phone supports the combination
                     boolean lowered = false;
@@ -211,10 +168,14 @@ final class RecQuality {
                         lowered = true;
                     }
                     SharedPreferences.Editor e = prefs(c).edit();
-                    for (int k = 0; k < 3; k++) e.putInt(KEYS[k], v[k]);
+                    if (!normal) {
+                        int[] n = load(c, true);
+                        for (int k = 0; k < 3; k++) e.putInt("n_" + KEYS[k], n[k]);
+                    }
+                    for (int k = 0; k < 3; k++) e.putInt((normal ? "n_" : "") + KEYS[k], v[k]);
                     e.apply();
-                    apply(c, r);
-                    refresh(c, buttons, d);
+                    apply(c, r, normal);
+                    refresh(c, buttons, d, normal);
                     if (lowered) Toast.makeText(c, "ปรับค่าอื่นลงให้เครื่องรองรับ", Toast.LENGTH_SHORT).show();
                     if (r.isRecording() || r.isReplayOn()) {
                         Toast.makeText(c, "ปิดแล้วเปิดอัดใหม่ ค่าจึงมีผล", Toast.LENGTH_SHORT).show();
@@ -223,14 +184,13 @@ final class RecQuality {
             }
             box.addView(row);
         }
-        refresh(ui.getApplicationContext(), buttons, d);
-        addAudioSection(ui, r, box, d);
-        addReplaySection(ui, r, box, d);
+        refresh(ui.getApplicationContext(), buttons, d, normal);
+        addAudioSection(ui, r, box, d, normal);
         return box;
     }
 
-    private static void refresh(Context c, Button[][] buttons, float d) {
-        int[] v = load(c);
+    private static void refresh(Context c, Button[][] buttons, float d, boolean normal) {
+        int[] v = load(c, normal);
         for (int g = 0; g < 3; g++) {
             for (int i = 0; i < VALUES[g].length; i++) {
                 boolean on = VALUES[g][i] == v[g];

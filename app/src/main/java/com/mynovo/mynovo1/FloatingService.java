@@ -357,7 +357,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // NOTE: see unblockUntrustedTouches(): the system limit is also raised to 1.0 through Shizuku.
     private volatile float btnWindowAlpha = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? 0.79f : 1.0f;
     private static final float BTN_MIN_ALPHA = 0.35f;
-    private float globalBtnAlpha = 1.0f;
+    private float globalBtnAlpha = 0.5f;
     private int dpadSize;
     private DPadController dPadController;
 
@@ -978,7 +978,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             recoilPattern = parseRecoilPattern(recoilPatternText);
             // [REC] screen recording / instant replay
             recKeyId = cp.getInt("rec_key", -1);
-            replayKeyId = -1; // the separate "save clip" hotkey was removed
+            replayKeyId = cp.getInt("replay_key", -1);
             replaySecsPref = Math.max(5, Math.min(120, cp.getInt("replay_seconds", 30)));
         } catch (Exception ignored) {}
     }
@@ -1942,7 +1942,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         dpadSizeDp = prefs.getInt("dpadSizeDp", 160);
         dpadSize = dpToPx(dpadSizeDp);
         globalBtnSizeDp = Math.max(20, Math.min(96, prefs.getInt("btnSizeDp", 32)));
-        globalBtnAlpha = Math.max(BTN_MIN_ALPHA, Math.min(1.0f, prefs.getFloat("btnViewAlpha", 1.0f)));
+        globalBtnAlpha = Math.max(BTN_MIN_ALPHA, Math.min(1.0f, prefs.getFloat("btnViewAlpha2", 0.5f)));
     }
 
     private void saveSettings() {
@@ -1954,7 +1954,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
              .putInt("cursorSize", cursorSize)
              .putInt("dpadSizeDp", dpadSizeDp)
              .putInt("btnSizeDp", globalBtnSizeDp)
-             .putFloat("btnViewAlpha", globalBtnAlpha)
+             .putFloat("btnViewAlpha2", globalBtnAlpha)
              .apply();
     }
 
@@ -2364,7 +2364,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         for (View b : mappingButtons) {
             if (b == null) continue;
             Float own = buttonAlphaMap.get(b);
-            b.setAlpha((buttonsSoftHidden || revealPending || !isTargetInForeground) ? 0f : (own != null ? own : globalBtnAlpha));
+            b.setAlpha((buttonsSoftHidden || revealPending || !isTargetInForeground) ? 0f : ("DPAD".equals(b.getTag()) && !isEditModeActive() ? 0f : (own != null ? own : globalBtnAlpha)));
             if (b.getVisibility() != want) b.setVisibility(want);
         }
         // [REC] the bottom replay bar follows the same rule as the buttons
@@ -2987,7 +2987,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private volatile int replayKeyId = -1;   // hotkey: save the last N seconds
     private int replaySecsPref = 30;
     // [REPLAY TEST] false = normal recording is switched off, only instant replay works
-    private static final boolean NORMAL_REC_ON = false;
+    private static final boolean NORMAL_REC_ON = true;
+    private boolean recNormalPage = false;   // true = normal-recording settings window
     private int hkWait = 0;                  // 1 = waiting for the record hotkey, 2 = for the save-clip hotkey
     private Runnable cancelHkWaitRunnable = null;
     private Button btnRecToggle, btnReplayToggle, btnReplaySave, btnRecKey, btnReplayKey;
@@ -2998,7 +2999,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (recorder == null) {
             recorder = new ScreenRecorder(getApplicationContext());
             recorder.setReplaySeconds(replaySecsPref);
-            RecQuality.apply(getApplicationContext(), recorder);
+            RecQuality.apply(getApplicationContext(), recorder, false);
             recorder.setListener(new ScreenRecorder.Listener() {
                 @Override public void onStateChanged() { refreshRecUi(); }
                 @Override public void onSaved(String fileName) {
@@ -3116,7 +3117,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private volatile boolean recStopping = false;
     // [REC DEBUG] shows small toasts so a screen recording tells us what happened at the moment recording starts.
     // Set to false when the "game stops at start of recording" problem is solved.
-    private static final boolean REC_DEBUG = true;
+    private static final boolean REC_DEBUG = false;
     private volatile boolean recConsentAsked = false;
 
     private void toggleRecording() {
@@ -3129,7 +3130,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             Toast.makeText(this, Lang.tr("Stopping recording..."), Toast.LENGTH_SHORT).show();
             new Thread(() -> {
                 try {
-                    if (r.isReplayOn()) r.setReplayEnabled(false);
                     r.stopRecording();
                 } catch (Throwable t) {
                     Log.e("REC", "stop failed", t);
@@ -3146,8 +3146,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             final boolean asked = recConsentAsked;
             recConsentAsked = false;
             final long t0 = android.os.SystemClock.uptimeMillis();
+            RecQuality.apply(getApplicationContext(), rec(), true); // used only if the encoder is not running yet
             final boolean ok = rec().startRecording();
-            if (ok) rec().setReplayEnabled(true); // [REPLAY WHILE REC] "Save last clip" works while recording
 
             final long took = android.os.SystemClock.uptimeMillis() - t0;
             handler.post(() -> {
@@ -3164,7 +3164,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private void toggleReplay() {
         if (destroyed) return;
         if (rec().isReplayOn()) { rec().setReplayEnabled(false); return; }
-        withCapture(() -> new Thread(() -> rec().setReplayEnabled(true), "ReplayStart").start());
+        withCapture(() -> new Thread(() -> {
+            RecQuality.apply(getApplicationContext(), rec(), false);
+            rec().setReplayEnabled(true);
+        }, "ReplayStart").start());
     }
 
     private void saveReplayNow() {
@@ -3295,6 +3298,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             clp.gravity = Gravity.CENTER;
             clp.leftMargin = Math.round(iconSize * 1.65f);
             cursorBtn.setLayoutParams(clp);
+            final int cursorPad = Math.round(iconSize * 0.21f); // PNG has no margin: match the other icons
+            cursorBtn.setPadding(cursorPad, cursorPad, cursorPad, cursorPad);
             cursorBtn.setOnClickListener(v -> openCursorSettings());
             bar.addView(cursorBtn);
 
@@ -3343,6 +3348,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private void onReplayBarClick() {
+        recNormalPage = false;
         openRecWindow();
     }
 
@@ -3429,12 +3435,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
         boxLp.setMargins(dpToPx(3), dpToPx(12), dpToPx(3), dpToPx(3));
         box.setLayoutParams(boxLp);
 
-        box.addView(createSettingsLabel(Lang.tr("Screen recording")));
-
+        // menu for normal recording: always at the very top
         LinearLayout r1 = cloudRow();
-        btnRecToggle = createSubMenuOption("", "#2E3447", v -> toggleRecording());
-        if (!NORMAL_REC_ON) btnRecToggle.setVisibility(View.GONE); // [REPLAY TEST]
-        r1.addView(btnRecToggle);
+        r1.addView(createSubMenuOption("ตั้งค่าอัดคลิปปกติ", "#2E3447", v -> showRecPage(true)));
         box.addView(r1);
 
         LinearLayout r2 = cloudRow();
@@ -3458,13 +3461,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
         box.addView(r3);
 
         box.addView(createSettingsLabel(Lang.tr("Recording quality")));
-        box.addView(RecQuality.view(ui(), rec()));
+        box.addView(RecQuality.view(ui(), rec(), false));
 
         box.addView(createSettingsLabel(Lang.tr("Recording hotkeys")));
         LinearLayout r4 = cloudRow();
-        btnRecKey = createSubMenuOption("", "#2E3447", v -> startHkWait(1));
-        btnRecKey.setTextSize(12f);
-        r4.addView(btnRecKey);
+        btnReplayKey = createSubMenuOption("", "#2E3447", v -> startHkWait(2));
+        btnReplayKey.setTextSize(12f);
+        r4.addView(btnReplayKey);
         box.addView(r4);
 
         LinearLayout r5 = cloudRow();
@@ -3474,7 +3477,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         r5.setLayoutParams(r5Lp);
         r5.addView(createSubMenuOption(Lang.tr("Clear hotkeys"), "#FF5555", v -> {
             cancelHkWait();
-            recKeyId = -1;
             replayKeyId = -1;
             saveRecKeys();
             refreshRecUi();
@@ -3483,6 +3485,39 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         refreshRecUi();
         return box;
+    }
+
+    // second window: normal recording = quality + start/stop hotkey only
+    private View createNormalRecRow() {
+        LinearLayout box = new LinearLayout(ui());
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dpToPx(6), dpToPx(12), dpToPx(6), dpToPx(6));
+        box.addView(createSettingsLabel(Lang.tr("Recording quality")));
+        box.addView(RecQuality.view(ui(), rec(), true));
+        box.addView(createSettingsLabel(Lang.tr("Recording hotkeys")));
+        LinearLayout r1 = cloudRow();
+        btnRecKey = createSubMenuOption("", "#2E3447", v -> startHkWait(1));
+        btnRecKey.setTextSize(12f);
+        r1.addView(btnRecKey);
+        box.addView(r1);
+        LinearLayout r2 = cloudRow();
+        r2.addView(createSubMenuOption(Lang.tr("Clear hotkeys"), "#FF5555", v -> {
+            cancelHkWait();
+            recKeyId = -1;
+            saveRecKeys();
+            refreshRecUi();
+        }));
+        box.addView(r2);
+        refreshRecUi();
+        return box;
+    }
+
+    private void showRecPage(boolean normal) {
+        handler.post(() -> {
+            closeRecWindow();
+            recNormalPage = normal;
+            openRecWindow();
+        });
     }
 
     // ===== [Z-ORDER] menu / settings windows must float ABOVE the mapping buttons =====
@@ -3547,7 +3582,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         for (View container : mappingButtons) {
             if (container == null) continue;
-            container.setAlpha((revealPending || !isTargetInForeground) ? 0f : (editMode ? 1.0f : globalBtnAlpha));
+            container.setAlpha((revealPending || !isTargetInForeground) ? 0f : (editMode ? 1.0f : ("DPAD".equals(container.getTag()) ? 0f : globalBtnAlpha)));
 
             if ("MOUSE_LOCK".equals(String.valueOf(container.getTag()))) {
                 TextView mtv = buttonTextViewMap.get(container);
@@ -5809,9 +5844,17 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (recKeyId != -1 && keyMatches(recKeyId, event)) {
             if (isDown && event.getRepeatCount() == 0 && !isEditModeActive() && isTargetInForeground
                     && !tapDebounced(0x7100 + event.getKeyCode())) {
-                if (NORMAL_REC_ON) toggleRecording();
-                else if (rec().isReplayOn()) saveReplayNow(); // [REPLAY TEST] hotkey = save the last clip
-                else toggleReplay();                          // first press turns instant replay on
+                toggleRecording();
+            }
+            return true;
+        }
+
+        // instant replay key: first press turns it on, next press saves the last clip
+        if (replayKeyId != -1 && keyMatches(replayKeyId, event)) {
+            if (isDown && event.getRepeatCount() == 0 && !isEditModeActive() && isTargetInForeground
+                    && !tapDebounced(0x7200 + event.getKeyCode())) {
+                if (rec().isReplayOn()) saveReplayNow();
+                else toggleReplay();
             }
             return true;
         }
@@ -8030,14 +8073,15 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (menuView != null) menuView.setVisibility(View.GONE);
             if (floatingView != null) floatingView.setVisibility(View.GONE);
 
-            LinearLayout card = sidePanel(Lang.tr("Screen recording"), v -> {
+            LinearLayout card = sidePanel(recNormalPage ? "อัดคลิปปกติ" : Lang.tr("Screen recording"), v -> {
+                if (recNormalPage) { showRecPage(false); return; }
                 closeRecWindow();
                 if (menuView != null) menuView.setVisibility(View.VISIBLE);
                 isMenuShown = true;
                 updateEditModeUI();
             });
 
-            addSideScroll(card, createRecRow());
+            addSideScroll(card, recNormalPage ? createNormalRecRow() : createRecRow());
 
             recParams = sidePanelParams();
 
@@ -8046,11 +8090,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             bringCursorToFront();
             updateEditModeUI();
             syncButtonsVisibility(); // hides the bottom bar while this window is open
-            // [REC] ask for the screen-capture permission NOW (the menu is open, the game is not being played),
-            // not at the moment recording starts: that used to push the game aside and freeze it for seconds
-            try {
-                if (!pickerOpen && !rec().hasProjection() && Shizuku.pingBinder()) withCapture(null);
-            } catch (Throwable ignored) {}
         } catch (Exception e) {
             recView = null;
             Log.e("REC", "openRecWindow failed", e);
@@ -8125,7 +8164,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             );
             btnParams.gravity = Gravity.TOP | Gravity.START;
             btnParams.alpha = btnWindowAlpha;
-            mapBtnContainer.setAlpha(globalBtnAlpha);
+            mapBtnContainer.setAlpha("DPAD".equals(type) && !isEditModeActive() ? 0f : globalBtnAlpha);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 btnParams.layoutInDisplayCutoutMode =
                         WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
@@ -8414,7 +8453,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void applyButtonAlpha(View container, float a) {
         try {
-            container.setAlpha(a);
+            container.setAlpha("DPAD".equals(container.getTag()) && !isEditModeActive() ? 0f : a);
             buttonAlphaMap.put(container, a);
         } catch (Exception ignored) {}
     }
