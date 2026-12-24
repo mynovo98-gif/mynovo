@@ -38,8 +38,13 @@ public class FpsOverlay {
         }
     };
 
-    private String label(String value) {
-        return useImage ? value : value + "\nFPS";
+    private CharSequence label(String value) {
+        if (useImage) return value;
+        android.text.SpannableString s = new android.text.SpannableString(value + "\nFPS");
+        // ขยายเฉพาะตัวเลข คำว่า FPS ขนาดเท่าเดิม
+        s.setSpan(new android.text.style.RelativeSizeSpan(1.3f), 0, value.length(),
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return s;
     }
 
     public int getFake() {
@@ -87,7 +92,7 @@ public class FpsOverlay {
         lp.width = dp((useImage ? IMG_W : 44) * k);
         lp.height = dp((useImage ? IMG_H : 44) * k);
         if (useImage) {
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12 * k);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14 * k);
             tv.setPadding(dp(IMG_NUMBER_LEFT * k), 0, dp(4 * k), 0);
         } else {
             tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13 * k);
@@ -122,7 +127,7 @@ public class FpsOverlay {
             if (useImage) {
                 tv.setBackgroundResource(imageId);
                 tv.setGravity(Gravity.CENTER);
-                tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12); // ให้สูงเท่าคำว่า FPS ในรูป
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14); // ใหญ่กว่าคำว่า FPS ในรูปเล็กน้อย
                 tv.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
                 tv.setTextScaleX(1.3f); // ตัวกว้างแบบเดียวกับตัวหนังสือ
                 tv.setTextColor(0xFFFFFFFF); // สีตัวเลข
@@ -191,9 +196,9 @@ public class FpsOverlay {
     // เรียกจากเธรดหลักเท่านั้น
     public void updateValue(int fps, String source) {
         if (tv == null || getFake() != 0) return; // โหมดจำลองไม่ให้ค่าจริงมาเขียนทับ
-        String text = label("surface".equals(source) && fps >= 0 ? String.valueOf(fps) : "--");
+        CharSequence text = label("surface".equals(source) && fps >= 0 ? String.valueOf(fps) : "--");
         // เปลี่ยนข้อความเฉพาะตอนค่าเปลี่ยน
-        if (!text.contentEquals(tv.getText())) tv.setText(text);
+        if (!text.toString().contentEquals(tv.getText())) tv.setText(text);
         // [LAG FIX] ไม่เขียน log ทุกรอบ
     }
 }
