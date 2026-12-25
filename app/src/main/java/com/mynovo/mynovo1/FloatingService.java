@@ -2752,7 +2752,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             // [lag fix] drop key-repeat frames (value==2) at the source, no need to post to the main thread
             // (mapped buttons only use down/up anyway)
             if (value == 2) return;
-            handler.post(() -> onKbKey(scanCode, value));
+            final long at = android.os.SystemClock.uptimeMillis(); // [PROBE]
+            handler.post(() -> { LagProbe.check("key->main", at, ""); onKbKey(scanCode, value); });
         }
         @Override public void onEscape() {
             handler.post(() -> onKbEscape());
@@ -6078,6 +6079,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     public boolean handleKey(KeyEvent event) {
         if (destroyed) return false;
+        LagProbe.check("key->handleKey", event.getEventTime(), ""); // [PROBE]
 
         // [REST] ปุ่มคีย์บอร์ดนับเป็นการใช้งาน และปลุกจอ
         markActivity();
