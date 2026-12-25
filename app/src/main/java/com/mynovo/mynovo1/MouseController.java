@@ -36,13 +36,11 @@ public class MouseController {
         this.vipUnlocked = unlocked;
         if (!unlocked) {
             // บังคับรีเซ็ตฟีเจอร์ที่ล็อคไว้กลับเป็นค่าเริ่มต้นทันทีที่ไม่ใช่ VIP
+            bitMode = false;
             filterEnabled = false;
             resetMouseFilter();
             slcXEnabled = false;
             slcYEnabled = false;
-            viewFlickAccel = false; // ไม่ใช่ VIP = โหมดคงที่ (ระบบบิตล็อคไว้สำหรับ VIP)
-            bitGain = 0f;          // ค่าเริ่มต้น (ไม่เร่งเพิ่ม)
-            lockMaxV = 0.8f;       // ค่าเริ่มต้น
         }
     }
 
@@ -59,11 +57,7 @@ public class MouseController {
     // ความทึบของหน้าต่างเคอร์เซอร์ (ชั้นที่วาดไอคอนเมาส์)
     private static final float CURSOR_LAYER_ALPHA = 0.79f;
 
-    // true = นิ้วเสมือนลากเลยขอบจอได้ (ใช้กับระบบบิตเท่านั้น) / false = จำกัดในจอแล้วยก-วางใหม่
-    private static final boolean VIEW_ALLOW_OFFSCREEN = true;
-
     // true = บังคับโหมดโซนความเร็วคงที่ให้ "ระบบบิต" ด้วย (ปกติ false) ระบบคงที่ใช้โซนอยู่แล้วเสมอ
-    private static final boolean VIEW_CONSTANT_ZONE = false;
     // ขอบเขตโซนแบบเดิม (ใช้เฉพาะตอน VIEW_X_FREE_IN_ZONE = false)
     private static final float ZONE_X_MIN = 0.12f;
     private static final float ZONE_X_MAX = 0.88f;
@@ -100,19 +94,6 @@ public class MouseController {
     private static final float DOWN_SAFE_Y_MIN = 0.16f;
     private static final float DOWN_SAFE_Y_MAX = 0.88f;
 
-    private static final float VIEW_RANGE_X = 0.10f;
-    private static final float VIEW_RANGE_Y = 0.12f;
-
-    // false = ปิดตัวชดเชยตอนนิ้วลากหลุดขอบจอ (ระบบบิต)
-    private static final boolean OFFSCREEN_COMPENSATE = false;
-
-    private static final float OFFSCREEN_GAIN_X = 0.25f;
-    // [แก้] เดิมพิมพ์ผิดเป็น 025f (= 25.0) ตอนนี้เป็น 0.25f
-    private static final float OFFSCREEN_MIN_X = 0.25f;
-    private static final float OFFSCREEN_GAIN_Y = 1.0f;
-    private static final float OFFSCREEN_BAND = 0.9f;
-    private static final float OFFSCREEN_BAND_Y = 0.04f;
-    private static final boolean OFFSCREEN_STACK_LEFT = false;
 
     // กันกล้องพุ่งตอน "ยกเมาส์แล้ววางใหม่" (เฉพาะระบบคงที่)
     private static final float POST_GAP_MS = 150f;
@@ -317,30 +298,6 @@ public class MouseController {
         else slcOut[0] = dx * keep;
     }
 
-    // ตัวคูณความเร็วตามระยะที่นิ้วเสมือนเลยขอบจอ แกน X (ระบบบิต)
-    private float offscreenFactor(float v, float max, float gainOut) {
-        float d = v < 0f ? -v : (v > max ? v - max : 0f);
-        if (d <= 0f) return 1f;
-        float t = d / Math.max(1f, OFFSCREEN_BAND * max);
-        float g = Math.max(0.05f, gainOut);
-        float f = 1f / (1f + (1f / g - 1f) * t);
-        return Math.max(OFFSCREEN_MIN_X, f);
-    }
-
-    // ตัวคูณแกน Y: สูตรเดิม
-    private float offscreenFactorY(float v, float max, float gainOut) {
-        float d = v < 0f ? -v : (v > max ? v - max : 0f);
-        if (d <= 0f) return 1f;
-        float t = Math.min(1f, d / Math.max(1f, OFFSCREEN_BAND_Y * max));
-        return 1f - (1f - gainOut) * t;
-    }
-
-    // ตัวคูณแกน X ของระบบบิต: ถ้า OFFSCREEN_COMPENSATE = false จะคืน 1 เสมอ
-    private float factorX(float x) {
-        if (!OFFSCREEN_COMPENSATE) return 1f;
-        return offscreenFactor(x, maxScreenWidth, OFFSCREEN_GAIN_X);
-    }
-
     // ===== ตัวชดเชยแกน X ตามระยะจากจุดที่วางนิ้วเสมือน (ระบบคงที่) =====
     // เกมเร่งความเร็วหมุนยิ่งนิ้วอยู่ไกลจากจุดที่วางนิ้ว (ทั้งในจอและนอกจอ ทั้งซ้ายและขวา)
     // factor = 1 / (1 + k * ระยะ(หน่วย: จอ)) -> ต่อเนื่อง ไม่มีขั้น ไม่ขึ้นกับครึ่งจอ
@@ -400,6 +357,43 @@ public class MouseController {
         final double ratio = Math.abs((dx * 0.1f) / denom);
         final float f = (float) (ratio * 3.0d) * X_DIST_YC3_GAIN;
         return (Float.isNaN(f) || Float.isInfinite(f)) ? 1f : f;
+    }
+
+    // ===== ความหนืด (ความหน่วง) X / Y ยกสูตรจาก VDMapper: 0 = ปิด, สูงสุด 300 =====
+    private volatile float dampX = 100f;
+    private volatile float dampY = 100f;
+
+    public void setViewDamping(float x, float y) {
+        dampX = Math.max(0f, Math.min(300f, x));
+        dampY = Math.max(0f, Math.min(300f, y));
+    }
+
+    // X: หน่วงตามระยะจากจุดวางนิ้ว + ขนาดก้าวต่อ 1ms ตัวคูณไม่เกิน 1
+    private void moveViewXDamped(float dx, float sens, float dtMs) {
+        final int hz = viewInjectHz > 0 ? viewInjectHz : 250;
+        final int steps = dtMs <= 3000f / hz + 1f ? Math.max(1, Math.min(32, Math.round(dtMs))) : 1;
+        final float step = dx / steps;
+        final float dpiScale = 326f / Math.max(1f, densityDpi());
+        final float k = dampX;
+        for (int i = 0; i < steps; i++) {
+            float f = 1f;
+            if (k > 0f) {
+                final float dist = (float) Math.abs(viewX - anchorX);
+                final float t = (Math.abs(step) * 0.5f + dist) * dpiScale / 300f;
+                f = Math.min(1f, 30f / ((t * 3f + 1f) * k));
+            }
+            viewX += step * sens * f;
+        }
+    }
+
+    // Y: หน่วงตามความเร็วเมาส์ (ยิ่งสบัดเร็ว ยิ่งหนืด)
+    private float yDampFactor(float dy, float dtMs) {
+        final float k = dampY;
+        if (k <= 0f) return 1f;
+        final float interval = 1000f / (viewInjectHz > 0 ? viewInjectHz : 250);
+        final float dt = dtMs <= 3f * interval + 1f ? Math.max(dtMs, interval / 2f) : interval;
+        final float v = Math.abs(dy) / dt / 300f;
+        return 1f / (k / 150f * 20f * 48f * v * v + 1f);
     }
 
     private float xDistFactor(double x) { return xDistFactor(x, 0f); }
@@ -627,11 +621,6 @@ public class MouseController {
     private float viewSensY = 1f;
     private float viewSensYDown = 1f; // [Y-DOWN] ความไวแกน Y ตอนเมาส์ขยับลง (dy > 0); viewSensY = ตอนขยับขึ้น
 
-    // ===== ระบบสบัดเมาส์: คงที่ / บิต =====
-    // true = ระบบบิต (เฉพาะ VIP) / false = ระบบคงที่ (โซนความเร็วคงที่ ทั้ง X และ Y)
-    // ค่าเริ่มต้น = คงที่ เพราะ MouseController ใหม่เริ่มที่ล็อค VIP เสมอ
-    private volatile boolean viewFlickAccel = false;
-
     // [ต้นฉบับ] ความไวแกน X ของโหมดคงที่ = horizontalSensitivity / 500 (tb2: G6 = V1/500, หลังสลับ gga.c = n6/500)
     // ใช้เฉพาะเมื่อ X_DIST_MODEL == 3 และ X_USE_ORIG_SENS = true (แกน Y ไม่เกี่ยว)
     private static final boolean X_USE_ORIG_SENS = true;
@@ -668,47 +657,16 @@ public class MouseController {
         this.yOrigSensDown = verticalSensitivityDown / 500f;
     }
 
-    // [เลิกใช้] เก็บ setter ไว้กันพรีเซ็ตเก่าพัง (ไม่มีผล)
-    private volatile float lockMaxV = 0.8f;
-
-    // ระบบบิต: เริ่มเร่งเมื่อเร็วเกินค่านี้ (px/ms)
-    private volatile float bitRef = 0.8f;
-    // ระบบบิต: แรงเร่ง 0 = ไม่เร่งเพิ่ม
-    private volatile float bitGain = 0f;
-    // ระบบบิต: ตัวคูณสูงสุด
-    private volatile float bitMax = 4.0f;
-
-    // ===== ความไวแกน X / Y ของระบบบิต (แยกจากระบบคงที่) =====
-    // หน่วยเดียวกับหน้าตั้งค่า เช่น 350 / 0 = ใช้ค่าเดียวกับระบบคงที่
-    private static final int BIT_SENS_X = 0;
-    private static final int BIT_SENS_Y = 0;
-
-    // ===== จุดเริ่มเร่งตอนสบัด (ระบบบิต) =====
-    private static final float BIT_START_SCALE = 2.0f; // มาก = ต้องสบัดแรงกว่าถึงเริ่มเร่ง
-    private static final float BIT_TAU_MS = 25f;       // ความนุ่มตอนไล่ความเร็ว
-    private static final float BIT_IDLE_MS = 80f;      // หยุดนานเกินนี้ = เริ่มหันใหม่
-    private float bitSpeed = 0f;
-
     private long lastMoveNs = 0;
 
-    // [ฟีเจอร์ล็อค VIP] ไม่ใช่ VIP = บังคับโหมดคงที่เสมอ (ไม่ใช่แค่ไม่ยอมเปลี่ยนค่า)
-    public void setViewFlickAccel(boolean on) {
-        viewFlickAccel = vipUnlocked && on;
-    }
-    public void toggleViewFlickAccel() {
-        viewFlickAccel = vipUnlocked && !viewFlickAccel;
-    }
-    public boolean isViewFlickAccel() { return viewFlickAccel; }
-    public void setLockMaxV(float v) {
-        if (!vipUnlocked) return;
-        lockMaxV = Math.max(0.05f, v);
-    }
-    // [ฟีเจอร์ล็อค VIP] ไม่ปลดล็อค = ไม่ยอมเปลี่ยน bitGain ออกจาก 0 (ไม่มีแรงเร่งสบัดเพิ่ม)
-    public void setBitParams(float ref, float gain, float max) {
-        bitRef = Math.max(0.05f, ref);
-        bitGain = vipUnlocked ? Math.max(0f, gain) : 0f;
-        bitMax = Math.max(1f, max);
-    }
+    // ระบบบิต = ใช้ความหน่วง X/Y (setViewDamping) / ระบบคงที่ = สูตรเดิม
+    private volatile boolean bitMode = false;
+
+    public void setViewFlickAccel(boolean on) { bitMode = on && vipUnlocked; }
+    public void toggleViewFlickAccel() { setViewFlickAccel(!bitMode); }
+    public boolean isViewFlickAccel() { return bitMode; }
+    public void setLockMaxV(float v) {}
+    public void setBitParams(float ref, float gain, float max) {}
 
     private final MouseEventListener eventListener;
 
@@ -1328,33 +1286,10 @@ public class MouseController {
                         }
                     }
 
-                    // บิต: ตัวเร่งแกน X อย่างเดียว อย่างอื่นเหมือนโหมดคงที่
-                    float bitK = 1f;
-                    if (viewFlickAccel && bitGain > 0f) {
-                        float dtMs = Math.max(1f, Math.min(32f, dtMsFull));
-                        // วัดความเร็วจากค่าความไวที่ใช้หมุนจริง
-                        final float sx = (X_DIST_MODEL == 3 && X_USE_ORIG_SENS)
-                                ? (BIT_SENS_X > 0 ? BIT_SENS_X / 500f : xOrigSens)
-                                : gain * viewSensX * CONST_X_SPEED_SCALE;
-                        float fvx = Math.abs(dx * sx) / dtMs;
-                        if (dtMsFull > BIT_IDLE_MS) {
-                            bitSpeed = 0f; // ครั้งแรกที่เริ่มหัน = ค่าแกน X ตรงๆ
-                        } else {
-                            bitSpeed += (fvx - bitSpeed) * (dtMs / (dtMs + BIT_TAU_MS));
-                        }
-                        final float start = bitRef * BIT_START_SCALE;
-                        if (bitSpeed > start) {
-                            bitK = Math.min(bitMax, 1f + bitGain * (bitSpeed / start - 1f));
-                        }
-                    }
-
-                    // ใช้โซนความเร็วคงที่เสมอ
-                    final boolean useZone = true;
-
                     // ขอให้ระบบส่ง event เมาส์มาทันที ไม่รอรวมตามเฟรม
                     requestUnbufferedForEvent(e);
 
-                    if (useZone) {
+                    {
                         // ===== โซนความเร็วคงที่ =====
                         // โมเดล 3 + X_USE_ORIG_SENS: ความไวแกน X ตามต้นฉบับ (V1/500) แทน gain*viewSensX*scale
                         // [แก้] เมื่อเปิด SLC แกน Y ใช้ dx ที่ผ่าน SLC (slcOut[0]) แทน sumDx ดิบ
@@ -1365,23 +1300,22 @@ public class MouseController {
                                         : Math.max(-MAX_FRAME_DELTA_X, Math.min(MAX_FRAME_DELTA_X, sumDx)))
                                 : dx;
                         final float mvX = ((X_DIST_MODEL == 3 && X_USE_ORIG_SENS)
-                                ? dxIn * (viewFlickAccel && BIT_SENS_X > 0 ? BIT_SENS_X / 500f : xOrigSens)
-                                : dx * gain * viewSensX * CONST_X_SPEED_SCALE) * bitK;
+                                ? dxIn * xOrigSens
+                                : dx * gain * viewSensX * CONST_X_SPEED_SCALE);
 
                         // แกน Y: ชะลอเฉพาะตอนนิ้วเสมือนอยู่นอกจอ
-                        final boolean bitY = viewFlickAccel && BIT_SENS_Y > 0;
-                        if (Y_USE_ORIG_SENS && (yOrigSens > 0f || bitY)) {
+                        if (Y_USE_ORIG_SENS && yOrigSens > 0f) {
                             // แบบต้นฉบับ: dy ดิบ x (verticalSensitivity/500) เหมือนแกน X
                             // [แก้] ใช้ dy ที่ผ่าน SLC เมื่อเปิด SLC แกนใดแกนหนึ่ง (เดิมเช็คแค่ slcYEnabled ทำให้ SLC แกน X ไม่มีผลต่อ Y)
                             final float dyIn = (slcXEnabled || slcYEnabled)
                                     ? dy
                                     : Math.max(-1_000_000f, Math.min(1_000_000f, sumDy));
                             final float yDownRatio = viewSensY > 0f ? viewSensYDown / viewSensY : 1f;
-                            final float yUp = bitY ? BIT_SENS_Y / 500f : yOrigSens;
+                            final float yUp = yOrigSens;
                             final float yMul = dyIn > 0f
-                                    ? (!bitY && yOrigSensDown > 0f ? yOrigSensDown : yUp * yDownRatio) // ลง
+                                    ? (yOrigSensDown > 0f ? yOrigSensDown : yUp * yDownRatio) // ลง
                                     : yUp;                                                             // ขึ้น
-                            viewY += dyIn * yMul;
+                            viewY += dyIn * yMul * (bitMode ? yDampFactor(dyIn, dtMsFull) : 1f);
                         } else {
                             viewY += dy * gain * (dy > 0f ? viewSensYDown : viewSensY)
                                     * constOffscreenFactor((float) viewY, maxScreenHeight, CONST_OFFSCREEN_GAIN_Y);
@@ -1394,9 +1328,14 @@ public class MouseController {
 
                         // แกน X ลากทะลุขอบจอได้
                         if (VIEW_X_FREE_IN_ZONE) {
-                            viewX += mvX * xDistFactor(viewX, dxIn) // dx ดิบ (ก่อนคูณ sensitivity) ตรงกับต้นฉบับ po1 -> xc3.c
-                                    * (X_DIST_MODEL == 3 ? 1f // โมเดล 3 (ต้นฉบับ xc3) ความไวในจอ/นอกจอใช้สูตรเดียวกันตามระยะ ไม่มีตัวหน่วงขอบจอ
-                                       : constOffscreenFactor((float) viewX, maxScreenWidth, CONST_OFFSCREEN_GAIN_X));
+                            if (bitMode && X_DIST_MODEL == 3 && X_USE_ORIG_SENS) {
+                                // ความเร็วตอนไม่หน่วง = เท่าความเร็วตรงจุดวางนิ้วของเดิม (3.214 เท่าของ xOrigSens)
+                                moveViewXDamped(dxIn, xOrigSens * 3.214f, dtMsFull);
+                            } else {
+                                viewX += mvX * xDistFactor(viewX, dxIn) // dx ดิบ (ก่อนคูณ sensitivity) ตรงกับต้นฉบับ po1 -> xc3.c
+                                        * (X_DIST_MODEL == 3 ? 1f // โมเดล 3 (ต้นฉบับ xc3) ความไวในจอ/นอกจอใช้สูตรเดียวกันตามระยะ ไม่มีตัวหน่วงขอบจอ
+                                           : constOffscreenFactor((float) viewX, maxScreenWidth, CONST_OFFSCREEN_GAIN_X));
+                            }
                             final double xLim = maxScreenWidth * VIEW_X_LIMIT_SCREENS;
                             if (viewX < -xLim) viewX = -xLim;
                             else if (viewX > maxScreenWidth + xLim) viewX = maxScreenWidth + xLim;
@@ -1465,37 +1404,6 @@ public class MouseController {
                         break;
                     }
 
-                    // ===== ระบบบิต / พฤติกรรมเดิม =====
-                    viewX += dx * gain * viewSensX * factorX((float) viewX);
-                    viewY += dy * gain * (dy > 0f ? viewSensYDown : viewSensY) * offscreenFactorY((float) viewY, maxScreenHeight, OFFSCREEN_GAIN_Y);
-
-                    final float startX = hasCustomTarget ? targetBtnX : maxScreenWidth * 0.75f;
-                    final float startY = hasCustomTarget ? targetBtnY : maxScreenHeight * 0.5f;
-
-                    boolean needRecenter;
-                    if (VIEW_ALLOW_OFFSCREEN) {
-                        needRecenter = false;
-                    } else {
-                        viewX = Math.max(10f, Math.min(maxScreenWidth - 10f, viewX));
-                        viewY = Math.max(10f, Math.min(maxScreenHeight - 10f, viewY));
-                        needRecenter =
-                                Math.abs(viewX - startX) > maxScreenWidth * VIEW_RANGE_X
-                                || Math.abs(viewY - startY) > maxScreenHeight * VIEW_RANGE_Y
-                                || viewX <= 40f || viewX >= maxScreenWidth - 40f
-                                || viewY <= 40f || viewY >= maxScreenHeight - 40f;
-                    }
-
-                    if (needRecenter && !pressing) {
-                        if (mouseMoveToken != 0) {
-                            TouchSimulator.simulateUp(mouseMoveToken, 2, Math.round((float) viewX), Math.round((float) viewY));
-                        }
-                        viewX = startX;
-                        viewY = startY;
-                        mouseMoveToken = TouchSimulator.simulateDown(2, Math.round((float) viewX), Math.round((float) viewY));
-                        anchorX = viewX;
-                    } else {
-                        scheduleViewInject();
-                    }
                 } else {
                     // ===== โหมดเคอร์เซอร์ปกติ =====
                     cursorX += sumDx * gain;
