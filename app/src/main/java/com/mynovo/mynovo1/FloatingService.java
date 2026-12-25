@@ -4064,7 +4064,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         v.setBackgroundColor(Color.TRANSPARENT); // see-through: darkness is controlled by restDim only
 
         // [REST GIF] แสดง GIF ถ้าพรีเช็ตนี้มีไฟล์
-        if (restGifPath != null) {
+        if (restGifPath != null && vipOk()) { // [VIP] เฉพาะ GIF
             ImageView iv = new ImageView(ui());
             iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
             v.addView(iv, new FrameLayout.LayoutParams(
@@ -4362,6 +4362,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // เลือก GIF ให้พรีเช็ตปัจจุบัน จากคลังที่อัปโหลดไว้
     private void showGifChooser() {
         if (destroyed || windowManager == null) return;
+        if (!vipOk()) { toastVipOnly(); return; }
         closeGifChooser();
         try {
             LinearLayout card = sidePanel(Lang.tr("เลือก GIF สำหรับพรีเช็ต ") + (restPreset + 1),
@@ -4519,7 +4520,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             final TextView gifLabel = restLabel("");
             card.addView(gifLabel);
             LinearLayout gifRow = cloudRow();
-            Button btnPickGif = createSubMenuOption(Lang.tr("เลือก GIF"), "#44496B", v -> showGifChooser());
+            Button btnPickGif = createSubMenuOption(Lang.tr("เลือก GIF") + (vipOk() ? "" : " (VIP)"), "#44496B", v -> showGifChooser());
             Button btnClearGif = createSubMenuOption(Lang.tr("ไม่ใช้ GIF"), "#2E3447", v -> {
                 restGifPath = null;
                 saveRestPreset();
@@ -4610,7 +4611,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (destroyed || windowManager == null) return;
         try {
             SharedPreferences pet = getSharedPreferences("MynovoCore", MODE_PRIVATE);
-            if (!isTargetInForeground || !pet.getBoolean("pet_on", true)) { removeUrume(); return; }
+            if (!vipOk() || !isTargetInForeground || !pet.getBoolean("pet_on", true)) { // [VIP] removeUrume(); return; }
             if (urume == null) urume = pet.getInt("pet_style", 0) == 0
                     ? new StandardOverlay(ui()) : new UrumeOverlay(ui());
             urume.attach(windowManager, overlayType(), ui().getResources().getDisplayMetrics().density);
@@ -4692,27 +4693,39 @@ public class FloatingService extends Service implements MouseController.MouseEve
             boolean locked = pet.getBoolean("pet_lock", true);
             lock.setText(locked ? "ตำแหน่ง: ล็อคอยู่" : "ตำแหน่ง: ลากย้ายได้");
             styleModeButton(lock, locked);
-            boolean on = pet.getBoolean("pet_on", true);
+            boolean on = vipOk() && pet.getBoolean("pet_on", true);
             int style = pet.getInt("pet_style", 0);
-            toggle.setText(on ? "แสดงคีย์บอร์ด/เมาส์: เปิด" : "แสดงคีย์บอร์ด/เมาส์: ปิด");
+            toggle.setText((on ? "แสดงคีย์บอร์ด/เมาส์: เปิด" : "แสดงคีย์บอร์ด/เมาส์: ปิด")
+                    + (vipOk() ? "" : " (VIP)"));
             styleModeButton(toggle, on);
             styleModeButton(std, style == 0);
             styleModeButton(umaru, style == 1);
         };
         final Runnable reload = () -> { removeUrume(); refreshUrume(); bringCursorToFront(); show.run(); };
         toggle.setOnClickListener(v -> {
+            if (!vipOk()) { toastVipOnly(); return; }
             pet.edit().putBoolean("pet_on", !pet.getBoolean("pet_on", true)).apply();
             reload.run();
         });
-        std.setOnClickListener(v -> { pet.edit().putInt("pet_style", 0).apply(); reload.run(); });
-        umaru.setOnClickListener(v -> { pet.edit().putInt("pet_style", 1).apply(); reload.run(); });
+        std.setOnClickListener(v -> {
+            if (!vipOk()) { toastVipOnly(); return; }
+            pet.edit().putInt("pet_style", 0).apply();
+            reload.run();
+        });
+        umaru.setOnClickListener(v -> {
+            if (!vipOk()) { toastVipOnly(); return; }
+            pet.edit().putInt("pet_style", 1).apply();
+            reload.run();
+        });
 
         lock.setOnClickListener(v -> {
+            if (!vipOk()) { toastVipOnly(); return; }
             pet.edit().putBoolean("pet_lock", !pet.getBoolean("pet_lock", true)).apply();
             applyPetLock();
             show.run();
         });
         reset.setOnClickListener(v -> {
+            if (!vipOk()) { toastVipOnly(); return; }
             String key = "_" + pet.getInt("pet_style", 0);
             pet.edit().remove("pet_x" + key).remove("pet_y" + key).apply();
             reload.run();
@@ -6187,7 +6200,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 Integer st = buttonSteadyMap.get(b);
                 applySteadiness(st != null ? st : 0);
                 float[] fc = flickCfg(b);
-                mouseController.setViewFlickAccel(fc[0] > 0.5f);
+                mouseController.setViewFlickAccel(vipOk() && fc[0] > 0.5f); // [VIP] บิต
                 mouseController.setLockMaxV(fc[1]);
                 mouseController.setBitParams(0.8f, fc[3], 4f);
                 mouseController.setViewDamping(fc[12], fc[13]);
@@ -9048,6 +9061,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (vip) applyViewSettingsFromButton(); // put the user's saved values back into the MouseController
         else stopRecoil();
         refreshRecoilUi();
+        refreshUrume(); // [VIP] แสดง/ซ่อน Input Overlay ตามสถานะ
+        bringCursorToFront();
         if (vip != was) {
             Toast.makeText(this, vip ? "VIP: ปลดล็อคฟีเจอร์แล้ว" : "ฟีเจอร์นี้ใช้ได้เฉพาะ VIP",
                     Toast.LENGTH_SHORT).show();
