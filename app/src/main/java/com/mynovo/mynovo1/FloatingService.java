@@ -247,8 +247,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // [0]=flick mode (1=bit) [1]=lockMaxV [2..4]=bit params [5]=ty
     // X axis straight line: [6]=on/off [7]=max angle (deg) [8]=strength (0-1)
     // Y axis straight line: [9]=on/off [10]=max angle (deg) [11]=strength (0-1)
-    // bit mode damping: [12]=X [13]=Y (0-300, 0 = off)
-    private static final float[] FLICK_DEFAULTS = {1f, 0.8f, 0.8f, 0f, 4f, 9f, 0f, 10f, 0.8f, 0f, 10f, 0.8f, 100f, 100f};
+    // bit mode damping: [12]=X [13]=Y (0-300, 0 = off), bit mode sensitivity: [14]=X [15]=Y
+    private static final float[] FLICK_DEFAULTS = {1f, 0.8f, 0.8f, 0f, 4f, 9f, 0f, 10f, 0.8f, 0f, 10f, 0.8f, 100f, 100f, 1f, 1f};
 
     private float[] flickCfg(View c) {
         float[] f = buttonFlickMap.get(c);
@@ -6036,6 +6036,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 mouseController.setLockMaxV(fc[1]);
                 mouseController.setBitParams(0.8f, fc[3], 4f);
                 mouseController.setViewDamping(fc[12], fc[13]);
+                mouseController.setBitSensitivity(fc[14], fc[15]);
                 mouseController.setStraightCorrectionXY(
                         fc[6] > 0.5f, fc[7], fc[8],
                         fc[9] > 0.5f, fc[10], fc[11]);
@@ -6054,6 +6055,21 @@ public class FloatingService extends Service implements MouseController.MouseEve
         return t;
     }
 
+    // โหมดบิต: ช่อง X/Y เดิมจะปรับค่าของระบบบิต (cfg[14], cfg[15]) แยกจากค่าของโหมดคงที่
+    private final Map<String, Runnable> sensRefreshers = new HashMap<>();
+
+    private float getViewSens(View c, int axis) {
+        if (axis < 2 && vipOk() && flickCfg(c)[0] > 0.5f) return flickCfg(c)[14 + axis];
+        Float v = (axis == 0 ? buttonSensXMap : (axis == 1 ? buttonSensYMap : buttonSensYDownMap)).get(c);
+        if (v == null && axis == 2) v = buttonSensYMap.get(c);
+        return v != null ? v : 1.0f;
+    }
+
+    private void putViewSens(View c, int axis, float v) {
+        if (axis < 2 && vipOk() && flickCfg(c)[0] > 0.5f) flickCfg(c)[14 + axis] = v;
+        else (axis == 0 ? buttonSensXMap : (axis == 1 ? buttonSensYMap : buttonSensYDownMap)).put(c, v);
+    }
+
     private void addSensRow(LinearLayout layout, final View container, final boolean isX) {
         addSensRow(layout, container, isX ? 0 : 1);
     }
@@ -6061,12 +6077,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // axis: 0 = X, 1 = Y ขึ้น, 2 = Y ลง  [Y-DOWN]
     private void addSensRow(LinearLayout layout, final View container, final int axis) {
         final float MIN = 0.01f, MAX = 10.0f;
-        final Map<View, Float> map = axis == 0 ? buttonSensXMap : (axis == 1 ? buttonSensYMap : buttonSensYDownMap);
         final String name = axis == 0 ? Lang.tr("X axis speed: ")
                 : (axis == 1 ? "\u2191 " + Lang.tr("Y axis speed: ") : "\u2193 " + Lang.tr("Y axis speed: "));
-        Float saved = map.get(container);
-        if (saved == null && axis == 2) saved = buttonSensYMap.get(container); // ค่าเริ่มต้นของ "ลง" = เท่ากับ Y ขึ้น
-        float cur = saved != null ? saved : 1.0f;
+        float cur = getViewSens(container, axis);
         cur = Math.max(MIN, Math.min(MAX, cur));
 
         final TextView tv = createSettingsLabel(name + String.format(java.util.Locale.US, "%.2f", cur));
@@ -6085,7 +6098,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                 float v = MIN + progress / 100f;
                 tv.setText(name + String.format(java.util.Locale.US, "%.2f", v));
-                map.put(container, v);
+                putViewSens(container, axis, v);
                 applyViewSettingsFromButton();
             }
             @Override public void onStartTrackingTouch(SeekBar seekBar) {}
@@ -6103,6 +6116,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
             savePresetToCloud();
         });
 
+        sensRefreshers.put("row" + axis, () -> {
+            float v = Math.max(MIN, Math.min(MAX, getViewSens(container, axis)));
+            bar.setProgress(Math.round((v - MIN) * 100f));
+            tv.setText(name + String.format(java.util.Locale.US, "%.2f", v));
+        });
+
         row.addView(minus);
         row.addView(bar);
         row.addView(plus);
@@ -6111,9 +6130,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private View createSensColumn(final View container, final int axis, final String letter) {
         final float MIN = 0.01f, MAX = 10.0f, STEP = 0.01f;
-        final Map<View, Float> map = axis == 0 ? buttonSensXMap : buttonSensYMap;
-        Float saved = map.get(container);
-        final float[] cur = { Math.max(MIN, Math.min(MAX, saved != null ? saved : 1.0f)) };
+        final float[] cur = { Math.max(MIN, Math.min(MAX, getViewSens(container, axis))) };
 
         LinearLayout col = new LinearLayout(ui());
         col.setOrientation(LinearLayout.VERTICAL);
@@ -6130,10 +6147,15 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         final Runnable apply = () -> {
             cur[0] = Math.max(MIN, Math.min(MAX, Math.round(cur[0] * 1000f) / 1000f));
-            map.put(container, cur[0]);
+            putViewSens(container, axis, cur[0]);
             show.run();
             applyViewSettingsFromButton();
         };
+
+        sensRefreshers.put("col" + axis, () -> {
+            cur[0] = Math.max(MIN, Math.min(MAX, getViewSens(container, axis)));
+            show.run();
+        });
 
         col.addView(createHoldStepButton("\u25B2", +STEP, cur, apply));
         col.addView(tv);
@@ -6320,12 +6342,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
         };
         // Constant: everyone can use it
         btnConst.setOnClickListener(v -> {
-            cfg[0] = 0f; refresh.run(); applyViewSettingsFromButton(); savePresetToCloud();
+            cfg[0] = 0f; refresh.run(); for (Runnable r : sensRefreshers.values()) r.run(); applyViewSettingsFromButton(); savePresetToCloud();
         });
         // Bit: VIP only
         btnBit.setOnClickListener(v -> {
             if (!vipOk()) { toastVipOnly(); return; }
-            cfg[0] = 1f; refresh.run(); applyViewSettingsFromButton(); savePresetToCloud();
+            cfg[0] = 1f; refresh.run(); for (Runnable r : sensRefreshers.values()) r.run(); applyViewSettingsFromButton(); savePresetToCloud();
         });
         refresh.run();
     }
@@ -8671,6 +8693,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     obj.put("ys", (double) (fc.length > 11 ? fc[11] : (fc.length > 8 ? fc[8] : 0.8)));
                     obj.put("dx", (double) (fc.length > 12 ? fc[12] : 100.0));
                     obj.put("dy", (double) (fc.length > 13 ? fc[13] : 100.0));
+                    obj.put("bx", (double) (fc.length > 14 ? fc[14] : 1.0));
+                    obj.put("by", (double) (fc.length > 15 ? fc[15] : 1.0));
                 }
                 Integer rr = buttonIntervalMap.get(btn);
                 if (rr != null) obj.put("ims", (int) rr);
@@ -8761,7 +8785,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
                                         (float) obj.optDouble("ya", sa0),
                                         (float) obj.optDouble("ys", ss0),
                                         (float) obj.optDouble("dx", 100.0),
-                                        (float) obj.optDouble("dy", 100.0)});
+                                        (float) obj.optDouble("dy", 100.0),
+                                        (float) obj.optDouble("bx", 1.0),
+                                        (float) obj.optDouble("by", 1.0)});
                             }
                             if (obj.has("ims")) {
                                 buttonIntervalMap.put(added, obj.getInt("ims"));

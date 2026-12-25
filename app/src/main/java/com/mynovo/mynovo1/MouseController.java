@@ -368,6 +368,15 @@ public class MouseController {
         dampY = Math.max(0f, Math.min(300f, y));
     }
 
+    // ความไว X/Y ของระบบบิตโดยเฉพาะ (sensitivityX / sensitivityY ในซอร์ส) ไม่ใช้ร่วมกับระบบคงที่
+    private volatile float bitSensX = 1f;
+    private volatile float bitSensY = 1f;
+
+    public void setBitSensitivity(float x, float y) {
+        bitSensX = Math.max(0f, x);
+        bitSensY = Math.max(0f, y);
+    }
+
     private long bitYNs = 0; // เวลาที่ขยับแกน Y ครั้งก่อน (ระบบบิต)
     private long bitLastNs = 0; // เวลาของตัวอย่างเมาส์ก่อนหน้า (ระบบบิต)
 
@@ -382,9 +391,8 @@ public class MouseController {
                 ? (int) Math.max(1L, Math.min(32L, (gapNs + 500_000L) / 1_000_000L)) : 1;
         final float stepX = dx / steps, stepY = dy / steps;
 
-        // setViewSensitivity คูณ scale ไว้ หารกลับให้ได้ค่าที่ผู้ใช้ตั้งจริง
-        final float sensX = viewSensX / VIEW_SPEED_SCALE_X;
-        final float sensY = (dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y;
+        final float sensX = bitSensX;
+        final float sensY = bitSensY;
 
         float fy = 1f;
         final float ky = dampY;
