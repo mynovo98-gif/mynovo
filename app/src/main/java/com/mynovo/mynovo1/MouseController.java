@@ -359,16 +359,15 @@ public class MouseController {
         return (Float.isNaN(f) || Float.isInfinite(f)) ? 1f : f;
     }
 
-    // ===== ความหนืด (ความหน่วง) X / Y ยกสูตรจาก VDMapper: 0 = ปิด (บิต 2), สูงสุด 20 (บิต 16500) =====
-    private volatile float dampX = 20f;
-    private volatile float dampY = 20f;
+    // ===== ความหนืด (ความหน่วง) X / Y ยกสูตรจาก VDMapper: 0 = ปิด, สูงสุด 300 =====
+    private volatile float dampX = 100f;
+    private volatile float dampY = 100f;
 
     public void setViewDamping(float x, float y) {
-        dampX = Math.max(0f, Math.min(20f, x));
-        dampY = Math.max(0f, Math.min(20f, y));
+        dampX = Math.max(0f, Math.min(300f, x));
+        dampY = Math.max(0f, Math.min(300f, y));
     }
 
-    // ความไว X/Y ของระบบบิตโดยเฉพาะ (sensitivityX / sensitivityY ในซอร์ส) ไม่ใช้ร่วมกับระบบคงที่
     private volatile float bitSensX = 1f;
     private volatile float bitSensY = 1f;
 
@@ -378,27 +377,27 @@ public class MouseController {
     }
 
     private long bitYNs = 0; // เวลาที่ขยับแกน Y ครั้งก่อน (ระบบบิต)
-    private long bitLastNs = 0; // เวลาของตัวอย่างเมาส์ก่อนหน้า (ระบบบิต)
 
     // ระบบบิต: คำนวณตามซอร์ส VDMapper ใช้ค่าเมาส์ดิบ x ความไว X/Y ที่ตั้งไว้ตรงๆ
-    private void moveViewBit(float dx, float dy, long sampleNs) {
+    private void moveViewBit(float dx, float dy, float dtMs) {
         final int hz = viewInjectHz > 0 ? viewInjectHz : 250;
         final long intervalNs = 1_000_000_000L / hz;
         // แตกการขยับเป็นก้าวละ ~1ms (สูงสุด 32) ถ้าเว้นช่วงนานเกิน 3 รอบ นับเป็นก้าวเดียว
-        final long gapNs = bitLastNs == 0 ? intervalNs : Math.max(0L, sampleNs - bitLastNs);
-        bitLastNs = sampleNs;
+        final long gapNs = (long) (dtMs * 1_000_000f);
         final int steps = gapNs <= intervalNs * 3 + 1_000_000L
                 ? (int) Math.max(1L, Math.min(32L, (gapNs + 500_000L) / 1_000_000L)) : 1;
         final float stepX = dx / steps, stepY = dy / steps;
 
+        // ความไว X/Y ของระบบบิต แยกจากระบบคงที่
         final float sensX = bitSensX;
         final float sensY = bitSensY;
 
         float fy = 1f;
         final float ky = dampY;
         if (dy != 0f && ky > 0f) {
-            final long since = bitYNs == 0 ? intervalNs : sampleNs - bitYNs;
-            bitYNs = sampleNs;
+            final long now = System.nanoTime();
+            final long since = bitYNs == 0 ? intervalNs : now - bitYNs;
+            bitYNs = now;
             long t = intervalNs;
             if (since > 0 && since <= intervalNs * 3 + 1_000_000L) t = Math.max(since, intervalNs / 2);
             final float v = Math.abs(dy) * 1_000_000f / Math.max(1L, t) / 300f;
@@ -701,6 +700,7 @@ public class MouseController {
     private final MouseEventListener eventListener;
 
     public interface MouseEventListener {
+        void onMouseMoved(float dx, float dy); // [URUME]
         boolean onMouseClickUI(float x, float y, int action);
         void onRightClick();
         boolean onKeyEvent(KeyEvent event);
@@ -714,8 +714,6 @@ public class MouseController {
         void onMouseExtraButton(int code, boolean down);
         // [เพิ่ม] ลูกกลิ้งเมาส์เลื่อนขึ้น/ลง: amount > 0 = เลื่อนขึ้น (ล้อหมุนไปข้างหน้า), < 0 = เลื่อนลง
         void onMouseScroll(float amount);
-        // [URUME] ระยะที่เมาส์ขยับ
-        void onMouseMoved(float dx, float dy);
     }
 
     public MouseController(Context context, WindowManager windowManager, float maxWidth, float maxHeight, int cursorSize, float sensitivity, MouseEventListener listener) {
@@ -1185,25 +1183,7 @@ public class MouseController {
         TouchSimulator.simulateMoveF(mouseMoveToken, 2, (float) viewX, (float) viewY);
     }
 
-    // [วัดความหน่วง - ชั่วคราว] เวลาจาก event เมาส์เกิด จนถึงเธรดหลักเริ่มประมวลผล
-    private long lagSum = 0, lagMax = 0, lagCount = 0, lagShownAt = 0;
-
-    private void measureLag(MotionEvent e) {
-        long now = android.os.SystemClock.uptimeMillis();
-        long lag = Math.max(0L, now - e.getEventTime());
-        lagSum += lag;
-        lagCount++;
-        if (lag > lagMax) lagMax = lag;
-        if (lagShownAt == 0) lagShownAt = now;
-        if (now - lagShownAt >= 5000) {
-            android.util.Log.i("MouseLag", "avg=" + (lagSum / lagCount) + "ms max=" + lagMax + "ms");
-            lagSum = lagMax = lagCount = 0;
-            lagShownAt = now;
-        }
-    }
-
     private void handlePointerEvent(MotionEvent e) {
-        if (isMouseMode && e.getActionMasked() == MotionEvent.ACTION_MOVE) measureLag(e);
         // ตรวจปุ่มขวาจากการเปลี่ยนของ buttonState ในทุก event
         boolean secNow = (e.getButtonState() & MotionEvent.BUTTON_SECONDARY) != 0;
         if (secNow && !prevSecondary && !rightDown) {
@@ -1261,7 +1241,6 @@ public class MouseController {
                 }
 
                 eventListener.onMouseMoved(sumDx, sumDy); // [URUME]
-
                 float speed = (float) Math.hypot(sumDx, sumDy);
                 // โหมดมุมมอง: ความเร็วคงที่ไม่มีความเร่ง / โหมดเคอร์เซอร์ปกติ: มีความเร่งเหมือนเดิม
                 float gain = isMouseMode
@@ -1342,12 +1321,7 @@ public class MouseController {
                     requestUnbufferedForEvent(e);
 
                     if (bitMode) {
-                        // คิดทีละตัวอย่างเมาส์ตามเวลาจริง ไม่รวมเป็นก้อนก่อน (ซอร์สรับทีละ event)
-                        for (int h = 0; h < e.getHistorySize(); h++) {
-                            moveViewBit(e.getHistoricalX(h), e.getHistoricalY(h),
-                                    e.getHistoricalEventTime(h) * 1_000_000L);
-                        }
-                        moveViewBit(e.getX(), e.getY(), e.getEventTime() * 1_000_000L);
+                        moveViewBit(sumDx, sumDy, dtMsFull);
                         scheduleViewInject();
                         break;
                     }
@@ -1362,9 +1336,7 @@ public class MouseController {
                                         ? slcOut[0]
                                         : Math.max(-MAX_FRAME_DELTA_X, Math.min(MAX_FRAME_DELTA_X, sumDx)))
                                 : dx;
-                        final float mvX = ((X_DIST_MODEL == 3 && X_USE_ORIG_SENS)
-                                ? dxIn * xOrigSens
-                                : dx * gain * viewSensX * CONST_X_SPEED_SCALE);
+                        final float mvX = dx * gain * viewSensX; // สูตรเดียวกับแกน Y
 
                         // แกน Y: ชะลอเฉพาะตอนนิ้วเสมือนอยู่นอกจอ
                         if (Y_USE_ORIG_SENS && yOrigSens > 0f) {
@@ -1391,9 +1363,7 @@ public class MouseController {
 
                         // แกน X ลากทะลุขอบจอได้
                         if (VIEW_X_FREE_IN_ZONE) {
-                            viewX += mvX * xDistFactor(viewX, dxIn) // dx ดิบ (ก่อนคูณ sensitivity) ตรงกับต้นฉบับ po1 -> xc3.c
-                                    * (X_DIST_MODEL == 3 ? 1f // โมเดล 3 (ต้นฉบับ xc3) ความไวในจอ/นอกจอใช้สูตรเดียวกันตามระยะ ไม่มีตัวหน่วงขอบจอ
-                                       : constOffscreenFactor((float) viewX, maxScreenWidth, CONST_OFFSCREEN_GAIN_X));
+                            viewX += mvX * constOffscreenFactor((float) viewX, maxScreenWidth, CONST_OFFSCREEN_GAIN_Y);
                             final double xLim = maxScreenWidth * VIEW_X_LIMIT_SCREENS;
                             if (viewX < -xLim) viewX = -xLim;
                             else if (viewX > maxScreenWidth + xLim) viewX = maxScreenWidth + xLim;
