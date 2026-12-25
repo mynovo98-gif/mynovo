@@ -201,6 +201,77 @@ public class MainActivity extends AppCompatActivity {
         addCenterPenButton();
     }
 
+    // ===== [SWIPE] ปัดซ้าย/ขวาเพื่อเปลี่ยนหน้า: เริ่มเกม <-> บัญชี <-> VIP <-> ตั้งค่า =====
+    private int currentTab = 0;
+    private float swipeStartX, swipeStartY;
+    private boolean swipeTracking = false; // นิ้วเริ่มแตะในพื้นที่เนื้อหา
+    private boolean swiping = false;       // ยืนยันแล้วว่าเป็นการปัดแนวนอน
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
+        switch (ev.getActionMasked()) {
+            case android.view.MotionEvent.ACTION_DOWN: {
+                android.graphics.Rect area = new android.graphics.Rect();
+                swipeTracking = fragmentContainer != null && fragmentContainer.getGlobalVisibleRect(area)
+                        && area.contains((int) ev.getX(), (int) ev.getY());
+                swiping = false;
+                swipeStartX = ev.getX();
+                swipeStartY = ev.getY();
+                break;
+            }
+            case android.view.MotionEvent.ACTION_POINTER_DOWN:
+                swipeTracking = false; // สองนิ้ว ไม่นับ
+                break;
+            case android.view.MotionEvent.ACTION_MOVE: {
+                if (!swipeTracking || swiping) break;
+                float dx = Math.abs(ev.getX() - swipeStartX);
+                float dy = Math.abs(ev.getY() - swipeStartY);
+                int slop = android.view.ViewConfiguration.get(this).getScaledTouchSlop();
+                if (dy > slop && dy >= dx) {
+                    swipeTracking = false; // เลื่อนขึ้นลง ปล่อยให้หน้าเลื่อนตามปกติ
+                } else if (dx > slop * 2 && dx > dy * 1.5f) {
+                    swiping = true;
+                    // ยกเลิกการกดปุ่มที่นิ้วแตะอยู่ จะได้ไม่เผลอกดตอนปัด
+                    android.view.MotionEvent cancel = android.view.MotionEvent.obtain(ev);
+                    cancel.setAction(android.view.MotionEvent.ACTION_CANCEL);
+                    super.dispatchTouchEvent(cancel);
+                    cancel.recycle();
+                }
+                break;
+            }
+            case android.view.MotionEvent.ACTION_UP:
+                if (swiping) {
+                    swiping = false;
+                    float dx = ev.getX() - swipeStartX;
+                    if (Math.abs(dx) > 70 * getResources().getDisplayMetrics().density) {
+                        switchTab(currentTab + (dx < 0 ? 1 : -1), dx < 0);
+                    }
+                    return true;
+                }
+                break;
+            case android.view.MotionEvent.ACTION_CANCEL:
+                swiping = false;
+                swipeTracking = false;
+                break;
+        }
+        return swiping || super.dispatchTouchEvent(ev);
+    }
+
+    private void switchTab(int tab, boolean fromRight) {
+        if (tab < 0 || tab > 3) return; // สุดขอบแล้ว
+        hideCButton();
+        if (tab == 0) loadStartGameView();
+        else if (tab == 1) loadAccountView();
+        else if (tab == 2) loadVipView();
+        else loadSettingsView();
+
+        int width = fragmentContainer.getWidth();
+        fragmentContainer.animate().cancel();
+        fragmentContainer.setTranslationX(fromRight ? width * 0.3f : -width * 0.3f);
+        fragmentContainer.setAlpha(0.3f);
+        fragmentContainer.animate().translationX(0f).alpha(1f).setDuration(180).start();
+    }
+
     // ตั้งข้อความแท็บแถบเมนูล่างตามภาษา (ข้อความอยู่ใน activity_main.xml เป็นค่าเริ่มต้น แล้วเขียนทับด้วยโค้ดนี้)
     private void applyNavLabels() {
         setNavText(R.id.tvNavStartGame, "Start Game");
@@ -339,6 +410,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void loadStartGameView() {
+        currentTab = 0; // [SWIPE]
         ScrollView scrollView = new ScrollView(this);
         scrollView.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -542,6 +614,7 @@ public class MainActivity extends AppCompatActivity {
     // ===================== ระบบ Account (Firebase Email/Password) =====================
 
     private void loadAccountView() {
+        currentTab = 1; // [SWIPE]
         FirebaseUser user = null;
         try {
             user = FirebaseAuth.getInstance().getCurrentUser();
@@ -740,6 +813,7 @@ public class MainActivity extends AppCompatActivity {
 
     // ---------- หน้า VIP (โครงเดิม ย้ายขึ้นบน + เพิ่มกล่อง) ----------
     private void loadVipView() {
+        currentTab = 2; // [SWIPE]
         stopVipCountdown();
 
         ScrollView scroll = new ScrollView(this);
@@ -1033,6 +1107,7 @@ public class MainActivity extends AppCompatActivity {
     // ===================== หน้าตั้งค่าแอป (มีตัวเลือกเปลี่ยนภาษา) =====================
     // ภาษาที่เลือกเก็บถาวรผ่าน Lang.set() (SharedPreferences "MynovoCore" คีย์ "lang")
     private void loadSettingsView() {
+        currentTab = 3; // [SWIPE]
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
 
