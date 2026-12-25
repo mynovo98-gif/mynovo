@@ -49,6 +49,7 @@ import java.util.ArrayDeque;
  *      type 3 = จำนวนคีย์บอร์ดที่ grab อยู่ (a = จำนวน, 0 = ไม่สำเร็จ)
  *      type 4 = [MOUSE] เมาส์เลื่อน  a = dx, b = dy (ส่งเฉพาะตอน grab อยู่)
  *      type 5 = [MOUSE] ปุ่มเมาส์    a = Linux code (BTN_LEFT=272, BTN_RIGHT=273, ...), b = 0 ปล่อย / 1 กด
+ *      type 6 = ack การ inject      a = จำนวน event ที่จัดการเสร็จแล้ว
  *  - ถ้า client หลุด/ถูกแทนที่ จะปล่อย grab ให้อัตโนมัติ คีย์บอร์ดจึงไม่ค้างตาย
  */
 public class InputServer {
@@ -79,7 +80,8 @@ public class InputServer {
     private static final class QueuedEvent {
         final Socket socket;
         final MotionEvent event;
-        QueuedEvent(Socket s, MotionEvent e) { socket = s; event = e; }
+        final int count; // จำนวน event จาก client ที่รายการนี้แทน (รวม MOVE ที่ถูกยุบ)
+        QueuedEvent(Socket s, MotionEvent e, int n) { socket = s; event = e; count = n; }
     }
     private static final Object queueLock = new Object();
     private static final ArrayDeque<QueuedEvent> pendingInject = new ArrayDeque<>();
@@ -93,14 +95,16 @@ public class InputServer {
 
     private static void enqueueInject(Socket s, MotionEvent ev) {
         synchronized (queueLock) {
+            int count = 1;
             QueuedEvent last = pendingInject.peekLast();
             if (last != null && last.socket == s
                     && last.event.getActionMasked() == MotionEvent.ACTION_MOVE
                     && ev.getActionMasked() == MotionEvent.ACTION_MOVE) {
                 pendingInject.pollLast();
                 last.event.recycle();
+                count += last.count;
             }
-            pendingInject.addLast(new QueuedEvent(s, ev));
+            pendingInject.addLast(new QueuedEvent(s, ev, count));
             int size = pendingInject.size();
             queueLock.notifyAll();
             // [lag fix] println ในเส้นทางที่ร้อนทำให้คิวยิ่งค้าง เปิดเฉพาะตอน debug
@@ -126,6 +130,14 @@ public class InputServer {
             } finally {
                 qe.event.recycle();
             }
+            sendAck(qe.socket, qe.count);
+        }
+    }
+
+    // แจ้ง client ว่า inject เสร็จแล้วกี่ event (type 6) ให้ฝั่งแอปรู้ว่าคิวค้างแค่ไหน
+    private static void sendAck(Socket s, int n) {
+        synchronized (outLock) {
+            if (outSocket == s) sendToClient(6, n, 0);
         }
     }
 
@@ -289,6 +301,7 @@ public class InputServer {
                     enqueueInject(s, ev);
                 } catch (Throwable t) {
                     System.out.println("inject error: " + t);
+                    sendAck(s, 1);
                 } finally {
                     p.recycle();
                 }
