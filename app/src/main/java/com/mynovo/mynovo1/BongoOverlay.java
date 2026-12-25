@@ -4,8 +4,9 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
-import android.graphics.Matrix;
+import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Rect;
 import android.util.Log;
 
@@ -20,17 +21,24 @@ import java.util.ArrayList;
 public class BongoOverlay extends UrumeOverlay {
     private static final float W = 612, H = 354;
     // ลำดับรูปใน sprites: ฉาก, มือเมาส์, อุ้งเท้าพัก, หยดน้ำตอนคลิก แล้วตามด้วย {แขน, ปุ่มสว่าง} ของแต่ละปุ่ม
-    private static final int BASE = 0, MOUSE_PAW = 1, IDLE_PAW = 2, CLICK = 3, FIRST_KEY = 4;
+    private static final int BASE = 0, IDLE_PAW = 2, CLICK = 3, FIRST_KEY = 4;
 
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     private final ArrayList<int[]> parts = new ArrayList<>(); // {sx, sy, w, h, dx, dy}
     private final ArrayList<Integer> scans = new ArrayList<>();
     private final Rect src = new Rect(), dst = new Rect();
     private Bitmap image;
-    // ไหล่สองจุด (ตรึงไว้) และปลายมือฝั่งเมาส์ (ขยับได้)
-    private static final float[] ARM = {195, 95, 220, 178, 112, 232};
-    private final float[] armTo = ARM.clone();
-    private final Matrix armMatrix = new Matrix();
+    // วาดแขนฝั่งเมาส์ด้วยเส้นโค้ง: โคนแขนตรึงกับตัว จึงไม่แหว่งตอนขยับ
+    private final Path arm = new Path(), toes = new Path();
+    private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), line = new Paint(Paint.ANTI_ALIAS_FLAG);
+    {
+        fill.setColor(Color.WHITE);
+        line.setColor(Color.BLACK);
+        line.setStyle(Paint.Style.STROKE);
+        line.setStrokeWidth(5f);
+        line.setStrokeCap(Paint.Cap.ROUND);
+        line.setStrokeJoin(Paint.Join.ROUND);
+    }
 
     public BongoOverlay(Context c) {
         super(c);
@@ -75,17 +83,26 @@ public class BongoOverlay extends UrumeOverlay {
 
         // มือฝั่งเมาส์
         boolean click = held.contains(MOUSE) || held.contains(60002) || held.contains(60003);
-        int ox = Math.round(mouseX * 0.3f), oy = Math.round(mouseY * 0.3f);
-        armTo[4] = ARM[4] + ox;
-        armTo[5] = ARM[5] + oy + (click ? 4 : 0);
-        armMatrix.setPolyToPoly(ARM, 0, armTo, 0, 3);
-        c.save();
-        c.concat(armMatrix); // ยืด/เอียงแขน โดยไหล่ไม่หลุด
-        part(c, MOUSE_PAW, 0, 0);
-        // เอฟเฟกต์คลิกใช้การยืด/เอียงเดียวกับมือ จึงตรงกับเมาส์เสมอ
-        if (click || held.contains(60006) || held.contains(60007)) part(c, CLICK, 0, 0);
-        c.restore();
+        // แกน Y กลับทิศ และจำกัดระยะไม่ให้มือหลุดแผ่นรองเมาส์
+        float ox = Math.max(-15, Math.min(12, mouseX * 0.3f));
+        float oy = Math.max(-14, Math.min(14, -mouseY * 0.3f)) + (click ? 4 : 0);
+        arm.reset();
+        arm.moveTo(190, 93);
+        arm.cubicTo(150, 122, 98 + ox, 172 + oy, 82 + ox, 212 + oy);
+        arm.cubicTo(68 + ox, 250 + oy, 122 + ox, 260 + oy, 140 + ox, 228 + oy);
+        arm.cubicTo(158 + ox * 0.6f, 224 + oy * 0.6f, 200, 208, 222, 179);
+        c.drawPath(arm, fill); // ถมก่อน แล้วค่อยตัดเส้น (ไม่ปิดเส้นตรงโคนแขน)
+        c.drawPath(arm, line);
+        toes.reset();
+        toes.moveTo(84 + ox, 214 + oy);
+        toes.quadTo(108 + ox, 200 + oy, 140 + ox, 228 + oy);
+        toes.moveTo(96 + ox, 243 + oy);
+        toes.lineTo(108 + ox, 229 + oy);
+        c.drawPath(toes, line);
 
+        // เอฟเฟกต์คลิกสีฟ้าขยับตามมือ ด้วยระยะเดียวกัน
+        if (click || held.contains(60006) || held.contains(60007))
+            part(c, CLICK, Math.round(ox), Math.round(oy));
         // ปุ่มสว่างทุกปุ่มที่กดค้าง แขนชี้ปุ่มล่าสุด
         int last = -1;
         for (int scan : held) {

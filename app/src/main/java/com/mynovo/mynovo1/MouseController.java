@@ -17,7 +17,7 @@ import android.widget.ImageView;
 public class MouseController {
     // ===== ระบบล็อคฟีเจอร์ VIP =====
     // true = ปลดล็อคแล้ว (เช็คผลจาก server ภายนอกแล้วเรียก setVipUnlocked(...) เข้ามา)
-    // ฟีเจอร์ที่ถูกล็อค: ตัวกรองสมูท (setMouseFilter), Straight Line Correction
+    // ฟีเจอร์ที่ถูกล็อค: Straight Line Correction
     // (setStraightCorrection / setStraightCorrectionXY), ระบบสบัดเมาส์ (setViewFlickAccel /
     // toggleViewFlickAccel / setBitParams / setLockMaxV)
     // ฟีเจอร์ที่ "ไม่ถูกล็อค" (ใช้ได้เสมอไม่ว่า VIP หรือไม่): ความไว X/Y (setViewSensitivity)
@@ -37,8 +37,6 @@ public class MouseController {
         if (!unlocked) {
             // บังคับรีเซ็ตฟีเจอร์ที่ล็อคไว้กลับเป็นค่าเริ่มต้นทันทีที่ไม่ใช่ VIP
             bitMode = false;
-            filterEnabled = false;
-            resetMouseFilter();
             slcXEnabled = false;
             slcYEnabled = false;
         }
@@ -169,70 +167,6 @@ public class MouseController {
     private static final int CAPTURE_FORCE_EVERY = 30;
     private static final long FORCE_REFOCUS_MIN_GAP_MS = 1500L;
     private static final int FORCE_REFOCUS_MAX_ATTEMPTS = 10;
-
-    // ===== ตัวกรองสัญญาณเมาส์ (โหมดมุมมองเท่านั้น) =====
-    // [แก้] บังคับปิดถาวร (ดู setMouseFilter ด้านล่าง) ตามที่ขอให้ปิดตัวกรองสมูท
-    private volatile boolean filterEnabled = false;
-    private volatile float filterSmooth = 0.35f;
-    private volatile float filterDeadzonePx = 0.5f;
-
-    private static final float FILTER_FAST_SPEED = 0.6f;
-    private static final float FILTER_SPIKE_RATIO = 6f;
-    private static final float FILTER_SPIKE_MIN_PX = 120f;
-    private static final float FILTER_RESET_GAP_MS = 120f;
-
-    private float fPrevX, fPrevY, fAccX, fAccY, fAvgMag;
-    private final float[] fOut = new float[2];
-
-    private void resetMouseFilter() {
-        fPrevX = fPrevY = fAccX = fAccY = fAvgMag = 0f;
-    }
-
-    // ผลลัพธ์อยู่ใน fOut[0], fOut[1]
-    private void applyMouseFilter(float dx, float dy, float dtMs) {
-        final float dt = Math.max(1f, Math.min(32f, dtMs));
-        if (dtMs > FILTER_RESET_GAP_MS) resetMouseFilter();
-
-        // 1) กันสไปค์ (บีบ ไม่ทิ้ง)
-        float mag = (float) Math.hypot(dx, dy);
-        float cap = Math.max(FILTER_SPIKE_MIN_PX, fAvgMag * FILTER_SPIKE_RATIO);
-        if (mag > cap && mag > 0f) {
-            float s = cap / mag;
-            dx *= s; dy *= s; mag = cap;
-        }
-        fAvgMag += 0.2f * (mag - fAvgMag);
-
-        // 2) ปรับเรียบตามความเร็ว: ช้า = เรียบ, เร็ว = alpha 1 (ไม่หน่วง)
-        float t = Math.max(0f, Math.min(1f, (mag / dt) / FILTER_FAST_SPEED));
-        float minAlpha = 1f - 0.85f * Math.max(0f, Math.min(1f, filterSmooth));
-        float alpha = minAlpha + (1f - minAlpha) * t;
-        fPrevX += alpha * (dx - fPrevX);
-        fPrevY += alpha * (dy - fPrevY);
-        float ox = fPrevX, oy = fPrevY;
-
-        // 3) เดดโซนแบบสะสม
-        float dz = filterDeadzonePx;
-        if (dz > 0f) {
-            fAccX += ox; fAccY += oy;
-            if (Math.hypot(fAccX, fAccY) < dz) {
-                ox = 0f; oy = 0f;
-            } else {
-                ox = fAccX; oy = fAccY;
-                fAccX = 0f; fAccY = 0f;
-            }
-        }
-        fOut[0] = ox;
-        fOut[1] = oy;
-    }
-
-    // [แก้] ตัวกรองสมูทถูกปิดถาวรตามที่ขอ และเป็นฟีเจอร์ล็อค VIP ด้วย:
-    // ถึง VIP จะปลดล็อคแล้ว ก็ยังคงบังคับ filterEnabled = false เสมอ (ปิดถาวรไม่ว่า VIP หรือไม่)
-    public void setMouseFilter(boolean enabled, float smooth, float deadzonePx) {
-        filterEnabled = false;
-        filterSmooth = Math.max(0f, Math.min(1f, smooth));
-        filterDeadzonePx = Math.max(0f, deadzonePx);
-        resetMouseFilter();
-    }
 
     // ===== Straight Line Correction (โหมดมุมมองเท่านั้น) แยกตั้งค่า แกน X / แกน Y =====
     // แกน X = ตอนลากเมาส์ "แนวนอน" เกือบตรง (เบี่ยงไม่เกินมุมที่ตั้ง) จะลดการเบี่ยงของแกน Y ลง
@@ -655,8 +589,8 @@ public class MouseController {
     private static final boolean X_USE_ORIG_SENS = true;
     private volatile float xOrigSens = 350f / 500f; // ค่าเริ่มต้น V1 = 350 -> 0.7
 
-    // true = โมเดล 3 ใช้ผลรวม dx ดิบของเฟรม (sumDx) ข้ามฟิลเตอร์/StraightLine/เพดาน เหมือนต้นฉบับ (rs6 รวม REL_X ดิบ -> po1 -> xc3.c)
-    // false = ใช้ dx ที่ผ่านฟิลเตอร์แล้ว (นุ่มกว่า แต่ต่างจากต้นฉบับ) ยังคงเพดาน MAX_FRAME_DELTA_X เพื่อกันค่าพุ่ง
+    // true = โมเดล 3 ใช้ผลรวม dx ดิบของเฟรม (sumDx) ข้าม StraightLine/เพดาน เหมือนต้นฉบับ (rs6 รวม REL_X ดิบ -> po1 -> xc3.c)
+    // false = ใช้ dx ที่ผ่าน StraightLine แล้ว (ต่างจากต้นฉบับ) ยังคงเพดาน MAX_FRAME_DELTA_X เพื่อกันค่าพุ่ง
     private static final boolean X_YC3_RAW_INPUT = true;
 
     // เรียกด้วยค่า config ตรงๆ: ปกติ = mainview:horizontalSensitivity (350), หลังสลับความไว = horizontalSensitivityAfterSwitch (300)
@@ -1281,15 +1215,8 @@ public class MouseController {
                     final float MAX_FRAME_DELTA = 1500f;
                     final float MAX_FRAME_DELTA_X = 1_000_000f;
 
-                    // ตัวกรองสัญญาณเมาส์ (กรองก่อนเข้าสูตรความเร็วเดิม)
-                    float inDx = sumDx, inDy = sumDy;
-                    if (filterEnabled) {
-                        applyMouseFilter(sumDx, sumDy, dtMsFull);
-                        inDx = fOut[0];
-                        inDy = fOut[1];
-                    }
-                    float dx = Math.max(-MAX_FRAME_DELTA_X, Math.min(MAX_FRAME_DELTA_X, inDx));
-                    float dy = Math.max(-MAX_FRAME_DELTA, Math.min(MAX_FRAME_DELTA, inDy));
+                    float dx = Math.max(-MAX_FRAME_DELTA_X, Math.min(MAX_FRAME_DELTA_X, sumDx));
+                    float dy = Math.max(-MAX_FRAME_DELTA, Math.min(MAX_FRAME_DELTA, sumDy));
 
                     // Straight Line Correction (ทั้งแกน X และ Y) ใช้ได้ทั้งระบบคงที่และระบบบิต
                     applyStraightLine(dx, dy, dtMsFull);
@@ -1701,7 +1628,6 @@ public class MouseController {
                 lastInjectNs = 0;
                 recoilOffX = 0; recoilOffY = 0;
                 lostPointerStreak = 0;
-                resetMouseFilter();
 
                 if (mouseMoveToken != 0) {
                     TouchSimulator.simulateUp(mouseMoveToken, 2, (int) cursorX, (int) cursorY);
@@ -1796,7 +1722,6 @@ public class MouseController {
         prevBack = prevFwd = prevMid = false;
         recoilOffX = 0; recoilOffY = 0;
         lostPointerStreak = 0;
-        resetMouseFilter();
         // ปล่อยนิ้วคลิกซ้ายที่กดค้างอยู่ (ถ้ามี)
         if (pressing && isMouseMode) {
             pressing = false;

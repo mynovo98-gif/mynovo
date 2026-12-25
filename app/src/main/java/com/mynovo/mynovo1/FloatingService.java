@@ -553,7 +553,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         try {
             LinearLayout panel = sidePanel("ตั้งค่าสัดส่วนจอ", v -> {
                 closeRatioPage();
-                closeLogPanel();
                 if (iconSettingsView != null) iconSettingsView.setVisibility(View.VISIBLE);
                 updateEditModeUI();
             });
@@ -705,7 +704,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         handler.postDelayed(() -> {
             if (destroyed || ratioPageView == null) return;
             closeRatioPage();
-            closeLogPanel();
             rebuildMenusForLanguage();
             openRatioPage();
         }, 800);
@@ -720,118 +718,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (!ok) Toast.makeText(this, "เปลี่ยนไม่ได้ เช็ก Shizuku", Toast.LENGTH_SHORT).show();
             });
         }).start();
-    }
-
-    // ===== [LOGCAT] ดู log ของแอปเอง: เริ่ม / หยุด / ล้าง / คัดลอก =====
-    private static final int LOG_MAX_LINES = 300;
-    private final java.util.ArrayDeque<String> logLines = new java.util.ArrayDeque<>();
-    private volatile Process logProcess = null;
-    private volatile boolean logDirty = false;
-    private View logPanelView = null;
-    private TextView logTextView = null;
-    private Button logStartButton = null;
-
-    private final Runnable logRefresh = new Runnable() {
-        @Override public void run() {
-            if (destroyed || logPanelView == null) return;
-            if (logDirty) showLogText();
-            handler.postDelayed(this, 1000);
-        }
-    };
-
-    private void showLogText() {
-        if (logTextView == null) return;
-        logDirty = false;
-        String text = logText();
-        logTextView.setText(text.isEmpty() ? "กด \"เริ่ม\" เพื่อเก็บ log" : text);
-    }
-
-    private String logText() {
-        synchronized (logLines) {
-            return android.text.TextUtils.join("\n", logLines);
-        }
-    }
-
-    private void startLogCapture() {
-        if (logProcess != null) return;
-        try {
-            final Process p = new ProcessBuilder("logcat", "-v", "time", "-T", "100",
-                    "--pid=" + android.os.Process.myPid()).redirectErrorStream(true).start();
-            logProcess = p;
-            new Thread(() -> {
-                try (java.io.BufferedReader r = new java.io.BufferedReader(
-                        new java.io.InputStreamReader(p.getInputStream()))) {
-                    String line;
-                    while ((line = r.readLine()) != null) {
-                        synchronized (logLines) {
-                            logLines.addLast(line);
-                            while (logLines.size() > LOG_MAX_LINES) logLines.removeFirst();
-                        }
-                        logDirty = true;
-                    }
-                } catch (Exception ignored) {}
-            }, "LogcatReader").start();
-        } catch (Exception e) {
-            Toast.makeText(this, "เปิด logcat ไม่ได้: " + e.getMessage(), Toast.LENGTH_LONG).show();
-        }
-    }
-
-    private void stopLogCapture() {
-        Process p = logProcess;
-        logProcess = null;
-        if (p != null) p.destroy();
-    }
-
-    private void openLogPanel() {
-        if (destroyed || windowManager == null || logPanelView != null) return;
-        LinearLayout panel = sidePanel("Logcat", v -> closeLogPanel());
-
-        LinearLayout row = new LinearLayout(ui());
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        logStartButton = createSubMenuOption(logProcess == null ? "เริ่ม" : "หยุด", "#2E3447", v -> {
-            if (logProcess == null) startLogCapture(); else stopLogCapture();
-            logStartButton.setText(logProcess == null ? "เริ่ม" : "หยุด");
-        });
-        Button clear = createSubMenuOption("ล้าง", "#2E3447", v -> {
-            synchronized (logLines) { logLines.clear(); }
-            showLogText();
-        });
-        Button copy = createSubMenuOption("คัดลอก", "#2E3447", v -> {
-            android.content.ClipboardManager cm =
-                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-            if (cm == null) return;
-            cm.setPrimaryClip(android.content.ClipData.newPlainText("logcat", logText()));
-            Toast.makeText(this, "คัดลอกแล้ว", Toast.LENGTH_SHORT).show();
-        });
-        for (Button b : new Button[] { logStartButton, clear, copy }) {
-            b.setLayoutParams(new LinearLayout.LayoutParams(0, dpToPx(40), 1f));
-            row.addView(b);
-        }
-        panel.addView(row);
-
-        logTextView = new TextView(ui());
-        logTextView.setTextColor(Color.WHITE);
-        logTextView.setTextSize(9f);
-        logTextView.setTypeface(android.graphics.Typeface.MONOSPACE);
-        addSideScroll(panel, logTextView);
-
-        try {
-            windowManager.addView(panel, sidePanelParams());
-            logPanelView = panel;
-            showLogText();
-            handler.postDelayed(logRefresh, 1000);
-            bringCursorToFront();
-        } catch (Exception e) {
-            Log.w("OVERLAY", "log panel failed: " + e);
-        }
-    }
-
-    private void closeLogPanel() {
-        handler.removeCallbacks(logRefresh);
-        if (logPanelView != null) removeViewSafely(logPanelView);
-        logPanelView = null;
-        logTextView = null;
-        logStartButton = null;
     }
 
     private void closeRatioPage() {
@@ -1114,7 +1000,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         closeCrosshairSettings();
         closeCursorSettings();
         closeRatioPage();
-        closeLogPanel();
         editModeBackgroundView = null;
         floatingView = null;
         menuView = null;
@@ -1361,7 +1246,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             closeCrosshairSettings();
             closeCursorSettings();
             closeRatioPage();
-            closeLogPanel();
             for (View btn : new ArrayList<>(mappingButtons)) removeViewSafely(btn);
 
             mappingButtons.clear();
@@ -2490,7 +2374,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 || crosshairSetView != null // [AIM]
                 || cursorSetView != null
                 || ratioPageView != null // [16:9 PAGE]
-                || logPanelView != null // [LOGCAT]
                 || isWaitingForKey;
     }
 
@@ -2569,7 +2452,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         return (buttonSettingsView != null && buttonSettingsView.getParent() != null)
                 || (recView != null && recView.getParent() != null)
                 || restSetView != null || crosshairSetView != null || cursorSetView != null
-                || gifChooseView != null || ratioPageView != null || logPanelView != null;
+                || gifChooseView != null || ratioPageView != null;
     }
 
     private void syncMenuBar() {
@@ -3681,7 +3564,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (destroyed || batchLoading || windowManager == null) return;
         final View[] order = {
                 menuView, addMenuView, iconSettingsView, cloudView,
-                restSetView, crosshairSetView, cursorSetView, gifChooseView, buttonSettingsView, recView, ratioPageView, logPanelView };
+                restSetView, crosshairSetView, cursorSetView, gifChooseView, buttonSettingsView, recView, ratioPageView };
         int sig = 0, bit = 1;
         for (View v : order) { if (winOpen(v)) sig |= bit; bit <<= 1; }
         // [LAG FIX] raise only when a window was newly opened or a button was added (removing never covers a window)
@@ -5438,7 +5321,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 && (cloudView == null || cloudView.getVisibility() != View.VISIBLE)
                 && (buttonSettingsView == null || buttonSettingsView.getParent() == null)
                 && (recView == null || recView.getParent() == null)
-                && restSetView == null && crosshairSetView == null && cursorSetView == null && ratioPageView == null && logPanelView == null;
+                && restSetView == null && crosshairSetView == null && cursorSetView == null && ratioPageView == null;
         if (show) {
             for (View b : mappingButtons) {
                 if (b != null && "HIDE_MOUSE".equals(String.valueOf(b.getTag()))) { target = b; break; }
@@ -5527,7 +5410,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             else if (isViewTouched(restSetView, x, y)) targetUiView = restSetView;
             else if (isViewTouched(crosshairSetView, x, y)) targetUiView = crosshairSetView; // [AIM]
             else if (isViewTouched(cursorSetView, x, y)) targetUiView = cursorSetView;
-            else if (isViewTouched(logPanelView, x, y)) targetUiView = logPanelView; // [LOGCAT]
             else if (isViewTouched(ratioPageView, x, y)) targetUiView = ratioPageView; // [16:9 PAGE]
             else if (isViewTouched(recView, x, y)) targetUiView = recView; // [REC] window
             else if (isViewTouched(replayBarView, x, y)) targetUiView = replayBarView; // [REC] bottom bar
@@ -7657,11 +7539,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             });
             layout.addView(btnTaps);
 
-            layout.addView(createCompactLabel("Logcat"));
-            Button btnLog = createSubMenuOption("เปิดดู Logcat", "#2E3447", v -> openLogPanel());
-            btnLog.setLayoutParams(new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(38)));
-            layout.addView(btnLog);
 
 
             // [REC] screen recording + instant replay
@@ -8301,7 +8178,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         bg.setCornerRadius(dpToPx(8));
         btn.setBackground(bg);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dpToPx(50), 1.0f);
-        params.setMargins(dpToPx(8), 0, dpToPx(8), 0);
+        params.setMargins(dpToPx(8), dpToPx(5), dpToPx(8), dpToPx(5));
         btn.setLayoutParams(params);
         btn.setOnClickListener(listener);
         return btn;
@@ -8418,7 +8295,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private boolean scrollOpenWindow(float amount) {
-        View[] wins = {logPanelView, ratioPageView, recView, restSetView, crosshairSetView, cursorSetView, buttonSettingsView, cloudView, iconSettingsView, addMenuView};
+        View[] wins = {ratioPageView, recView, restSetView, crosshairSetView, cursorSetView, buttonSettingsView, cloudView, iconSettingsView, addMenuView};
         for (View w : wins) {
             if (w == null || w.getParent() == null || w.getVisibility() != View.VISIBLE) continue;
             android.widget.ScrollView s = findScroll(w);
@@ -8483,7 +8360,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         closeCrosshairSettings(); // [AIM]
         closeCursorSettings(); // [CURSOR WINDOW]
         closeRatioPage(); // [16:9 PAGE]
-        closeLogPanel(); // [LOGCAT]
         closeRecWindow();
         closeButtonSettings();
         if (addMenuView != null) addMenuView.setVisibility(View.GONE);
@@ -9646,8 +9522,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         isChecking = false;
         probeActive = false;
         stopRecoil(); // [RECOIL]
-        closeLogPanel(); // [LOGCAT]
-        stopLogCapture();
 
         // [KB] release the keyboard to the system and stop receiving key frames
         try {
