@@ -4612,8 +4612,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
         try {
             SharedPreferences pet = getSharedPreferences("MynovoCore", MODE_PRIVATE);
             if (!vipOk() || !isTargetInForeground || !pet.getBoolean("pet_on", true)) { removeUrume(); return; } // [VIP]
-            if (urume == null) urume = pet.getInt("pet_style", 0) == 0
-                    ? new StandardOverlay(ui()) : new UrumeOverlay(ui());
+            if (urume == null) {
+                int style = pet.getInt("pet_style", 0);
+                urume = style == 0 ? new StandardOverlay(ui())
+                        : style == 2 ? new BongoOverlay(ui()) : new UrumeOverlay(ui()); // [BONGO]
+            }
             urume.attach(windowManager, overlayType(), ui().getResources().getDisplayMetrics().density);
             applyPetLock();
         } catch (Throwable t) {
@@ -4687,6 +4690,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         final Button toggle = createSubMenuOption("", "#2E3447", null);
         final Button std = createSubMenuOption("Standar", "#2E3447", null);
         final Button umaru = createSubMenuOption("Umaru", "#2E3447", null);
+        final Button bongo = createSubMenuOption("Bongo", "#2E3447", null); // [BONGO]
         final Button lock = createSubMenuOption("", "#2E3447", null);
         final Button reset = createSubMenuOption("รีเซ็ตตำแหน่ง", "#2E3447", null);
         final Runnable show = () -> {
@@ -4700,6 +4704,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             styleModeButton(toggle, on);
             styleModeButton(std, style == 0);
             styleModeButton(umaru, style == 1);
+            styleModeButton(bongo, style == 2); // [BONGO]
         };
         final Runnable reload = () -> { removeUrume(); refreshUrume(); bringCursorToFront(); show.run(); };
         toggle.setOnClickListener(v -> {
@@ -4715,6 +4720,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
         umaru.setOnClickListener(v -> {
             if (!vipOk()) { toastVipOnly(); return; }
             pet.edit().putInt("pet_style", 1).apply();
+            reload.run();
+        });
+
+        bongo.setOnClickListener(v -> { // [BONGO]
+            if (!vipOk()) { toastVipOnly(); return; }
+            pet.edit().putInt("pet_style", 2).apply();
             reload.run();
         });
 
@@ -4738,6 +4749,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         LinearLayout row = cloudRow();
         row.addView(std);
         row.addView(umaru);
+        row.addView(bongo); // [BONGO]
         layout.addView(row);
         LinearLayout third = cloudRow();
         third.addView(lock);
