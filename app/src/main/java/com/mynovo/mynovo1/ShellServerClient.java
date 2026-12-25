@@ -50,16 +50,6 @@ public final class ShellServerClient {
     private static volatile boolean wantGrab = false;
     private static volatile int wantDisplay = -1;
 
-    // event ที่ส่งแล้วแต่ server ยังไม่ตอบรับ (เฟรม type 6)
-    private static final java.util.concurrent.atomic.AtomicInteger inFlight =
-            new java.util.concurrent.atomic.AtomicInteger();
-    // server รุ่นเก่าไม่ส่ง ack: จะไม่นับจนกว่าจะได้ ack ครั้งแรก
-    private static volatile boolean ackSeen = false;
-
-    static int inFlight() {
-        return connected && ackSeen ? inFlight.get() : 0;
-    }
-
     private static final HandlerThread cmdThread = new HandlerThread("ShellSrvCmd");
     private static final Handler cmdHandler;
     private static final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -143,11 +133,7 @@ public final class ShellServerClient {
             s.setSoTimeout(0);
             DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream(), 1024));
 
-            synchronized (writeLock) {
-                out = o;
-                inFlight.set(0);
-                ackSeen = false;
-            }
+            synchronized (writeLock) { out = o; }
             synchronized (lock) { socket = s; }
             connected = true;
             Log.i(TAG, "connected to InputServer");
@@ -199,13 +185,6 @@ public final class ShellServerClient {
                     }
                 }
 
-                if (type == 6) {
-                    final int n = a;
-                    ackSeen = true;
-                    inFlight.updateAndGet(v -> Math.max(0, v - n));
-                    continue;
-                }
-
                 KeyListener l = keyListener;
                 if (l == null) continue;
                 if (type == 1) l.onKey(a, b);
@@ -238,7 +217,6 @@ public final class ShellServerClient {
         closeQuietly(toClose);
         if (was) {
             Log.i(TAG, "disconnected from InputServer");
-            TouchSimulator.onServerDisconnected();
             KeyListener l = keyListener;
             if (l != null) l.onDisconnected();
         }
@@ -289,7 +267,6 @@ public final class ShellServerClient {
             synchronized (writeLock) {
                 DataOutputStream o = out;
                 if (o == null) return false;
-                inFlight.incrementAndGet();
                 o.writeInt(b.length);
                 o.write(b);
                 o.flush();
