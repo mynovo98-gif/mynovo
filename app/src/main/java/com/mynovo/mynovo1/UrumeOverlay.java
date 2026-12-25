@@ -116,9 +116,11 @@ public class UrumeOverlay extends View {
         paint.setColor(Color.BLACK);
 
         boolean click = held.contains(MOUSE);
-        arm(c, 250, 185, 125 + mouseX, 240 + mouseY + (click ? 12 : 0)); // มือเมาส์
+        float mx = 125 + mouseX, my = 240 + mouseY + (click ? 4 : 0);
+        c.drawBitmap(sheet, new Rect(0, 358, 84, 434), new RectF(mx - 42, my - 38, mx + 42, my + 38), paint); // เมาส์
+        arm(c, 190, 188, mx - 6, my + 3);                       // มือจับเมาส์
         if (hand != null) arm(c, 360, 185, hand.x, hand.y);
-        else arm(c, 360, 185, 415, 250);                        // ท่าพัก
+        else c.drawBitmap(sheet, new Rect(900, 0, 948, 122), new Rect(391, 120, 439, 242), paint); // ท่าพัก: ยกมือ
     }
 
     // ยืดและหมุนรูปแขนจากไหล่ (sx,sy) ไปยังเป้าหมาย (tx,ty)
