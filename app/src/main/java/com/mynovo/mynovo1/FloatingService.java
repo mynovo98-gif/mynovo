@@ -6330,6 +6330,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
         LinearLayout bitRow = new LinearLayout(ui());
         bitRow.setOrientation(LinearLayout.HORIZONTAL);
         bitRow.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams bitRowParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        bitRowParams.setMargins(0, dpToPx(10), 0, 0); // เว้นจากแถว คงที่/บิต
+        bitRow.setLayoutParams(bitRowParams);
         final Button btnBit2 = createSubMenuOption("บิต 2", "#2E3447", null);
         final Button btnBit16500 = createSubMenuOption("บิต 16500", "#2E3447", null);
         bitRow.addView(btnBit2);
