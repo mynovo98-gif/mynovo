@@ -368,32 +368,53 @@ public class MouseController {
         dampY = Math.max(0f, Math.min(300f, y));
     }
 
-    // X: หน่วงตามระยะจากจุดวางนิ้ว + ขนาดก้าวต่อ 1ms ตัวคูณไม่เกิน 1
-    private void moveViewXDamped(float dx, float sens, float dtMs) {
-        final int hz = viewInjectHz > 0 ? viewInjectHz : 250;
-        final int steps = dtMs <= 3000f / hz + 1f ? Math.max(1, Math.min(32, Math.round(dtMs))) : 1;
-        final float step = dx / steps;
-        final float dpiScale = 326f / Math.max(1f, densityDpi());
-        final float k = dampX;
-        for (int i = 0; i < steps; i++) {
-            float f = 1f;
-            if (k > 0f) {
-                final float dist = (float) Math.abs(viewX - anchorX);
-                final float t = (Math.abs(step) * 0.5f + dist) * dpiScale / 300f;
-                f = Math.min(1f, 30f / ((t * 3f + 1f) * k));
-            }
-            viewX += step * sens * f;
-        }
-    }
+    private long bitYNs = 0; // เวลาที่ขยับแกน Y ครั้งก่อน (ระบบบิต)
 
-    // Y: หน่วงตามความเร็วเมาส์ (ยิ่งสบัดเร็ว ยิ่งหนืด)
-    private float yDampFactor(float dy, float dtMs) {
-        final float k = dampY;
-        if (k <= 0f) return 1f;
-        final float interval = 1000f / (viewInjectHz > 0 ? viewInjectHz : 250);
-        final float dt = dtMs <= 3f * interval + 1f ? Math.max(dtMs, interval / 2f) : interval;
-        final float v = Math.abs(dy) / dt / 300f;
-        return 1f / (k / 150f * 20f * 48f * v * v + 1f);
+    // ระบบบิต: คำนวณตามซอร์ส VDMapper ใช้ค่าเมาส์ดิบ x ความไว X/Y ที่ตั้งไว้ตรงๆ
+    private void moveViewBit(float dx, float dy, float dtMs) {
+        final int hz = viewInjectHz > 0 ? viewInjectHz : 250;
+        final long intervalNs = 1_000_000_000L / hz;
+        // แตกการขยับเป็นก้าวละ ~1ms (สูงสุด 32) ถ้าเว้นช่วงนานเกิน 3 รอบ นับเป็นก้าวเดียว
+        final long gapNs = (long) (dtMs * 1_000_000f);
+        final int steps = gapNs <= intervalNs * 3 + 1_000_000L
+                ? (int) Math.max(1L, Math.min(32L, (gapNs + 500_000L) / 1_000_000L)) : 1;
+        final float stepX = dx / steps, stepY = dy / steps;
+
+        // setViewSensitivity คูณ scale ไว้ หารกลับให้ได้ค่าที่ผู้ใช้ตั้งจริง
+        final float sensX = viewSensX / VIEW_SPEED_SCALE_X;
+        final float sensY = (dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y;
+
+        float fy = 1f;
+        final float ky = dampY;
+        if (dy != 0f && ky > 0f) {
+            final long now = System.nanoTime();
+            final long since = bitYNs == 0 ? intervalNs : now - bitYNs;
+            bitYNs = now;
+            long t = intervalNs;
+            if (since > 0 && since <= intervalNs * 3 + 1_000_000L) t = Math.max(since, intervalNs / 2);
+            final float v = Math.abs(dy) * 1_000_000f / Math.max(1L, t) / 300f;
+            fy = Math.max(0f, Math.min(1f, 1f / ((ky / 150f) * 20f * 48f * v * v + 1f)));
+        }
+
+        final float dpiScale = 326f / Math.max(1f, densityDpi());
+        final float kx = dampX;
+        for (int i = 0; i < steps; i++) {
+            if (stepX != 0f) {
+                float fx = 1f;
+                if (kx > 0f) {
+                    final float dist = (float) Math.abs(viewX - anchorX);
+                    final float t = (Math.abs(stepX) * 0.5f + dist) * dpiScale / 300f;
+                    fx = Math.max(0f, Math.min(1f, 30f / ((t * 3f + 1f) * kx)));
+                }
+                viewX += stepX * sensX * fx;
+            }
+            viewY += stepY * sensY * fy;
+        }
+
+        final double xLim = maxScreenWidth * VIEW_X_LIMIT_SCREENS;
+        viewX = Math.max(-xLim, Math.min(maxScreenWidth + xLim, viewX));
+        final double yLim = maxScreenHeight * VIEW_Y_LIMIT_SCREENS;
+        viewY = Math.max(-yLim, Math.min(maxScreenHeight + yLim, viewY));
     }
 
     private float xDistFactor(double x) { return xDistFactor(x, 0f); }
@@ -1289,6 +1310,12 @@ public class MouseController {
                     // ขอให้ระบบส่ง event เมาส์มาทันที ไม่รอรวมตามเฟรม
                     requestUnbufferedForEvent(e);
 
+                    if (bitMode) {
+                        moveViewBit(sumDx, sumDy, dtMsFull);
+                        scheduleViewInject();
+                        break;
+                    }
+
                     {
                         // ===== โซนความเร็วคงที่ =====
                         // โมเดล 3 + X_USE_ORIG_SENS: ความไวแกน X ตามต้นฉบับ (V1/500) แทน gain*viewSensX*scale
@@ -1315,7 +1342,7 @@ public class MouseController {
                             final float yMul = dyIn > 0f
                                     ? (yOrigSensDown > 0f ? yOrigSensDown : yUp * yDownRatio) // ลง
                                     : yUp;                                                             // ขึ้น
-                            viewY += dyIn * yMul * (bitMode ? yDampFactor(dyIn, dtMsFull) : 1f);
+                            viewY += dyIn * yMul;
                         } else {
                             viewY += dy * gain * (dy > 0f ? viewSensYDown : viewSensY)
                                     * constOffscreenFactor((float) viewY, maxScreenHeight, CONST_OFFSCREEN_GAIN_Y);
@@ -1328,14 +1355,9 @@ public class MouseController {
 
                         // แกน X ลากทะลุขอบจอได้
                         if (VIEW_X_FREE_IN_ZONE) {
-                            if (bitMode && X_DIST_MODEL == 3 && X_USE_ORIG_SENS) {
-                                // ความเร็วตอนไม่หน่วง = เท่าความเร็วตรงจุดวางนิ้วของเดิม (3.214 เท่าของ xOrigSens)
-                                moveViewXDamped(dxIn, xOrigSens * 3.214f, dtMsFull);
-                            } else {
-                                viewX += mvX * xDistFactor(viewX, dxIn) // dx ดิบ (ก่อนคูณ sensitivity) ตรงกับต้นฉบับ po1 -> xc3.c
-                                        * (X_DIST_MODEL == 3 ? 1f // โมเดล 3 (ต้นฉบับ xc3) ความไวในจอ/นอกจอใช้สูตรเดียวกันตามระยะ ไม่มีตัวหน่วงขอบจอ
-                                           : constOffscreenFactor((float) viewX, maxScreenWidth, CONST_OFFSCREEN_GAIN_X));
-                            }
+                            viewX += mvX * xDistFactor(viewX, dxIn) // dx ดิบ (ก่อนคูณ sensitivity) ตรงกับต้นฉบับ po1 -> xc3.c
+                                    * (X_DIST_MODEL == 3 ? 1f // โมเดล 3 (ต้นฉบับ xc3) ความไวในจอ/นอกจอใช้สูตรเดียวกันตามระยะ ไม่มีตัวหน่วงขอบจอ
+                                       : constOffscreenFactor((float) viewX, maxScreenWidth, CONST_OFFSCREEN_GAIN_X));
                             final double xLim = maxScreenWidth * VIEW_X_LIMIT_SCREENS;
                             if (viewX < -xLim) viewX = -xLim;
                             else if (viewX > maxScreenWidth + xLim) viewX = maxScreenWidth + xLim;
