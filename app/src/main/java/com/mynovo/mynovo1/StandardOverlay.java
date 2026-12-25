@@ -35,7 +35,6 @@ public class StandardOverlay extends UrumeOverlay {
         float s = getWidth() / 2576f;
         c.translate(0, (getHeight() - 1406 * s) / 2);
         c.scale(s, s);
-        fill(c, 0, 0, 2576, 1406, 60, BG);
 
         for (Object[] k : KEYS) {
             float l = (Integer) k[2], t = (Integer) k[3], right = (Integer) k[4];

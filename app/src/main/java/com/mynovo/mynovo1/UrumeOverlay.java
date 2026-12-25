@@ -64,7 +64,7 @@ public class UrumeOverlay extends View {
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
-        lp.gravity = Gravity.BOTTOM | Gravity.END; // START = มุมซ้าย
+        lp.gravity = Gravity.BOTTOM | Gravity.START; // END = มุมขวา
         if (Build.VERSION.SDK_INT >= 31) lp.alpha = 0.79f;
         target.addView(this, lp);
         wm = target;

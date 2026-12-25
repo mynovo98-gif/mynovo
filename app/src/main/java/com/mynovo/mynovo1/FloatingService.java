@@ -4614,9 +4614,70 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (urume == null) urume = pet.getInt("pet_style", 0) == 0
                     ? new StandardOverlay(ui()) : new UrumeOverlay(ui());
             urume.attach(windowManager, overlayType(), ui().getResources().getDisplayMetrics().density);
+            applyPetLock();
         } catch (Throwable t) {
             Log.e("URUME", "show failed", t);
         }
+    }
+
+    // [PET MOVE] ล็อค = แตะทะลุไปที่เกม, ปลดล็อค = ลากย้ายได้ (จำตำแหน่งแยกตามแบบ)
+    private void applyPetLock() {
+        Object o = urume;
+        if (!(o instanceof View)) return;
+        final View v = (View) o;
+        if (!(v.getLayoutParams() instanceof WindowManager.LayoutParams)) return;
+        final WindowManager.LayoutParams lp = (WindowManager.LayoutParams) v.getLayoutParams();
+        final SharedPreferences pet = getSharedPreferences("MynovoCore", MODE_PRIVATE);
+        final boolean locked = pet.getBoolean("pet_lock", true);
+        final String key = "_" + pet.getInt("pet_style", 0);
+
+        lp.x = pet.getInt("pet_x" + key, lp.x);
+        lp.y = pet.getInt("pet_y" + key, lp.y);
+        if (locked) lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        else lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+
+        // กรอบสีเขียวบอกว่ากำลังลากได้
+        if (Build.VERSION.SDK_INT >= 23) {
+            android.graphics.drawable.GradientDrawable frame = null;
+            if (!locked) {
+                frame = new android.graphics.drawable.GradientDrawable();
+                frame.setStroke(dpToPx(2), 0xFF00E5C0);
+                frame.setCornerRadius(dpToPx(8));
+            }
+            v.setForeground(frame);
+        }
+
+        v.setOnTouchListener(locked ? null : new View.OnTouchListener() {
+            private int startX, startY;
+            private float downX, downY;
+
+            @Override
+            public boolean onTouch(View view, MotionEvent e) {
+                // gravity ชิดขวา/ล่าง ค่า x/y จะกลับทิศ
+                int g = Gravity.getAbsoluteGravity(lp.gravity, view.getLayoutDirection());
+                int signX = (g & Gravity.HORIZONTAL_GRAVITY_MASK) == Gravity.RIGHT ? -1 : 1;
+                int signY = (g & Gravity.VERTICAL_GRAVITY_MASK) == Gravity.BOTTOM ? -1 : 1;
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        startX = lp.x;
+                        startY = lp.y;
+                        downX = e.getRawX();
+                        downY = e.getRawY();
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        lp.x = startX + signX * Math.round(e.getRawX() - downX);
+                        lp.y = startY + signY * Math.round(e.getRawY() - downY);
+                        try { windowManager.updateViewLayout(view, lp); } catch (Exception ignored) {}
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        pet.edit().putInt("pet_x" + key, lp.x).putInt("pet_y" + key, lp.y).apply();
+                        return true;
+                }
+                return false;
+            }
+        });
+        try { windowManager.updateViewLayout(v, lp); } catch (Exception ignored) {}
     }
 
     // [URUME] หน้าตั้งค่า: เปิด/ปิด และเลือกแบบ
@@ -4625,7 +4686,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
         final Button toggle = createSubMenuOption("", "#2E3447", null);
         final Button std = createSubMenuOption("Standar", "#2E3447", null);
         final Button umaru = createSubMenuOption("Umaru", "#2E3447", null);
+        final Button lock = createSubMenuOption("", "#2E3447", null);
+        final Button reset = createSubMenuOption("รีเซ็ตตำแหน่ง", "#2E3447", null);
         final Runnable show = () -> {
+            boolean locked = pet.getBoolean("pet_lock", true);
+            lock.setText(locked ? "ตำแหน่ง: ล็อคอยู่" : "ตำแหน่ง: ลากย้ายได้");
+            styleModeButton(lock, locked);
             boolean on = pet.getBoolean("pet_on", true);
             int style = pet.getInt("pet_style", 0);
             toggle.setText(on ? "แสดงคีย์บอร์ด/เมาส์: เปิด" : "แสดงคีย์บอร์ด/เมาส์: ปิด");
@@ -4641,6 +4707,17 @@ public class FloatingService extends Service implements MouseController.MouseEve
         std.setOnClickListener(v -> { pet.edit().putInt("pet_style", 0).apply(); reload.run(); });
         umaru.setOnClickListener(v -> { pet.edit().putInt("pet_style", 1).apply(); reload.run(); });
 
+        lock.setOnClickListener(v -> {
+            pet.edit().putBoolean("pet_lock", !pet.getBoolean("pet_lock", true)).apply();
+            applyPetLock();
+            show.run();
+        });
+        reset.setOnClickListener(v -> {
+            String key = "_" + pet.getInt("pet_style", 0);
+            pet.edit().remove("pet_x" + key).remove("pet_y" + key).apply();
+            reload.run();
+        });
+
         layout.addView(createCompactLabel("Input Overlay"));
         LinearLayout first = cloudRow();
         first.addView(toggle);
@@ -4649,6 +4726,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
         row.addView(std);
         row.addView(umaru);
         layout.addView(row);
+        LinearLayout third = cloudRow();
+        third.addView(lock);
+        third.addView(reset);
+        layout.addView(third);
         show.run();
     }
 
