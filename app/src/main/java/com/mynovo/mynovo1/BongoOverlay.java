@@ -82,8 +82,9 @@ public class BongoOverlay extends UrumeOverlay {
         c.save();
         c.concat(armMatrix); // ยืด/เอียงแขน โดยไหล่ไม่หลุด
         part(c, MOUSE_PAW, 0, 0);
+        // เอฟเฟกต์คลิกใช้การยืด/เอียงเดียวกับมือ จึงตรงกับเมาส์เสมอ
+        if (click || held.contains(60006) || held.contains(60007)) part(c, CLICK, 0, 0);
         c.restore();
-        if (click || held.contains(60006) || held.contains(60007)) part(c, CLICK, ox, oy);
 
         // ปุ่มสว่างทุกปุ่มที่กดค้าง แขนชี้ปุ่มล่าสุด
         int last = -1;
