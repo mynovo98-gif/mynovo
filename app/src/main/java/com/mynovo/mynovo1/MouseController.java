@@ -369,13 +369,15 @@ public class MouseController {
     }
 
     private long bitYNs = 0; // เวลาที่ขยับแกน Y ครั้งก่อน (ระบบบิต)
+    private long bitLastNs = 0; // เวลาของตัวอย่างเมาส์ก่อนหน้า (ระบบบิต)
 
     // ระบบบิต: คำนวณตามซอร์ส VDMapper ใช้ค่าเมาส์ดิบ x ความไว X/Y ที่ตั้งไว้ตรงๆ
-    private void moveViewBit(float dx, float dy, float dtMs) {
+    private void moveViewBit(float dx, float dy, long sampleNs) {
         final int hz = viewInjectHz > 0 ? viewInjectHz : 250;
         final long intervalNs = 1_000_000_000L / hz;
         // แตกการขยับเป็นก้าวละ ~1ms (สูงสุด 32) ถ้าเว้นช่วงนานเกิน 3 รอบ นับเป็นก้าวเดียว
-        final long gapNs = (long) (dtMs * 1_000_000f);
+        final long gapNs = bitLastNs == 0 ? intervalNs : Math.max(0L, sampleNs - bitLastNs);
+        bitLastNs = sampleNs;
         final int steps = gapNs <= intervalNs * 3 + 1_000_000L
                 ? (int) Math.max(1L, Math.min(32L, (gapNs + 500_000L) / 1_000_000L)) : 1;
         final float stepX = dx / steps, stepY = dy / steps;
@@ -387,9 +389,8 @@ public class MouseController {
         float fy = 1f;
         final float ky = dampY;
         if (dy != 0f && ky > 0f) {
-            final long now = System.nanoTime();
-            final long since = bitYNs == 0 ? intervalNs : now - bitYNs;
-            bitYNs = now;
+            final long since = bitYNs == 0 ? intervalNs : sampleNs - bitYNs;
+            bitYNs = sampleNs;
             long t = intervalNs;
             if (since > 0 && since <= intervalNs * 3 + 1_000_000L) t = Math.max(since, intervalNs / 2);
             final float v = Math.abs(dy) * 1_000_000f / Math.max(1L, t) / 300f;
@@ -1311,7 +1312,12 @@ public class MouseController {
                     requestUnbufferedForEvent(e);
 
                     if (bitMode) {
-                        moveViewBit(sumDx, sumDy, dtMsFull);
+                        // คิดทีละตัวอย่างเมาส์ตามเวลาจริง ไม่รวมเป็นก้อนก่อน (ซอร์สรับทีละ event)
+                        for (int h = 0; h < e.getHistorySize(); h++) {
+                            moveViewBit(e.getHistoricalX(h), e.getHistoricalY(h),
+                                    e.getHistoricalEventTime(h) * 1_000_000L);
+                        }
+                        moveViewBit(e.getX(), e.getY(), e.getEventTime() * 1_000_000L);
                         scheduleViewInject();
                         break;
                     }
