@@ -185,7 +185,7 @@ public class TouchSimulator {
         return false;
     }
     private static boolean accessOk() {
-        if (!forceShizukuOnly && ShellServerClient.isConnected()) return true;
+        if (ShellServerClient.isConnected()) return true;
         ShellServerClient.ensureConnectedAsync();
         try {
             return shizukuEnabled && shizukuPermissionOk();
@@ -195,7 +195,7 @@ public class TouchSimulator {
     }
 
     private static boolean backendReady() {
-        return (!forceShizukuOnly && ShellServerClient.isConnected())
+        return ShellServerClient.isConnected()
                 || (iInputManager != null && injectInputEventMethod != null);
     }
 
@@ -277,7 +277,7 @@ public class TouchSimulator {
     private static void initBackendAsync() {
         if (backendReady()) return;
         ShellServerClient.ensureConnectedAsync();
-        if (!forceShizukuOnly && ShellServerClient.isConnected()) return;
+        if (ShellServerClient.isConnected()) return;
         if (!shizukuEnabled) return;
         if (!initRunning.compareAndSet(false, true)) return;
         Thread th = new Thread(() -> {
@@ -339,18 +339,9 @@ public class TouchSimulator {
     // [RapidTap] จำนวน event ที่ค้างรอส่ง RapidTap เรียกผ่าน reflection เพื่อข้ามรอบแตะตอนคิวล้น
     // (เดิมไม่มีเมธอดนี้ ตัวกันคิวล้นของ RapidTap เลยไม่เคยทำงาน แตะรัวแล้วกล้องหน่วง/ปล่อยปุ่มแล้วยังรัวต่อ)
     public static int pendingCount() {
-        final int local;
         synchronized (pendingEvents) {
-            local = pendingEvents.size();
+            return pendingEvents.size();
         }
-        // โหมด shell server: นับ event ที่ส่งไปแล้วแต่ server ยัง inject ไม่เสร็จด้วย
-        return forceShizukuOnly ? local : local + ShellServerClient.inFlight();
-    }
-
-    // server ยกนิ้วทั้งหมดให้เองเมื่อการเชื่อมต่อหลุด ฝั่งแอปจึงต้องล้างสถานะให้ตรงกัน
-    static void onServerDisconnected() {
-        if (forceShizukuOnly) return;
-        handleInjectFailure(false);
     }
 
     private static void clearPending() {
@@ -494,16 +485,7 @@ public class TouchSimulator {
             final boolean isCancel = action == MotionEvent.ACTION_CANCEL;
 
             if (!backendReady()) {
-                if (!isDown) {
-                    // ส่งไม่ได้ แต่ต้องลบนิ้วออกจากสถานะ ไม่งั้นนิ้วค้าง
-                    if (isUp) activePointers.remove(targetPointerId);
-                    else if (isCancel) activePointers.clear();
-                    else return;
-                    cacheValid = false;
-                    if (activePointers.isEmpty()) gestureDownTime = 0;
-                    notifyTouches();
-                    return;
-                }
+                if (!isDown) return;
                 initBackendAsync();
             }
             if (!backendReady()) {
@@ -714,7 +696,6 @@ public class TouchSimulator {
     }
 
     public static void releaseAllKeys() {
-        RapidTap.stopAll(); // หยุดรัวก่อน ไม่งั้นลูปจะแตะต่อ
         releaseTouch();
     }
 }
