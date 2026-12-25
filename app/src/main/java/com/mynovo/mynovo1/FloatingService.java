@@ -3669,7 +3669,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // WindowManager stacks windows in the order they were added. The permanent windows (menu, system settings,
     // cloud...) are added once at startup, so every mapping button added later ends up on top of them.
     // Whenever the set of open windows changes (or a button is added) we re-add the open ones, back to front.
-    private int lastRaiseSig = -1;
+    private int lastRaiseMask = 0, lastRaiseCount = 0;
     private boolean raisePosted = false;
 
     private boolean winOpen(View v) {
@@ -3683,10 +3683,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 restSetView, crosshairSetView, cursorSetView, gifChooseView, buttonSettingsView, recView, ratioPageView, logPanelView };
         int sig = 0, bit = 1;
         for (View v : order) { if (winOpen(v)) sig |= bit; bit <<= 1; }
-        if (sig == 0) { lastRaiseSig = -1; return; }
-        sig = sig * 31 + mappingButtons.size();
-        if (sig == lastRaiseSig) return;
-        lastRaiseSig = sig;
+        // [LAG FIX] raise only when a window was newly opened or a button was added (removing never covers a window)
+        final int count = mappingButtons.size();
+        final boolean need = sig != 0 && ((sig & ~lastRaiseMask) != 0 || count > lastRaiseCount);
+        lastRaiseMask = sig;
+        lastRaiseCount = count;
+        if (!need) return;
         if (raisePosted) return;
         raisePosted = true;
         handler.post(() -> {

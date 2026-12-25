@@ -87,13 +87,13 @@ public class RealFpsMonitor {
         // [LAG FIX] ให้เกมได้ CPU ก่อนตัววัด
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
         while (running) {
-            long sleepMs = 1000;
+            long sleepMs = 3000; // [LAG FIX]
             try {
                 // 1) วิธีแม่นสุด: SurfaceFlinger layer latency
                 FpsResult r = trySurfaceFlingerLatency();
                 if (r == null) {
                     r = tryTimeStats();
-                    sleepMs = 2000; // timestats หนักกว่า จึงอ่านห่างขึ้น
+                    sleepMs = 5000; // timestats หนักกว่า จึงอ่านห่างขึ้น
                 }
                 why = whyLat + "|" + whyTs;
                 if (r != null) {

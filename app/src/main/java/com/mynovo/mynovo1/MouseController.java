@@ -1196,8 +1196,6 @@ public class MouseController {
         if (lag > lagMax) lagMax = lag;
         if (lagShownAt == 0) lagShownAt = now;
         if (now - lagShownAt >= 5000) {
-            android.widget.Toast.makeText(context, "เมาส์ช้า เฉลี่ย " + (lagSum / lagCount)
-                    + " ms / สูงสุด " + lagMax + " ms", android.widget.Toast.LENGTH_SHORT).show();
             android.util.Log.i("MouseLag", "avg=" + (lagSum / lagCount) + "ms max=" + lagMax + "ms");
             lagSum = lagMax = lagCount = 0;
             lagShownAt = now;
