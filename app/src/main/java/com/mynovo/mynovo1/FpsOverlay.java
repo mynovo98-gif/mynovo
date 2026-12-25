@@ -4,26 +4,26 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.WindowManager;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 public class FpsOverlay {
 
     private final Context ctx;
     private final WindowManager wm;
-    private TextView tv;
+    private LinearLayout box;
+    private TextView title; // คำว่า FPS (ชิดซ้าย)
+    private TextView tv;    // ตัวเลข (ชิดขวา)
     private WindowManager.LayoutParams lp;
     private boolean showing = false;
-    private boolean useImage = false;
 
-    // ขนาดกล่องตอนใช้รูป (dp) ประมาณ 3.5:1
-    private static final int IMG_W = 76;
-    private static final int IMG_H = 22;
-    private static final int IMG_NUMBER_LEFT = 35; // ตัวเลขเริ่มหลังคำว่า FPS
+    // ขนาดกล่องที่ 100% (dp)
+    private static final int BOX_W = 84;
+    private static final int BOX_H = 22;
 
     // ===== [FAKE FPS] ตัวเลขจำลอง ไม่ใช่ค่าที่วัดได้จริง (0 = ปิด) =====
     private static final int[] FAKE_VALUES = {0, 60, 90, 120, 144};
@@ -33,19 +33,10 @@ public class FpsOverlay {
         @Override public void run() {
             int target = getFake();
             if (tv == null || target == 0) return;
-            tv.setText(label(String.valueOf(Math.max(1, target - random.nextInt(3))))); // แกว่งเล็กน้อย
+            tv.setText(String.valueOf(Math.max(1, target - random.nextInt(3)))); // แกว่งเล็กน้อย
             fakeHandler.postDelayed(this, 700);
         }
     };
-
-    private CharSequence label(String value) {
-        if (useImage) return value;
-        android.text.SpannableString s = new android.text.SpannableString(value + "\nFPS");
-        // ขยายเฉพาะตัวเลข คำว่า FPS ขนาดเท่าเดิม
-        s.setSpan(new android.text.style.RelativeSizeSpan(1.3f), 0, value.length(),
-                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        return s;
-    }
 
     public int getFake() {
         return ctx.getSharedPreferences("MynovoCore", Context.MODE_PRIVATE).getInt("fake_fps", 0);
@@ -58,7 +49,7 @@ public class FpsOverlay {
         int v = Math.max(0, Math.min(FAKE_MAX, value));
         ctx.getSharedPreferences("MynovoCore", Context.MODE_PRIVATE).edit().putInt("fake_fps", v).apply();
         fakeHandler.removeCallbacks(fakeTick);
-        if (tv != null && v == 0) tv.setText(label("--"));
+        if (tv != null && v == 0) tv.setText("--");
         fakeTick.run();
     }
 
@@ -84,19 +75,16 @@ public class FpsOverlay {
         ctx.getSharedPreferences("MynovoCore", Context.MODE_PRIVATE).edit().putInt("fps_size", v).apply();
         if (tv == null || lp == null || !showing) return;
         applySize();
-        try { wm.updateViewLayout(tv, lp); } catch (Exception ignored) {}
+        try { wm.updateViewLayout(box, lp); } catch (Exception ignored) {}
     }
 
     private void applySize() {
         float k = getSize() / 100f;
-        lp.width = dp((useImage ? IMG_W : 44) * k);
-        lp.height = dp((useImage ? IMG_H : 44) * k);
-        if (useImage) {
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14 * k);
-            tv.setPadding(dp(IMG_NUMBER_LEFT * k), 0, dp(4 * k), 0);
-        } else {
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13 * k);
-        }
+        lp.width = dp(BOX_W * k);
+        lp.height = dp(BOX_H * k);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12 * k);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12 * k);
+        box.setPadding(dp(5 * k), 0, dp(5 * k), 0);
     }
 
     public FpsOverlay(Context ctx, WindowManager wm) {
@@ -112,39 +100,35 @@ public class FpsOverlay {
         return Math.round(v * ctx.getResources().getDisplayMetrics().density);
     }
 
+    private TextView makeText(String text, int gravity) {
+        TextView t = new TextView(ctx);
+        t.setText(text);
+        t.setTextColor(Color.WHITE);
+        t.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        t.setLetterSpacing(0.2f);
+        t.setIncludeFontPadding(false);
+        t.setSingleLine(true);
+        t.setGravity(gravity | Gravity.CENTER_VERTICAL);
+        return t;
+    }
+
     public void show() {
         if (showing || wm == null) return;
         try {
-            int imageId = ctx.getResources().getIdentifier("fps_bg", "drawable", ctx.getPackageName());
-            useImage = imageId != 0;
-
-            tv = new TextView(ctx);
-            tv.setText(label("--"));
-            tv.setTextColor(Color.WHITE);
-            tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-            tv.setIncludeFontPadding(false);
-
-            if (useImage) {
-                tv.setBackgroundResource(imageId);
-                tv.setGravity(Gravity.CENTER);
-                tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14); // ใหญ่กว่าคำว่า FPS ในรูปเล็กน้อย
-                tv.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
-                tv.setTextScaleX(1.3f); // ตัวกว้างแบบเดียวกับตัวหนังสือ
-                tv.setTextColor(0xFFFFFFFF); // สีตัวเลข
-                tv.setPadding(dp(IMG_NUMBER_LEFT), 0, dp(4), 0);
-            } else {
-                tv.setGravity(Gravity.CENTER);
-                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-                tv.setPadding(0, 0, 0, 0);
-                GradientDrawable bg = new GradientDrawable();
-                bg.setColor(0xF2050507);
-                bg.setStroke(dp(1), 0x99FFFFFF);
-                tv.setBackground(bg);
-            }
+            // กล่องดำทึบ มุมเหลี่ยม วาดด้วยโค้ด ไม่ใช้รูป
+            box = new LinearLayout(ctx);
+            box.setOrientation(LinearLayout.HORIZONTAL);
+            box.setBackgroundColor(Color.BLACK);
+            title = makeText("FPS", Gravity.START);
+            tv = makeText("--", Gravity.END);
+            box.addView(title, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT));
+            box.addView(tv, new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
 
             lp = new WindowManager.LayoutParams(
-                    dp(useImage ? IMG_W : 44),
-                    dp(useImage ? IMG_H : 44),
+                    dp(BOX_W),
+                    dp(BOX_H),
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                             ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                             : WindowManager.LayoutParams.TYPE_PHONE,
@@ -170,12 +154,14 @@ public class FpsOverlay {
             }
 
             applySize(); // [FPS SIZE]
-            wm.addView(tv, lp);
+            wm.addView(box, lp);
             showing = true;
             fakeHandler.removeCallbacks(fakeTick);
             fakeTick.run();
         } catch (Exception e) {
             showing = false;
+            box = null;
+            title = null;
             tv = null;
         }
     }
@@ -183,8 +169,10 @@ public class FpsOverlay {
     public void hide() {
         fakeHandler.removeCallbacks(fakeTick);
         try {
-            if (tv != null && tv.getParent() != null && wm != null) wm.removeView(tv);
+            if (box != null && box.getParent() != null && wm != null) wm.removeView(box);
         } catch (Exception ignored) {}
+        box = null;
+        title = null;
         tv = null;
         showing = false;
     }
@@ -196,9 +184,9 @@ public class FpsOverlay {
     // เรียกจากเธรดหลักเท่านั้น
     public void updateValue(int fps, String source) {
         if (tv == null || getFake() != 0) return; // โหมดจำลองไม่ให้ค่าจริงมาเขียนทับ
-        CharSequence text = label("surface".equals(source) && fps >= 0 ? String.valueOf(fps) : "--");
+        String text = "surface".equals(source) && fps >= 0 ? String.valueOf(fps) : "--";
         // เปลี่ยนข้อความเฉพาะตอนค่าเปลี่ยน
-        if (!text.toString().contentEquals(tv.getText())) tv.setText(text);
+        if (!text.contentEquals(tv.getText())) tv.setText(text);
         // [LAG FIX] ไม่เขียน log ทุกรอบ
     }
 }

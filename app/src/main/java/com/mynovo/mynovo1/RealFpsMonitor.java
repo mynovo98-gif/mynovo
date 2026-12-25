@@ -1,425 +1,192 @@
 package com.mynovo.mynovo1;
 
-import android.os.Handler;
-import android.os.SystemClock;
-import android.util.Log;
+import android.content.Context;
+import android.graphics.Color;
+import android.graphics.PixelFormat;
+import android.graphics.Typeface;
+import android.os.Build;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.WindowManager;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
+public class FpsOverlay {
 
-import rikka.shizuku.Shizuku;
+    private final Context ctx;
+    private final WindowManager wm;
+    private LinearLayout box;
+    private TextView title; // คำว่า FPS (ชิดซ้าย)
+    private TextView tv;    // ตัวเลข (ชิดขวา)
+    private WindowManager.LayoutParams lp;
+    private boolean showing = false;
 
-public class RealFpsMonitor {
+    // ขนาดกล่องที่ 100% (dp)
+    private static final int BOX_W = 84;
+    private static final int BOX_H = 22;
 
-    public interface Listener {
-        // source: "surface" = แม่นสุด (เฟรมจริงของแอปเป้าหมาย)
-        //         "gfxinfo" = รองลงมา (ตัวนับสะสมของแอป ไม่ค่อยตรงกับเกม)
-        //         "none"    = วัดไม่ได้ (fps = -1)
-        void onFps(int fps, String source);
-    }
-
-    private static final String TAG = "RealFpsMonitor";
-    private static final long WINDOW_NS = 500_000_000L;     // หน้าต่างคำนวณ 0.5 วิ (ตัวเลขตอบสนองไวขึ้น)
-    private static final long STALE_NS = 1_500_000_000L;    // เฟรมล่าสุดเก่ากว่านี้ = เกมไม่ได้วาด
-    private static final int MAX_CANDIDATES = 8;
-
-    private final String pkg;
-    private final Handler uiHandler;
-    private final Listener listener;
-    private java.lang.reflect.Method shizukuNewProcess = null;
-
-    private volatile boolean running = false;
-    private Thread thread;
-
-    // --- สำหรับวิธี SurfaceFlinger latency ---
-    private String cachedLayerName = null;
-    private long lastLayerLookup = 0;
-
-    // --- debug ---
-    private String lastShellError = null;
-    private String lastLogMsg = null;
-    // [DEBUG] สาเหตุที่วัดจากเฟรมจริงไม่ได้ (โชว์บน overlay ชั่วคราว) แยกตามวิธี
-    private volatile String why = "";      // ข้อความรวม = whyLat|whyTs
-    private volatile String whyLat = "";   // สาเหตุของวิธี --latency
-    private volatile String whyTs = "";    // สาเหตุของวิธี --timestats
-    private int lastListLines = 0;
-
-    // --- สำหรับวิธี SurfaceFlinger timestats (ใช้เมื่อ --latency ไม่มีข้อมูลเฟรม) ---
-    private boolean tsEnabled = false;
-    private java.util.Map<String, Long> tsPrev = new java.util.HashMap<>();
-    private long tsPrevNanos = 0;
-    private long latencyDisabledUntil = 0;   // --latency ใช้ไม่ได้ -> พักไว้ ไม่ต้องลองถี่ ๆ (กันเครื่องหน่วง)
-
-    public RealFpsMonitor(String pkg, Handler uiHandler, Listener listener) {
-        this.pkg = pkg;
-        this.uiHandler = uiHandler;
-        this.listener = listener;
-    }
-
-    public void start() {
-        if (running) return;
-        running = true;
-        cachedLayerName = null;
-        lastLayerLookup = 0;
-        tsEnabled = false;
-        tsPrev = new java.util.HashMap<>();
-        tsPrevNanos = 0;
-        latencyDisabledUntil = 0;
-        whyLat = "";
-        whyTs = "";
-        why = "";
-        thread = new Thread(this::loop, "RealFpsMonitor");
-        thread.setDaemon(true);
-        thread.start();
-    }
-
-    public void stop() {
-        running = false;
-        if (thread != null) thread.interrupt();
-        thread = null;
-    }
-
-    private void loop() {
-        // [LAG FIX] ให้เกมได้ CPU ก่อนตัววัด
-        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
-        while (running) {
-            long sleepMs = 1000;
-            try {
-                // 1) วิธีแม่นสุด: SurfaceFlinger layer latency
-                FpsResult r = trySurfaceFlingerLatency();
-                if (r == null) {
-                    r = tryTimeStats();
-                    sleepMs = 2000; // timestats หนักกว่า จึงอ่านห่างขึ้น
-                }
-                why = whyLat + "|" + whyTs;
-                if (r != null) {
-                    postFps(r.fps, "surface");
-                } else {
-                    logOnce("none: pkg=" + pkg + " layer=" + cachedLayerName
-                            + " shellError=" + lastShellError + " why=" + why);
-                    postFps(-1, "none:" + why);
-                }
-                Thread.sleep(sleepMs);
-            } catch (InterruptedException e) {
-                break;
-            } catch (Exception e) {
-                try { Thread.sleep(1000); } catch (InterruptedException ignored) { break; }
-            }
+    // ===== [FAKE FPS] ตัวเลขจำลอง ไม่ใช่ค่าที่วัดได้จริง (0 = ปิด) =====
+    private static final int[] FAKE_VALUES = {0, 60, 90, 120, 144};
+    private final android.os.Handler fakeHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final java.util.Random random = new java.util.Random();
+    private final Runnable fakeTick = new Runnable() {
+        @Override public void run() {
+            int target = getFake();
+            if (tv == null || target == 0) return;
+            tv.setText(String.valueOf(Math.max(1, target - random.nextInt(3)))); // แกว่งเล็กน้อย
+            fakeHandler.postDelayed(this, 700);
         }
-        // ปิด timestats ตอนเลิกวัด ไม่ให้ระบบเก็บสถิติค้างไว้
-        if (tsEnabled) {
-            Thread.interrupted();
-            runShell("dumpsys SurfaceFlinger --timestats -disable -clear");
-            tsEnabled = false;
+    };
+
+    public int getFake() {
+        return ctx.getSharedPreferences("MynovoCore", Context.MODE_PRIVATE).getInt("fake_fps", 0);
+    }
+
+    public static final int FAKE_MAX = 360;
+
+    /** ตั้งค่า FPS จำลองเอง (0 = ปิด) */
+    public void setFake(int value) {
+        int v = Math.max(0, Math.min(FAKE_MAX, value));
+        ctx.getSharedPreferences("MynovoCore", Context.MODE_PRIVATE).edit().putInt("fake_fps", v).apply();
+        fakeHandler.removeCallbacks(fakeTick);
+        if (tv != null && v == 0) tv.setText("--");
+        fakeTick.run();
+    }
+
+    /** กดแต่ละครั้งวนไป: ปิด -> 60 -> 90 -> 120 -> 144 -> ปิด */
+    public void nextFake() {
+        int cur = getFake(), next = 0;
+        for (int i = 0; i < FAKE_VALUES.length; i++) {
+            if (FAKE_VALUES[i] == cur) next = FAKE_VALUES[(i + 1) % FAKE_VALUES.length];
         }
+        setFake(next);
     }
 
-    // เพดาน FPS ที่ให้แสดง (เช่น 60/90/120) ค่าที่วัดได้จริงต่ำกว่านี้ก็แสดงตามจริง
-    private volatile int maxFps = 120;
+    // ===== [FPS SIZE] ขนาดกล่อง FPS เป็นเปอร์เซ็นต์ =====
+    public static final int SIZE_MIN = 50;
+    public static final int SIZE_MAX = 300;
 
-    public void setMaxFps(int max) {
-        maxFps = Math.max(1, Math.min(240, max));
+    public int getSize() {
+        return ctx.getSharedPreferences("MynovoCore", Context.MODE_PRIVATE).getInt("fps_size", 100);
     }
 
-    private void postFps(int fps, String source) {
-        if (fps > maxFps) fps = maxFps;
-        final int shown = fps;
-        if (uiHandler != null && listener != null) {
-            uiHandler.post(() -> listener.onFps(shown, source));
-        }
+    public void setSize(int percent) {
+        int v = Math.max(SIZE_MIN, Math.min(SIZE_MAX, percent));
+        ctx.getSharedPreferences("MynovoCore", Context.MODE_PRIVATE).edit().putInt("fps_size", v).apply();
+        if (tv == null || lp == null || !showing) return;
+        applySize();
+        try { wm.updateViewLayout(box, lp); } catch (Exception ignored) {}
     }
 
-    private void logOnce(String msg) {
-        if (msg.equals(lastLogMsg)) return;
-        lastLogMsg = msg;
-        Log.w(TAG, msg);
+    private void applySize() {
+        float k = getSize() / 100f;
+        lp.width = dp(BOX_W * k);
+        lp.height = dp(BOX_H * k);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12 * k);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12 * k);
+        box.setPadding(dp(5 * k), 0, dp(5 * k), 0);
     }
 
-    private static class FpsResult { int fps; }
+    public FpsOverlay(Context ctx, WindowManager wm) {
+        this.ctx = ctx;
+        this.wm = wm;
+    }
 
-    // ===== วิธีที่ 1: SurfaceFlinger --latency (แม่นสุด) =====
-    private FpsResult trySurfaceFlingerLatency() {
+    public boolean isShowing() {
+        return showing;
+    }
+
+    private int dp(float v) {
+        return Math.round(v * ctx.getResources().getDisplayMetrics().density);
+    }
+
+    private TextView makeText(String text, int gravity) {
+        TextView t = new TextView(ctx);
+        t.setText(text);
+        t.setTextColor(Color.WHITE);
+        t.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        t.setLetterSpacing(0.2f);
+        t.setIncludeFontPadding(false);
+        t.setSingleLine(true);
+        t.setGravity(gravity | Gravity.CENTER_VERTICAL);
+        return t;
+    }
+
+    public void show() {
+        if (showing || wm == null) return;
         try {
-            if (pkg == null || pkg.isEmpty()) {
-                whyLat = "pkg-empty";
-                logOnce("pkg is empty");
-                return null;
+            // กล่องดำทึบ มุมเหลี่ยม วาดด้วยโค้ด ไม่ใช้รูป
+            box = new LinearLayout(ctx);
+            box.setOrientation(LinearLayout.HORIZONTAL);
+            box.setBackgroundColor(Color.BLACK);
+            title = makeText("FPS", Gravity.START);
+            tv = makeText("--", Gravity.END);
+            box.addView(title, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT));
+            box.addView(tv, new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+
+            lp = new WindowManager.LayoutParams(
+                    dp(BOX_W),
+                    dp(BOX_H),
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                            ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                            : WindowManager.LayoutParams.TYPE_PHONE,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    PixelFormat.TRANSLUCENT);
+            // ชิดมุมซ้ายล่างของจอเลย
+            lp.gravity = Gravity.BOTTOM | Gravity.START;
+            lp.x = 0;
+            lp.y = 0;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                lp.layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+            }
+            // ไม่ให้ระบบหักพื้นที่แถบสถานะ/แถบปุ่มออก (Android 11+)
+            if (Build.VERSION.SDK_INT >= 30) {
+                try {
+                    lp.setFitInsetsTypes(0);
+                    lp.setFitInsetsSides(0);
+                } catch (Throwable ignored) {}
             }
 
-            long uptime = SystemClock.uptimeMillis();
-            if (uptime < latencyDisabledUntil) return null;
-            if (cachedLayerName == null || uptime - lastLayerLookup > 60000) {
-                String picked = pickBestLayer();
-                lastLayerLookup = uptime;
-                if (picked != null && !picked.equals(cachedLayerName)) {
-                    Log.d(TAG, "using layer: " + picked);
-                }
-                cachedLayerName = picked;
-            }
-            if (cachedLayerName == null) return null;
-
-            List<Long> ts = readLatency(cachedLayerName);
-            if (ts == null || ts.isEmpty()) {
-                // layer นี้ไม่มีข้อมูลเฟรม (หายไป/เป็น layer ผิดตัว) -> หาใหม่รอบหน้า
-                whyLat = "empty-ts";
-                cachedLayerName = null;
-                lastLayerLookup = 0;
-                return null;
-            }
-
-            whyLat = "ok";
-            FpsResult r = computeFps(ts);
-            if (r.fps == 0) {
-                // เกมไม่ได้วาด หรือ layer นี้ไม่ใช่ตัวหลัก -> หาใหม่ในอีกราว 3 วิ (ไม่สแกนถี่ทุกรอบ)
-                lastLayerLookup = Math.min(lastLayerLookup, uptime - 57000);
-            }
-            return r;
-        } catch (Throwable t) {
-            Log.w(TAG, "surface method failed: " + t);
-            return null;
+            applySize(); // [FPS SIZE]
+            wm.addView(box, lp);
+            showing = true;
+            fakeHandler.removeCallbacks(fakeTick);
+            fakeTick.run();
+        } catch (Exception e) {
+            showing = false;
+            box = null;
+            title = null;
+            tv = null;
         }
     }
 
-    // คำนวณ fps จาก timestamp ของเฟรมที่ present จริงในช่วง 1 วิล่าสุด (ไม่ต้องจำสถานะรอบก่อน)
-    private FpsResult computeFps(List<Long> ts) {
-        Collections.sort(ts);
-        long now = System.nanoTime();
-        long last = ts.get(ts.size() - 1);
-        FpsResult r = new FpsResult();
-
-        long age = now - last;
-        // ถ้านาฬิกาไม่ตรงกัน (age ติดลบ/ใหญ่ผิดปกติ) จะข้ามการเช็กเฟรมค้าง
-        if (age > STALE_NS && age < 3_600_000_000_000L) {
-            r.fps = 0;
-            return r;
-        }
-
-        long windowStart = last - WINDOW_NS;
-        int n = 0;
-        long first = last;
-        for (long t : ts) {
-            if (t > windowStart) {
-                if (n == 0) first = t;
-                n++;
-            }
-        }
-        if (n < 2) {
-            r.fps = n;
-            return r;
-        }
-        long span = last - first;
-        if (span <= 0) {
-            r.fps = n;
-            return r;
-        }
-        int fps = (int) Math.round((n - 1) * 1_000_000_000.0 / span);
-        r.fps = Math.min(fps, 240);
-        return r;
-    }
-
-    // ดึง layer ทั้งหมดของแอป แล้วเลือกตัวที่มีเฟรมใหม่ถี่ที่สุด (= layer ที่เกมวาดจริง)
-    private String pickBestLayer() {
-        List<String> candidates = listCandidateLayers();
-        if (candidates.isEmpty()) {
-            if (lastShellError == null) whyLat = "no-layer:" + lastListLines;
-            logOnce("no SurfaceFlinger layer contains pkg=" + pkg);
-            return null;
-        }
-
-        long now = System.nanoTime();
-        String best = null;
-        int bestCount = -1;
-        long bestLatest = -1;
-
-        for (String c : candidates) {
-            List<Long> ts = readLatency(c);
-            if (ts == null || ts.isEmpty()) continue;
-            long latest = Collections.max(ts);
-            int count = 0;
-            for (long t : ts) {
-                if (t > latest - WINDOW_NS && now - latest < STALE_NS * 2) count++;
-            }
-            if (count > bestCount || (count == bestCount && latest > bestLatest)) {
-                best = c;
-                bestCount = count;
-                bestLatest = latest;
-            }
-        }
-        if (best == null) {
-            whyLat = "no-data:" + candidates.size();
-            latencyDisabledUntil = SystemClock.uptimeMillis() + 30000;
-            logOnce("found " + candidates.size() + " layers but none has frame data, first="
-                    + candidates.get(0));
-            // [DEBUG] เก็บข้อมูลดิบของ layer แรกไว้ดูใน logcat
-            String raw = runShell("dumpsys SurfaceFlinger --latency '"
-                    + candidates.get(0).replace("'", "'\\''") + "' | head -5");
-            Log.w(TAG, "latency raw=[" + raw + "] first=" + candidates.get(0));
-        }
-        return best;
-    }
-
-    private List<String> listCandidateLayers() {
-        List<String> surfaceViews = new ArrayList<>();
-        List<String> others = new ArrayList<>();
-        String out = runShell("dumpsys SurfaceFlinger --list");
-        if (out == null) {
-            String e = String.valueOf(lastShellError);
-            whyLat = "sh-fail:" + (e.length() > 30 ? e.substring(0, 30) : e);
-            return surfaceViews;
-        }
-        lastListLines = out.split("\n").length;
-
-        for (String line : out.split("\n")) {
-            String t = line.trim();
-            if (t.isEmpty() || !t.contains(pkg)) continue;
-            if (isIgnoredLayer(t)) continue;
-            if (t.contains("SurfaceView")) surfaceViews.add(t);
-            else others.add(t);
-        }
-        surfaceViews.addAll(others);
-        if (surfaceViews.size() > MAX_CANDIDATES) {
-            return new ArrayList<>(surfaceViews.subList(0, MAX_CANDIDATES));
-        }
-        return surfaceViews;
-    }
-
-    // อ่าน timestamp (actualPresentTime) ของเฟรมใน layer นั้น คืน null ถ้าสั่งคำสั่งไม่ได้
-    private List<Long> readLatency(String layer) {
-        String out = runShell("dumpsys SurfaceFlinger --latency '"
-                + layer.replace("'", "'\\''") + "'");
-        if (out == null) return null;
-
-        String[] lines = out.split("\n");
-        List<Long> res = new ArrayList<>();
-        // บรรทัดแรกคือ refresh period ข้าม
-        for (int i = 1; i < lines.length; i++) {
-            String[] parts = lines[i].trim().split("\\s+");
-            if (parts.length < 2) continue;
-            long t = parseValidTs(parts[1]);                 // actualPresentTime
-            if (t < 0 && parts.length >= 3) t = parseValidTs(parts[2]); // frameReadyTime
-            if (t > 0) res.add(t);
-        }
-        return res;
-    }
-
-    private static long parseValidTs(String s) {
+    public void hide() {
+        fakeHandler.removeCallbacks(fakeTick);
         try {
-            long v = Long.parseLong(s);
-            if (v <= 0 || v == Long.MAX_VALUE) return -1;
-            return v;
-        } catch (NumberFormatException e) {
-            return -1;
-        }
+            if (box != null && box.getParent() != null && wm != null) wm.removeView(box);
+        } catch (Exception ignored) {}
+        box = null;
+        title = null;
+        tv = null;
+        showing = false;
     }
 
-    // ===== วิธีที่ 1.5: SurfaceFlinger --timestats (นับเฟรมสะสมต่อ layer) =====
-    // ใช้ได้บน Android รุ่นใหม่ที่ --latency ไม่คืนข้อมูล: อ่าน totalFrames ของ layer เกมซ้ำ ๆ แล้วหาส่วนต่าง/เวลา
-    private FpsResult tryTimeStats() {
-        try {
-            if (pkg == null || pkg.isEmpty()) { whyTs = "pkg-empty"; return null; }
-
-            if (!tsEnabled) {
-                String en = runShell("dumpsys SurfaceFlinger --timestats -enable");
-                if (en == null) { whyTs = "ts-sh"; return null; }
-                runShell("dumpsys SurfaceFlinger --timestats -clear");   // ล้างสถิติเก่า ไม่ให้ layer เก่ากินโควตา
-                tsEnabled = true;
-            }
-
-            String out = runShell("dumpsys SurfaceFlinger --timestats -dump -maxlayers 256"
-                    + " | grep -E 'layerName|totalFrames'");
-            long now = System.nanoTime();
-            if (out == null) { whyTs = "ts-sh"; return null; }
-
-            java.util.Map<String, Long> cur = new java.util.HashMap<>();
-            int all = 0;
-            String name = null;
-            for (String line : out.split("\n")) {
-                String t = line.trim();
-                int eq = t.indexOf('=');
-                if (eq < 0) continue;
-                if (t.startsWith("layerName")) {
-                    name = t.substring(eq + 1).trim();
-                    all++;
-                } else if (t.startsWith("totalFrames") && name != null) {
-                    try {
-                        long v = Long.parseLong(t.substring(eq + 1).trim());
-                        if (name.contains(pkg) && !isIgnoredLayer(name)) cur.put(name, v);
-                    } catch (NumberFormatException ignored) {}
-                    name = null;
-                }
-            }
-
-            // [DEBUG] ดูใน logcat ว่า timestats เห็น layer ของเกมไหม
-            // [LAG FIX] ไม่เขียน log ทุกรอบ
-
-            FpsResult r = null;
-            if (cur.isEmpty()) {
-                whyTs = (all == 0) ? "ts-empty" : "ts-nolayer:" + all;
-            } else if (tsPrevNanos == 0) {
-                whyTs = "ts-base";
-            } else {
-                double sec = (now - tsPrevNanos) / 1_000_000_000.0;
-                long bestDelta = -1;
-                for (java.util.Map.Entry<String, Long> e : cur.entrySet()) {
-                    Long p = tsPrev.get(e.getKey());
-                    if (p == null) continue;
-                    long d = e.getValue() - p;
-                    if (d < 0) continue;          // ตัวนับถูกรีเซ็ต
-                    if (d > bestDelta) bestDelta = d;
-                }
-                if (bestDelta >= 0 && sec > 0.2) {
-                    r = new FpsResult();
-                    r.fps = (int) Math.min(240, Math.round(bestDelta / sec));
-                    whyTs = "ok";
-                } else {
-                    whyTs = "ts-base";
-                }
-            }
-            tsPrev = cur;
-            tsPrevNanos = now;
-            return r;
-        } catch (Throwable t) {
-            whyTs = "ts-err";
-            Log.w(TAG, "timestats failed: " + t);
-            return null;
-        }
+    public void toggle() {
+        if (showing) hide(); else show();
     }
 
-    private static boolean isIgnoredLayer(String t) {
-        return t.startsWith("Bounds for") || t.startsWith("Background for")
-                || t.contains("InputMethod") || t.contains("NavigationBar")
-                || t.contains("StatusBar") || t.contains("Toast")
-                || t.startsWith("Task=");
-    }
-
-    private String runShell(String cmd) {
-        try {
-            if (!Shizuku.pingBinder()) {
-                lastShellError = "shizuku not running";
-                return null;
-            }
-            if (shizukuNewProcess == null) {
-                shizukuNewProcess = Shizuku.class.getDeclaredMethod(
-                        "newProcess", String[].class, String[].class, String.class);
-                shizukuNewProcess.setAccessible(true);
-            }
-            Process p = (Process) shizukuNewProcess.invoke(null, new Object[]{
-                    new String[]{"sh", "-c", cmd + " 2>/dev/null"}, null, null});
-            java.io.BufferedReader r = new java.io.BufferedReader(
-                    new java.io.InputStreamReader(p.getInputStream()));
-            StringBuilder sb = new StringBuilder();
-            String l;
-            while ((l = r.readLine()) != null) sb.append(l).append('\n');
-            try { r.close(); } catch (Exception ignored) {}
-            try { p.waitFor(); } catch (Exception ignored) {}
-            try { p.destroy(); } catch (Exception ignored) {}
-            lastShellError = null;
-            return sb.toString();
-        } catch (Throwable t) {
-            Throwable c = t.getCause() != null ? t.getCause() : t;
-            lastShellError = c.toString();
-            return null;
-        }
+    // เรียกจากเธรดหลักเท่านั้น
+    public void updateValue(int fps, String source) {
+        if (tv == null || getFake() != 0) return; // โหมดจำลองไม่ให้ค่าจริงมาเขียนทับ
+        String text = "surface".equals(source) && fps >= 0 ? String.valueOf(fps) : "--";
+        // เปลี่ยนข้อความเฉพาะตอนค่าเปลี่ยน
+        if (!text.contentEquals(tv.getText())) tv.setText(text);
+        // [LAG FIX] ไม่เขียน log ทุกรอบ
     }
 }
