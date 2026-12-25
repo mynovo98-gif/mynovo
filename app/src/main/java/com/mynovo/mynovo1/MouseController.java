@@ -1185,7 +1185,27 @@ public class MouseController {
         TouchSimulator.simulateMoveF(mouseMoveToken, 2, (float) viewX, (float) viewY);
     }
 
+    // [วัดความหน่วง - ชั่วคราว] เวลาจาก event เมาส์เกิด จนถึงเธรดหลักเริ่มประมวลผล
+    private long lagSum = 0, lagMax = 0, lagCount = 0, lagShownAt = 0;
+
+    private void measureLag(MotionEvent e) {
+        long now = android.os.SystemClock.uptimeMillis();
+        long lag = Math.max(0L, now - e.getEventTime());
+        lagSum += lag;
+        lagCount++;
+        if (lag > lagMax) lagMax = lag;
+        if (lagShownAt == 0) lagShownAt = now;
+        if (now - lagShownAt >= 5000) {
+            android.widget.Toast.makeText(context, "เมาส์ช้า เฉลี่ย " + (lagSum / lagCount)
+                    + " ms / สูงสุด " + lagMax + " ms", android.widget.Toast.LENGTH_SHORT).show();
+            android.util.Log.i("MouseLag", "avg=" + (lagSum / lagCount) + "ms max=" + lagMax + "ms");
+            lagSum = lagMax = lagCount = 0;
+            lagShownAt = now;
+        }
+    }
+
     private void handlePointerEvent(MotionEvent e) {
+        if (isMouseMode && e.getActionMasked() == MotionEvent.ACTION_MOVE) measureLag(e);
         // ตรวจปุ่มขวาจากการเปลี่ยนของ buttonState ในทุก event
         boolean secNow = (e.getButtonState() & MotionEvent.BUTTON_SECONDARY) != 0;
         if (secNow && !prevSecondary && !rightDown) {
