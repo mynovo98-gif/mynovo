@@ -8791,7 +8791,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     // ===== [VIP] Check the VIP status and unlock/lock the MouseController features =====
-    // Reads vip/{uid}.expiresAt from Firestore (server only). Not VIP / not signed in -> locked.
+    // Reads vip/{uid}.lifetime / expiresAt from Firestore (server only). Not VIP / not signed in -> locked.
     private long vipExpiresAt = 0;
     private int vipTickCount = 0;
     private final Runnable vipTick = new Runnable() {
@@ -8824,6 +8824,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     .addOnCompleteListener(task -> {
                         if (destroyed) return;
                         if (!task.isSuccessful() || task.getResult() == null) return; // offline: keep the current state
+                        // [LIFETIME] same rule as the VIP page in MainActivity: lifetime first, then expiresAt
+                        if (Boolean.TRUE.equals(task.getResult().get("lifetime"))) {
+                            applyVip(true, Long.MAX_VALUE);
+                            return;
+                        }
                         com.google.firebase.Timestamp ts = task.getResult().getTimestamp("expiresAt");
                         long exp = ts != null ? ts.toDate().getTime() : 0;
                         applyVip(exp > System.currentTimeMillis(), exp);
