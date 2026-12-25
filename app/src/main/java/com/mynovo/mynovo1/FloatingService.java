@@ -4611,7 +4611,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (destroyed || windowManager == null) return;
         try {
             SharedPreferences pet = getSharedPreferences("MynovoCore", MODE_PRIVATE);
-            if (!vipOk() || !isTargetInForeground || !pet.getBoolean("pet_on", true)) { // [VIP] removeUrume(); return; }
+            if (!vipOk() || !isTargetInForeground || !pet.getBoolean("pet_on", true)) { removeUrume(); return; } // [VIP]
             if (urume == null) urume = pet.getInt("pet_style", 0) == 0
                     ? new StandardOverlay(ui()) : new UrumeOverlay(ui());
             urume.attach(windowManager, overlayType(), ui().getResources().getDisplayMetrics().density);
