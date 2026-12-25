@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.util.Log;
@@ -26,14 +27,17 @@ public class BongoOverlay extends UrumeOverlay {
     private final ArrayList<Integer> scans = new ArrayList<>();
     private final Rect src = new Rect(), dst = new Rect();
     private Bitmap image;
+    // ไหล่สองจุด (ตรึงไว้) และปลายมือฝั่งเมาส์ (ขยับได้)
+    private static final float[] ARM = {195, 95, 220, 178, 112, 232};
+    private final float[] armTo = ARM.clone();
+    private final Matrix armMatrix = new Matrix();
 
     public BongoOverlay(Context c) {
         super(c);
         try (InputStream in = c.getAssets().open("bongo.json")) {
             BitmapFactory.Options o = new BitmapFactory.Options();
             o.inScaled = false;
-            image = BitmapFactory.decodeResource(c.getResources(),
-                    c.getResources().getIdentifier("bongo", "drawable", c.getPackageName()), o);
+            image = BitmapFactory.decodeResource(c.getResources(), R.drawable.bongo, o);
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buf = new byte[4096];
             for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
@@ -72,7 +76,13 @@ public class BongoOverlay extends UrumeOverlay {
         // มือฝั่งเมาส์
         boolean click = held.contains(MOUSE) || held.contains(60002) || held.contains(60003);
         int ox = Math.round(mouseX * 0.3f), oy = Math.round(mouseY * 0.3f);
-        part(c, MOUSE_PAW, ox, click ? oy + 4 : oy);
+        armTo[4] = ARM[4] + ox;
+        armTo[5] = ARM[5] + oy + (click ? 4 : 0);
+        armMatrix.setPolyToPoly(ARM, 0, armTo, 0, 3);
+        c.save();
+        c.concat(armMatrix); // ยืด/เอียงแขน โดยไหล่ไม่หลุด
+        part(c, MOUSE_PAW, 0, 0);
+        c.restore();
         if (click || held.contains(60006) || held.contains(60007)) part(c, CLICK, ox, oy);
 
         // ปุ่มสว่างทุกปุ่มที่กดค้าง แขนชี้ปุ่มล่าสุด
