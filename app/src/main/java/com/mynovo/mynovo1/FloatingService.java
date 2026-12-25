@@ -1518,6 +1518,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // Extra mouse buttons: 60003 = middle, 60004 = side back, 60005 = side forward
     @Override
     public void onMouseExtraButton(int code, boolean down) {
+        if (urume != null) urume.onButton(code, down); // [URUME]
         markActivity(); // [REST]
         if (restView != null) { hideRestScreen(); return; }
         dispatchMouseKey(code, down);
@@ -1527,6 +1528,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // The wheel has no "release" event, so it is handled as a quick press + release.
     @Override
     public void onMouseScroll(float amount) {
+        if (urume != null) urume.flash(60006); // [URUME]
         markActivity(); // [REST]
         if (restView != null) { hideRestScreen(); return; }
         if (destroyed || amount == 0f) return;
@@ -1608,6 +1610,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     @Override
     public void onRightClick() {
+        if (urume != null) urume.flash(60002); // [URUME]
         markActivity(); // [REST]
         if (restView != null) { hideRestScreen(); return; }
         if (destroyed) return;
@@ -4606,12 +4609,47 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private void refreshUrume() {
         if (destroyed || windowManager == null) return;
         try {
-            if (!isTargetInForeground) { removeUrume(); return; }
-            if (urume == null) urume = new UrumeOverlay(ui());
+            SharedPreferences pet = getSharedPreferences("MynovoCore", MODE_PRIVATE);
+            if (!isTargetInForeground || !pet.getBoolean("pet_on", true)) { removeUrume(); return; }
+            if (urume == null) urume = pet.getInt("pet_style", 0) == 0
+                    ? new StandardOverlay(ui()) : new UrumeOverlay(ui());
             urume.attach(windowManager, overlayType(), ui().getResources().getDisplayMetrics().density);
         } catch (Throwable t) {
             Log.e("URUME", "show failed", t);
         }
+    }
+
+    // [URUME] หน้าตั้งค่า: เปิด/ปิด และเลือกแบบ
+    private void addPetSettings(LinearLayout layout) {
+        final SharedPreferences pet = getSharedPreferences("MynovoCore", MODE_PRIVATE);
+        final Button toggle = createSubMenuOption("", "#2E3447", null);
+        final Button std = createSubMenuOption("Standar", "#2E3447", null);
+        final Button umaru = createSubMenuOption("Umaru", "#2E3447", null);
+        final Runnable show = () -> {
+            boolean on = pet.getBoolean("pet_on", true);
+            int style = pet.getInt("pet_style", 0);
+            toggle.setText(on ? "แสดงคีย์บอร์ด/เมาส์: เปิด" : "แสดงคีย์บอร์ด/เมาส์: ปิด");
+            styleModeButton(toggle, on);
+            styleModeButton(std, style == 0);
+            styleModeButton(umaru, style == 1);
+        };
+        final Runnable reload = () -> { removeUrume(); refreshUrume(); bringCursorToFront(); show.run(); };
+        toggle.setOnClickListener(v -> {
+            pet.edit().putBoolean("pet_on", !pet.getBoolean("pet_on", true)).apply();
+            reload.run();
+        });
+        std.setOnClickListener(v -> { pet.edit().putInt("pet_style", 0).apply(); reload.run(); });
+        umaru.setOnClickListener(v -> { pet.edit().putInt("pet_style", 1).apply(); reload.run(); });
+
+        layout.addView(createCompactLabel("Input Overlay"));
+        LinearLayout first = cloudRow();
+        first.addView(toggle);
+        layout.addView(first);
+        LinearLayout row = cloudRow();
+        row.addView(std);
+        row.addView(umaru);
+        layout.addView(row);
+        show.run();
     }
 
     private void removeUrume() {
@@ -7127,6 +7165,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 langRow.addView(lb);
             }
             layout.addView(langRow);
+
+            addPetSettings(layout); // [URUME]
 
             layout.addView(createCompactLabel(Lang.tr("Menu icon opacity")));
             SeekBar alphaSeekBar = new SeekBar(ui());

@@ -14,15 +14,15 @@ import java.util.LinkedHashSet;
 public class UrumeOverlay extends View {
     // พิกัดทั้งหมดอยู่บนผืนภาพขนาด 612x355
     private static final float W = 612, H = 355;
-    private static final int MOUSE = -1;
+    protected static final int MOUSE = -1;
 
     private final Bitmap sheet;
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     private final Matrix matrix = new Matrix();
-    private final LinkedHashSet<Integer> held = new LinkedHashSet<>(); // scan code ที่กดค้าง
+    protected final LinkedHashSet<Integer> held = new LinkedHashSet<>(); // scan code ที่กดค้าง
     private final SparseArray<PointF> keys = new SparseArray<>();
     private WindowManager wm;
-    private float mouseX, mouseY; // ระยะมือเมาส์จากกลางแผ่นรอง
+    protected float mouseX, mouseY; // ระยะมือเมาส์จากกลางแผ่นรอง
     private final Runnable recenter = () -> { mouseX = 0; mouseY = 0; invalidate(); };
 
     public UrumeOverlay(Context c) {
@@ -67,7 +67,7 @@ public class UrumeOverlay extends View {
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
-        lp.gravity = Gravity.BOTTOM | Gravity.START; // ปรับตำแหน่งตรงนี้
+        lp.gravity = Gravity.BOTTOM | Gravity.END; // ปรับตำแหน่งตรงนี้
         if (Build.VERSION.SDK_INT >= 31) lp.alpha = 0.79f; // ไม่ให้บังการแตะ
         target.addView(this, lp);
         wm = target;
@@ -97,6 +97,17 @@ public class UrumeOverlay extends View {
         removeCallbacks(recenter);
         postDelayed(recenter, 600); // หยุดขยับแล้วมือกลับกลาง
         postInvalidateOnAnimation();
+    }
+
+    // ปุ่มเมาส์อื่นๆ (60002 ขวา, 60003 กลาง, 60004/60005 ข้าง)
+    public void onButton(int code, boolean down) {
+        if (down ? held.add(code) : held.remove(code)) invalidate();
+    }
+
+    // ปุ่มที่ไม่มีจังหวะปล่อย: สว่างแวบเดียว
+    public void flash(int code) {
+        onButton(code, true);
+        postDelayed(() -> onButton(code, false), 120);
     }
 
     @Override
