@@ -359,13 +359,13 @@ public class MouseController {
         return (Float.isNaN(f) || Float.isInfinite(f)) ? 1f : f;
     }
 
-    // ===== ความหนืด (ความหน่วง) X / Y ยกสูตรจาก VDMapper: 0 = ปิด, สูงสุด 300 =====
-    private volatile float dampX = 100f;
-    private volatile float dampY = 100f;
+    // ===== ความหนืด (ความหน่วง) X / Y ยกสูตรจาก VDMapper: 0 = ปิด (บิต 2), สูงสุด 20 (บิต 16500) =====
+    private volatile float dampX = 20f;
+    private volatile float dampY = 20f;
 
     public void setViewDamping(float x, float y) {
-        dampX = Math.max(0f, Math.min(300f, x));
-        dampY = Math.max(0f, Math.min(300f, y));
+        dampX = Math.max(0f, Math.min(20f, x));
+        dampY = Math.max(0f, Math.min(20f, y));
     }
 
     // ความไว X/Y ของระบบบิตโดยเฉพาะ (sensitivityX / sensitivityY ในซอร์ส) ไม่ใช้ร่วมกับระบบคงที่

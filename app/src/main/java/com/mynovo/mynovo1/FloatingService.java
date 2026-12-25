@@ -247,8 +247,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // [0]=flick mode (1=bit) [1]=lockMaxV [2..4]=bit params [5]=ty
     // X axis straight line: [6]=on/off [7]=max angle (deg) [8]=strength (0-1)
     // Y axis straight line: [9]=on/off [10]=max angle (deg) [11]=strength (0-1)
-    // bit mode damping: [12]=X [13]=Y (0-300, 0 = off), bit mode sensitivity: [14]=X [15]=Y
-    private static final float[] FLICK_DEFAULTS = {1f, 0.8f, 0.8f, 0f, 4f, 9f, 0f, 10f, 0.8f, 0f, 10f, 0.8f, 100f, 100f, 1f, 1f};
+    // bit mode damping: [12]=X [13]=Y (0-20, shown to the user as bit 2-16500), bit mode sensitivity: [14]=X [15]=Y
+    private static final float[] FLICK_DEFAULTS = {1f, 0.8f, 0.8f, 0f, 4f, 9f, 0f, 10f, 0.8f, 0f, 10f, 0.8f, 20f, 20f, 1f, 1f};
 
     private float[] flickCfg(View c) {
         float[] f = buttonFlickMap.get(c);
@@ -6326,10 +6326,28 @@ public class FloatingService extends Service implements MouseController.MouseEve
         final LinearLayout bitGroup = new LinearLayout(ui());
         bitGroup.setOrientation(LinearLayout.VERTICAL);
 
-        addNumberRow(bitGroup, "ความหน่วง X", 0f, 300f, cfg[12], 5f,
-                v -> { if (!vipOk()) return; cfg[12] = v; applyViewSettingsFromButton(); });
-        addNumberRow(bitGroup, "ความหน่วง Y", 0f, 300f, cfg[13], 5f,
-                v -> { if (!vipOk()) return; cfg[13] = v; applyViewSettingsFromButton(); });
+        // สองตัวเลือกเท่านั้น: บิต 2 = ค่าในโค้ด 0, บิต 16500 = ค่าในโค้ด 20 (ใช้ทั้ง X และ Y)
+        LinearLayout bitRow = new LinearLayout(ui());
+        bitRow.setOrientation(LinearLayout.HORIZONTAL);
+        bitRow.setGravity(Gravity.CENTER);
+        final Button btnBit2 = createSubMenuOption("บิต 2", "#2E3447", null);
+        final Button btnBit16500 = createSubMenuOption("บิต 16500", "#2E3447", null);
+        bitRow.addView(btnBit2);
+        bitRow.addView(btnBit16500);
+        bitGroup.addView(bitRow);
+        final Runnable showBit = () -> {
+            styleModeButton(btnBit2, cfg[12] < 10f);
+            styleModeButton(btnBit16500, cfg[12] >= 10f);
+        };
+        btnBit2.setOnClickListener(v -> {
+            if (!vipOk()) return;
+            cfg[12] = 0f; cfg[13] = 0f; showBit.run(); applyViewSettingsFromButton(); savePresetToCloud();
+        });
+        btnBit16500.setOnClickListener(v -> {
+            if (!vipOk()) return;
+            cfg[12] = 20f; cfg[13] = 20f; showBit.run(); applyViewSettingsFromButton(); savePresetToCloud();
+        });
+        showBit.run();
         layout.addView(bitGroup);
 
         final Runnable refresh = () -> {
@@ -8691,8 +8709,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     obj.put("yl", fc.length > 9 ? (int) fc[9] : (fc.length > 6 ? (int) fc[6] : 0));
                     obj.put("ya", (double) (fc.length > 10 ? fc[10] : (fc.length > 7 ? fc[7] : 10.0)));
                     obj.put("ys", (double) (fc.length > 11 ? fc[11] : (fc.length > 8 ? fc[8] : 0.8)));
-                    obj.put("dx", (double) (fc.length > 12 ? fc[12] : 100.0));
-                    obj.put("dy", (double) (fc.length > 13 ? fc[13] : 100.0));
+                    obj.put("dx", (double) (fc.length > 12 ? fc[12] : 20.0));
+                    obj.put("dy", (double) (fc.length > 13 ? fc[13] : 20.0));
                     obj.put("bx", (double) (fc.length > 14 ? fc[14] : 1.0));
                     obj.put("by", (double) (fc.length > 15 ? fc[15] : 1.0));
                 }
@@ -8784,8 +8802,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                                         (float) obj.optDouble("yl", sl0),
                                         (float) obj.optDouble("ya", sa0),
                                         (float) obj.optDouble("ys", ss0),
-                                        (float) obj.optDouble("dx", 100.0),
-                                        (float) obj.optDouble("dy", 100.0),
+                                        (float) obj.optDouble("dx", 20.0),
+                                        (float) obj.optDouble("dy", 20.0),
                                         (float) obj.optDouble("bx", 1.0),
                                         (float) obj.optDouble("by", 1.0)});
                             }
