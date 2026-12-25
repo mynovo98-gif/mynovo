@@ -996,6 +996,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         try { removeViewSafely(iconSettingsView); } catch (Throwable ignored) {}
         try { removeViewSafely(cloudView); } catch (Throwable ignored) {}
         removeCrosshair(); // [AIM]
+            removeUrume(); // [URUME]
         closeCrosshairSettings();
         closeCursorSettings();
         closeRatioPage();
@@ -1057,6 +1058,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             createIconSettingsWindow();
             createCloudWindow();
             refreshCrosshair(); // [AIM]
+            refreshUrume(); // [URUME]
 
             // [FIX] the create*() helpers swallow their own exceptions, so verify that the floating icon
             // really got attached. If not, fail loudly (logged) and let tryBuild() retry.
@@ -1240,6 +1242,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             removeViewSafely(iconSettingsView);
             removeViewSafely(cloudView);
             removeCrosshair(); // [AIM]
+            removeUrume(); // [URUME]
             closeCrosshairSettings();
             closeCursorSettings();
             closeRatioPage();
@@ -1277,6 +1280,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             createIconSettingsWindow();
             createCloudWindow();
             refreshCrosshair(); // [AIM]
+            refreshUrume(); // [URUME]
 
             mouseController = new MouseController(ui(), windowManager, maxScreenWidth, maxScreenHeight,
                     cursorSize, mouseSensitivity, this);
@@ -1367,12 +1371,21 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     @Override
+    public void onMouseMoved(float dx, float dy) {
+        if (urume != null) urume.onMouseMove(dx, dy); // [URUME]
+    }
+
+    @Override
     public boolean onMouseClickUI(float x, float y, int action) {
+        // [URUME] คลิกตอนเป็นเคอร์เซอร์ปกติ
+        if (urume != null && action == MotionEvent.ACTION_DOWN) urume.onMouse(true);
+        if (urume != null && action == MotionEvent.ACTION_UP) urume.onMouse(false);
         return dispatchTouchToUi(x, y, action);
     }
 
     @Override
     public void onMouseLockedLeftDown() {
+        if (urume != null) urume.onMouse(true); // [URUME]
         markActivity(); // [REST]
         if (restView != null) { hideRestScreen(); return; }
         if (destroyed || isEditModeActive() || !isTargetInForeground || !isMouseMode) return;
@@ -1481,6 +1494,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     @Override
     public void onMouseLockedLeftUp() {
+        if (urume != null) urume.onMouse(false); // [URUME]
         // [SCOPE->FIRE FIX] released while fire was still waiting: remember it, the waiting press sends a short tap
         if (pendingFireDown != null) { pendingFireReleased = true; return; }
         // [RECOIL] stop pulling, then put the virtual finger back where it was before the recoil
@@ -4585,6 +4599,25 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private ImageView crosshairView = null;
     private WindowManager crosshairWm = null;
     private View crosshairSetView = null;
+
+    // [URUME] ตัวการ์ตูนขยับตามปุ่ม
+    private UrumeOverlay urume;
+
+    private void refreshUrume() {
+        if (destroyed || windowManager == null) return;
+        try {
+            if (!isTargetInForeground) { removeUrume(); return; }
+            if (urume == null) urume = new UrumeOverlay(ui());
+            urume.attach(windowManager, overlayType(), ui().getResources().getDisplayMetrics().density);
+        } catch (Throwable t) {
+            Log.e("URUME", "show failed", t);
+        }
+    }
+
+    private void removeUrume() {
+        if (urume != null) urume.detach();
+        urume = null;
+    }
     private boolean aimOn = false;
     private int aimIndex = 1;
     private int aimSizeDp = 32;
@@ -5792,6 +5825,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     event.getDeviceId(), 1, event.getFlags(), event.getSource());
         }
 
+        // [URUME] ส่งทุกปุ่มให้ตัวการ์ตูน
+        if (urume != null) urume.onKey(event.getScanCode(), event.getAction() == KeyEvent.ACTION_DOWN);
+
         int keyCode = event.getKeyCode();
         if (keyCode == KeyEvent.KEYCODE_BACK) {
             // [RIGHT CLICK ASSIGN] with the system cursor shown, a right click can arrive as a BACK from the mouse
@@ -6330,10 +6366,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         LinearLayout bitRow = new LinearLayout(ui());
         bitRow.setOrientation(LinearLayout.HORIZONTAL);
         bitRow.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams bitRowParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        bitRowParams.setMargins(0, dpToPx(10), 0, 0); // เว้นจากแถว คงที่/บิต
-        bitRow.setLayoutParams(bitRowParams);
         final Button btnBit2 = createSubMenuOption("บิต 2", "#2E3447", null);
         final Button btnBit16500 = createSubMenuOption("บิต 16500", "#2E3447", null);
         bitRow.addView(btnBit2);
@@ -9046,6 +9078,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (floatingView == null) return;
 
         refreshCrosshair(); // [AIM] โชว์เฉพาะตอนอยู่ในเกม
+        refreshUrume(); // [URUME]
 
         if (nowForeground) {
             applyLogoHidden(logoHiddenByUser); // [KNOWN GAMES]
@@ -9382,6 +9415,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         try { removeEditXyPad(); } catch (Exception ignored) {}
         try { closeRecWindow(); } catch (Exception ignored) {}
         try { closeCrosshairSettings(); removeCrosshair(); } catch (Exception ignored) {} // [AIM]
+        removeUrume(); // [URUME]
         try { closeRatioPage(); } catch (Exception ignored) {}
 
         try {

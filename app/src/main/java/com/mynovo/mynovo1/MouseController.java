@@ -714,6 +714,8 @@ public class MouseController {
         void onMouseExtraButton(int code, boolean down);
         // [เพิ่ม] ลูกกลิ้งเมาส์เลื่อนขึ้น/ลง: amount > 0 = เลื่อนขึ้น (ล้อหมุนไปข้างหน้า), < 0 = เลื่อนลง
         void onMouseScroll(float amount);
+        // [URUME] ระยะที่เมาส์ขยับ
+        void onMouseMoved(float dx, float dy);
     }
 
     public MouseController(Context context, WindowManager windowManager, float maxWidth, float maxHeight, int cursorSize, float sensitivity, MouseEventListener listener) {
@@ -1239,6 +1241,8 @@ public class MouseController {
                     sumDx += e.getHistoricalX(h);
                     sumDy += e.getHistoricalY(h);
                 }
+
+                eventListener.onMouseMoved(sumDx, sumDy); // [URUME]
 
                 float speed = (float) Math.hypot(sumDx, sumDy);
                 // โหมดมุมมอง: ความเร็วคงที่ไม่มีความเร่ง / โหมดเคอร์เซอร์ปกติ: มีความเร่งเหมือนเดิม
