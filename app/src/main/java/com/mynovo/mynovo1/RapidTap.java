@@ -42,7 +42,8 @@ public class RapidTap {
         handler = new Handler(thread.getLooper());
     }
 
-    // เรียก TouchSimulator.pendingCount() ผ่าน reflection ถ้าไม่มีเมธอดจะคืน 0
+    // TouchSimulator.pendingCount() ในโปรเจกต์นี้ยังไม่มี -> เรียกผ่าน reflection
+    // ถ้ามีเมธอดนี้ จะทำงานเหมือนเดิม ถ้าไม่มี จะคืน 0 (ไม่ข้ามรอบแตะ) และ build ผ่าน
     private static java.lang.reflect.Method pendingMethod = null;
     private static boolean pendingLooked = false;
 
@@ -72,18 +73,8 @@ public class RapidTap {
     private volatile long pressMs = 25L;
 
     private volatile boolean running = false;
-    // เลขรอบ: เพิ่มทุกครั้งที่ start()/stop() รอบเก่าที่ค้างอยู่จะเลิกทำงานเอง (กันรัวซ้อนสองชุด)
-    private volatile int generation = 0;
-
-    // ปุ่มที่กำลังรัวอยู่ ใช้กับ stopAll()
-    private static final java.util.Set<RapidTap> ACTIVE = java.util.Collections.newSetFromMap(
-            new java.util.concurrent.ConcurrentHashMap<RapidTap, Boolean>());
-
-    // ตัวแปรกลุ่มนี้ใช้เฉพาะบนเธรด RapidTap
     private boolean isDown = false;
     private long token = 0;
-    private int downX, downY;
-    private long plannedDownAt = 0;
 
     public RapidTap(int pointerId) {
         this.pointerId = pointerId;
@@ -113,29 +104,24 @@ public class RapidTap {
         return running;
     }
 
-    public synchronized void toggle() {
+    public void toggle() {
         if (running) stop(); else start();
     }
 
-    public synchronized void start() {
+    public void start() {
         if (running) return;
         running = true;
-        ACTIVE.add(this);
-        final int gen = ++generation;
-        handler.post(() -> {
-            if (gen != generation) return;
-            releaseIfDown();
-            plannedDownAt = 0;
-            tapDown(gen);
-        });
+        plannedDownAt = 0;
+        handler.removeCallbacks(downRunnable);
+        handler.removeCallbacks(upRunnable);
+        handler.post(downRunnable);
     }
 
-    public synchronized void stop() {
+    public void stop() {
         running = false;
-        generation++;
-        ACTIVE.remove(this);
-        handler.removeCallbacksAndMessages(this);
-        // ปล่อยนิ้วที่ค้างอยู่ทันที (ทำบนเธรด RapidTap กันชนกับรอบแตะ)
+        handler.removeCallbacks(downRunnable);
+        handler.removeCallbacks(upRunnable);
+        // ปล่อยนิ้วที่ค้างอยู่ทันที (แทรกหน้าคิว ทำในเธรดเดียวกัน กันชนกับรอบแตะที่กำลังทำงาน)
         handler.postAtFrontOfQueue(this::releaseIfDown);
     }
 
@@ -143,48 +129,50 @@ public class RapidTap {
         stop();
     }
 
-    // หยุดทุกปุ่ม เรียกตอนปิด service
-    public static void stopAll() {
-        for (RapidTap t : ACTIVE) t.stop();
-    }
-
     private void releaseIfDown() {
         if (isDown) {
-            // ปล่อยที่พิกัดเดียวกับตอนกดลง
-            TouchSimulator.simulateUp(token, pointerId, downX, downY);
+            TouchSimulator.simulateUp(token, pointerId, Math.round(x), Math.round(y));
             isDown = false;
             token = 0;
         }
     }
 
-    private void tapDown(final int gen) {
-        if (gen != generation) return;
-        long start = SystemClock.uptimeMillis();
-        long interval = intervalMs;
+    private volatile long nextDownAt = 0;
+    // [สมูท] เวลาที่ "ตั้งใจ" แตะรอบถัดไป ใช้เป็นฐานคำนวณ กันเวลาคลาดสะสมทีละ ms จนความถี่จริงต่ำกว่าที่ตั้ง
+    private long plannedDownAt = 0;
 
-        // คิวส่ง event ค้างเยอะ -> ข้ามรอบนี้ ไม่ต่อคิวเพิ่ม
-        if (pendingCountSafe() > MAX_PENDING) {
-            long retry = Math.min(SKIP_RETRY_MS, Math.max(MIN_INTERVAL_MS, interval));
-            handler.postAtTime(() -> tapDown(gen), this, start + retry);
-            return;
+    private final Runnable downRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!running) return;
+            long start = SystemClock.uptimeMillis();
+            long interval = intervalMs;
+
+            // [แก้] คิวส่ง event ค้างเยอะ -> ข้ามรอบนี้ ไม่ต่อคิวเพิ่ม (กันกล้องหน่วงและกันรัวต่อหลังปล่อยปุ่ม)
+            if (pendingCountSafe() > MAX_PENDING) {
+                handler.postAtTime(downRunnable, start + Math.min(SKIP_RETRY_MS, Math.max(MIN_INTERVAL_MS, interval)));
+                return;
+            }
+
+            token = TouchSimulator.simulateDown(pointerId, Math.round(x), Math.round(y));
+            isDown = token != 0;
+
+            long press = Math.min(pressMs, Math.max(MIN_PRESS_MS, interval - 1L));
+            handler.postAtTime(upRunnable, start + press);
+            // [สมูท] คำนวณรอบถัดไปจากเวลาที่ "ตั้งใจ" ไม่ใช่เวลาที่ทำงานจริง (ถ้าช้าไปไม่เกิน 1 interval)
+            // จังหวะจึงไม่เพี้ยนสะสม แต่ต้องเว้นหลังปล่อยนิ้ว2ms (ยกเว้นตั้งช่วงสั้นมาก) ไม่ให้ขึ้น-ลงติดกันจนเกมรวมเป็นแตะเดียว
+            long base = (plannedDownAt != 0 && start - plannedDownAt < interval) ? plannedDownAt : start;
+            nextDownAt = Math.max(base + interval, start + press + Math.max(0L, Math.min(2L, interval - press)));
+            plannedDownAt = nextDownAt;
         }
+    };
 
-        downX = Math.round(x);
-        downY = Math.round(y);
-        token = TouchSimulator.simulateDown(pointerId, downX, downY);
-        isDown = token != 0;
-
-        long press = Math.min(pressMs, Math.max(MIN_PRESS_MS, interval - 1L));
-        // คำนวณจากเวลาที่ตั้งใจแตะ กันเวลาคลาดสะสม และเว้นหลังปล่อยนิ้วสูงสุด 2ms
-        long base = (plannedDownAt != 0 && start - plannedDownAt < interval) ? plannedDownAt : start;
-        final long next = Math.max(base + interval,
-                start + press + Math.max(0L, Math.min(2L, interval - press)));
-        plannedDownAt = next;
-
-        handler.postAtTime(() -> {
-            if (gen != generation) return;
+    private final Runnable upRunnable = new Runnable() {
+        @Override
+        public void run() {
             releaseIfDown();
-            handler.postAtTime(() -> tapDown(gen), this, next);
-        }, this, start + press);
-    }
+            if (!running) return;
+            handler.postAtTime(downRunnable, nextDownAt);
+        }
+    };
 }
