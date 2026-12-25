@@ -6304,9 +6304,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
         final LinearLayout bitGroup = new LinearLayout(ui());
         bitGroup.setOrientation(LinearLayout.VERTICAL);
 
-        addNumberRow(bitGroup, "ความหน่วง X", 0f, 300f, cfg[12],
+        addNumberRow(bitGroup, "ความหน่วง X", 0f, 300f, cfg[12], 5f,
                 v -> { if (!vipOk()) return; cfg[12] = v; applyViewSettingsFromButton(); });
-        addNumberRow(bitGroup, "ความหน่วง Y", 0f, 300f, cfg[13],
+        addNumberRow(bitGroup, "ความหน่วง Y", 0f, 300f, cfg[13], 5f,
                 v -> { if (!vipOk()) return; cfg[13] = v; applyViewSettingsFromButton(); });
         layout.addView(bitGroup);
 
