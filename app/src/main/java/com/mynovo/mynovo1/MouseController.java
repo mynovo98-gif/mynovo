@@ -441,7 +441,10 @@ public class MouseController {
     // 0 = ซิงค์กับเฟรมจอ (Choreographer) / มากกว่า 0 = จำกัดความถี่ตามที่ตั้ง (30 - 1000)
     private int viewInjectHz = DEFAULT_VIEW_HZ;
     private long lastInjectNs = 0;
-    private final android.os.Handler injectHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    // [LATENCY] async handler (API 28+): a timed send is not held back by the sync barrier of a pending screen draw
+    private final android.os.Handler injectHandler = Build.VERSION.SDK_INT >= 28
+            ? android.os.Handler.createAsync(android.os.Looper.getMainLooper())
+            : new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable injectRunnable = this::doViewInject;
 
     // ส่งต่อเฟรมจอ (ใช้เมื่อ viewInjectHz = 0)
@@ -957,6 +960,7 @@ public class MouseController {
             mouseLockView.setVisibility(View.GONE);
             if (cursorLayer != null) cursorLayer.setVisibility(View.GONE);
             mouseLockView.post(() -> {
+                if (!isPaused) return; // [STABILITY] resumed already: do not drop the new capture
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     mouseLockView.releasePointerCapture();
                 }
@@ -1727,6 +1731,9 @@ public class MouseController {
             pressing = false;
             eventListener.onMouseLockedLeftUp();
         }
+        // [STABILITY] do not keep the left button "held" after leaving (the next click was ignored)
+        pressing = false;
+        prevPrimary = false;
         if (mouseMoveToken != 0) {
             TouchSimulator.simulateUp(mouseMoveToken, 2, Math.round((float) viewX), Math.round((float) viewY));
             mouseMoveToken = 0;

@@ -386,8 +386,6 @@ public class TouchSimulator {
                     continue;
                 }
 
-                LagProbe.check("touch queue", ev.getEventTime(), viaServer ? "server" : "shizuku");
-                final long sendAt = android.os.SystemClock.uptimeMillis();
                 final int action = ev.getAction();
                 boolean accepted = true;
                 boolean threw = false;
@@ -408,7 +406,6 @@ public class TouchSimulator {
                 } finally {
                     ev.recycle();
                 }
-                LagProbe.check("touch send", sendAt, viaServer ? "server" : "shizuku");
 
                 if (LOG_INJECT_TIMING) {
                     final long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;

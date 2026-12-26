@@ -2055,6 +2055,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     // [new] primary method: dumpsys window displays identifies the display clearly with "mDisplayId=N" and mFocusedApp/mCurrentFocus per display
     private int queryDisplayViaWindow(String pkg) {
+        Process proc = null;
+        java.util.concurrent.ScheduledFuture<?> killer = null;
         try {
             if (pkg == null || pkg.isEmpty() || !Shizuku.pingBinder()) return -1;
             if (shizukuNewProcess == null) {
@@ -2062,10 +2064,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         "newProcess", String[].class, String[].class, String.class);
                 shizukuNewProcess.setAccessible(true);
             }
-            Process proc = (Process) shizukuNewProcess.invoke(null, new Object[]{
+            proc = (Process) shizukuNewProcess.invoke(null, new Object[]{
                     new String[]{"sh", "-c",
                             "dumpsys window displays | grep -E 'mDisplayId=|mFocusedApp=|mCurrentFocus='"},
                     null, null});
+            killer = killAfterTimeout(proc);
             java.util.regex.Pattern pat = java.util.regex.Pattern.compile("u\\d+\\s+([A-Za-z0-9_.]+)/");
             java.util.regex.Pattern dispPat = java.util.regex.Pattern.compile("mDisplayId=(\\d+)");
             int cur = -1;
@@ -2097,11 +2100,15 @@ public class FloatingService extends Service implements MouseController.MouseEve
             return -1;
         } catch (Throwable t) {
             return -1;
+        } finally {
+            closeShell(proc, killer);
         }
     }
 
     // Fallback method: dumpsys activity activities
     private int queryDisplayViaActivities(String pkg) {
+        Process proc = null;
+        java.util.concurrent.ScheduledFuture<?> killer = null;
         try {
             if (pkg == null || pkg.isEmpty() || !Shizuku.pingBinder()) return -1;
             if (shizukuNewProcess == null) {
@@ -2109,9 +2116,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         "newProcess", String[].class, String[].class, String.class);
                 shizukuNewProcess.setAccessible(true);
             }
-            Process proc = (Process) shizukuNewProcess.invoke(null, new Object[]{
+            proc = (Process) shizukuNewProcess.invoke(null, new Object[]{
                     new String[]{"sh", "-c", "dumpsys activity activities | grep -E 'Display #|ResumedActivity'"},
                     null, null});
+            killer = killAfterTimeout(proc);
             java.util.regex.Pattern pat = java.util.regex.Pattern.compile("u\\d+\\s+([A-Za-z0-9_.]+)/");
             java.util.regex.Pattern dispPat = java.util.regex.Pattern.compile("Display #(\\d+)");
             int curDisplay = -1;
@@ -2142,12 +2150,34 @@ public class FloatingService extends Service implements MouseController.MouseEve
             return -1;
         } catch (Throwable t) {
             return -1;
+        } finally {
+            closeShell(proc, killer);
         }
     }
 
     private volatile boolean probeActive = false;
 
+    // [STABILITY] a hung shell command must not block its thread forever, and every process must be released
+    private static final long SHELL_TIMEOUT_MS = 10000;
+    private static final java.util.concurrent.ScheduledExecutorService shellWatchdog =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
+
+    private static java.util.concurrent.ScheduledFuture<?> killAfterTimeout(final Process p) {
+        return shellWatchdog.schedule(() -> {
+            try { p.destroy(); } catch (Throwable ignored) {}
+        }, SHELL_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+
+    private static void closeShell(Process p, java.util.concurrent.ScheduledFuture<?> killer) {
+        if (killer != null) killer.cancel(false);
+        if (p != null) {
+            try { p.destroy(); } catch (Throwable ignored) {}
+        }
+    }
+
     private String runShizukuShell(String cmd) {
+        Process proc = null;
+        java.util.concurrent.ScheduledFuture<?> killer = null;
         try {
             if (!Shizuku.pingBinder()) return null;
             if (shizukuNewProcess == null) {
@@ -2155,18 +2185,21 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         "newProcess", String[].class, String[].class, String.class);
                 shizukuNewProcess.setAccessible(true);
             }
-            Process p = (Process) shizukuNewProcess.invoke(null, new Object[]{
+            proc = (Process) shizukuNewProcess.invoke(null, new Object[]{
                     new String[]{"sh", "-c", cmd + " 2>&1"}, null, null});
+            killer = killAfterTimeout(proc);
             java.io.BufferedReader r = new java.io.BufferedReader(
-                    new java.io.InputStreamReader(p.getInputStream()));
+                    new java.io.InputStreamReader(proc.getInputStream()));
             StringBuilder sb = new StringBuilder();
             String l;
             while ((l = r.readLine()) != null) sb.append(l).append('\n');
             try { r.close(); } catch (Exception ignored) {}
-            try { p.waitFor(); } catch (Exception ignored) {}
+            try { proc.waitFor(); } catch (Exception ignored) {}
             return sb.toString();
         } catch (Throwable t) {
             return null;
+        } finally {
+            closeShell(proc, killer);
         }
     }
 
@@ -2636,7 +2669,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             // (mapped buttons only use down/up anyway)
             if (value == 2) return;
             final long at = android.os.SystemClock.uptimeMillis(); // [PROBE]
-            handler.post(() -> { LagProbe.check("key->main", at, ""); onKbKey(scanCode, value); });
+            handler.post(() -> onKbKey(scanCode, value));
         }
         @Override public void onEscape() {
             handler.post(() -> onKbEscape());
@@ -5961,7 +5994,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     public boolean handleKey(KeyEvent event) {
         if (destroyed) return false;
-        LagProbe.check("key->handleKey", event.getEventTime(), ""); // [PROBE]
 
         // [REST] ปุ่มคีย์บอร์ดนับเป็นการใช้งาน และปลุกจอ
         markActivity();
@@ -9104,6 +9136,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
         handler.post(focusGuardRunnable);
     }
 
+    private long lastDisplayCheckAt = 0;
+
     private Runnable checkAppRunnable = new Runnable() {
         @Override
         public void run() {
@@ -9119,13 +9153,18 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         targetPackage.isEmpty() || targetPackage.equals(currentApp);
 
                 // [changed] check every time (previously only when gameDisplayId >= 0, which prevented moving back to the phone screen)
-                handler.post(() -> {
+                // [PERF] display lookup runs on the main thread: once per second is enough
+                long tick = android.os.SystemClock.uptimeMillis();
+                if (tick - lastDisplayCheckAt >= 1000) {
+                  lastDisplayCheckAt = tick;
+                  handler.post(() -> {
                     if (destroyed || targetDisplay == null || pendingDisplaySwitch != null) return;
                     android.view.Display want = findTargetDisplay();
                     if (want != null && want.getDisplayId() != targetDisplay.getDisplayId()) {
                         scheduleDisplayReevaluation();
                     }
-                });
+                  });
+                }
 
                 if (!targetPackage.isEmpty()) {
                     if (targetPackage.equals(currentApp)) {
@@ -9354,14 +9393,17 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private String getTopAppViaShizuku() {
+        Process proc = null;
+        java.util.concurrent.ScheduledFuture<?> killer = null;
         try {
             if (!Shizuku.pingBinder()) return null;
             if (shizukuNewProcess == null) {
                 shizukuNewProcess = Shizuku.class.getDeclaredMethod("newProcess", String[].class, String[].class, String.class);
                 shizukuNewProcess.setAccessible(true);
             }
-            Process proc = (Process) shizukuNewProcess.invoke(null, new Object[]{
+            proc = (Process) shizukuNewProcess.invoke(null, new Object[]{
                     new String[]{"sh", "-c", "dumpsys activity activities | grep -E 'Display #|ResumedActivity'"}, null, null});
+            killer = killAfterTimeout(proc);
             java.util.regex.Pattern pat = java.util.regex.Pattern.compile("u\\d+\\s+([A-Za-z0-9_.]+)/");
             java.util.regex.Pattern dispPat = java.util.regex.Pattern.compile("Display #(\\d+)");
             String top = null, fallback = null;
@@ -9417,6 +9459,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             return top != null ? top : fallback;
         } catch (Throwable t) {
             return null;
+        } finally {
+            closeShell(proc, killer);
         }
     }
 
@@ -9570,7 +9614,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         revealPending = false;
         try {
             if (monitorHandler != null) monitorHandler.removeCallbacksAndMessages(null);
-            if (overlayBuilt) monitorThread.quitSafely();
+            monitorThread.quitSafely();
         } catch (Exception ignored) {}
 
         try { closeWarningDialog(); } catch (Exception ignored) {}
