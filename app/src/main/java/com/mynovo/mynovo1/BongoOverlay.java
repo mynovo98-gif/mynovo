@@ -18,6 +18,10 @@ import java.util.ArrayList;
 /** แบบ Bongo Cat: ใช้ res/drawable-nodpi/bongo.png + assets/bongo.json */
 public class BongoOverlay extends UrumeOverlay {
     private static final float W = 612, H = 354;
+    // ปรับตำแหน่งเอฟเฟกต์คลิก: X บวก = ไปขวา, Y บวก = ลงล่าง
+    private static final int CLICK_DX = 10, CLICK_DY = -20;
+    // ความไวและระยะลากของมือเมาส์
+    private static final float SENS = 0.6f, MIN_X = -35, MAX_X = 25, MIN_Y = -25, MAX_Y = 22;
     // ลำดับรูปใน sprites: ฉาก, มือเมาส์, อุ้งเท้าพัก, หยดน้ำตอนคลิก แล้วตามด้วย {แขน, ปุ่มสว่าง} ของแต่ละปุ่ม
     private static final int BASE = 0, MOUSE_PAW = 1, IDLE_PAW = 2, CLICK = 3, FIRST_KEY = 4;
 
@@ -93,13 +97,13 @@ public class BongoOverlay extends UrumeOverlay {
         // มือฝั่งเมาส์
         boolean click = held.contains(MOUSE) || held.contains(60002) || held.contains(60003);
         // แกน Y กลับทิศ และจำกัดระยะไม่ให้มือหลุดแผ่นรองเมาส์
-        float ox = Math.max(-15, Math.min(8, mouseX * 0.3f));
-        float oy = Math.max(-14, Math.min(14, -mouseY * 0.3f)) + (click ? 4 : 0);
+        float ox = Math.max(MIN_X, Math.min(MAX_X, mouseX * SENS));
+        float oy = Math.max(MIN_Y, Math.min(MAX_Y, -mouseY * SENS)) + (click ? 4 : 0);
         drawPaw(c, ox, oy);
 
         // เอฟเฟกต์คลิกสีฟ้าขยับตามมือ ด้วยระยะเดียวกัน
         if (click || held.contains(60006) || held.contains(60007))
-            part(c, CLICK, Math.round(ox), Math.round(oy));
+            part(c, CLICK, Math.round(ox) + CLICK_DX, Math.round(oy) + CLICK_DY);
         // ปุ่มสว่างทุกปุ่มที่กดค้าง แขนชี้ปุ่มล่าสุด
         int last = -1;
         for (int scan : held) {
