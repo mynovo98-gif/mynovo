@@ -77,7 +77,7 @@ public class MouseController {
 
 
     // ความเร็วตอนนิ้วเสมือนอยู่นอกจอ (ระบบคงที่) 1.0 = ไม่ลด
-    private static final float CONST_OFFSCREEN_GAIN_X = 0.30f; // ความเร็วแกน X เมื่อนิ้วอยู่ห่างขอบจอ >= CONST_OFFSCREEN_BAND จอ (1.0 = ไม่หน่วง) ใช้ร่วมกับ xDistFactor()
+    private static final float CONST_OFFSCREEN_GAIN_X = 1.0f; // ความเร็วแกน X เมื่อนิ้วอยู่ห่างขอบจอ >= CONST_OFFSCREEN_BAND จอ (1.0 = ไม่หน่วง) ใช้ร่วมกับ xDistFactor()
     private static final float CONST_OFFSCREEN_GAIN_Y = 1.0f;
     private static final float CONST_OFFSCREEN_BAND = 1.0f;
 
@@ -91,6 +91,9 @@ public class MouseController {
     // เพดานระยะแกน X ของระบบคงที่ (กี่เท่าของความกว้างจอ) ตั้งสูงเพราะไม่วางนิ้วใหม่
     private static final float CONST_X_LIMIT_SCREENS = 1000f;
     private static final boolean PANDA_X_COMP = false;
+    // true = แกน Y ใช้สูตรชดเชยตัวเดียวกับแกน X (X/Y เท่ากันทั้งในจอและนอกจอ)
+    // false = แกน Y ไม่ชดเชย เหมือน Panda Mouse ต้นฉบับ (ซอร์สต้นฉบับชดเชยเฉพาะแกน X)
+    private static final boolean PANDA_Y_COMP = false;
 
     // ช่วงปลอดภัยตอนวางนิ้วใหม่ (ใช้เฉพาะเส้นทางโซนแบบเดิม)
     private static final float DOWN_SAFE_X_MIN = 0.22f;
@@ -248,6 +251,14 @@ public class MouseController {
     private static final float X_DIST_COMP_LEFT = 0.50f;  // นิ้วอยู่ซ้ายของจุดที่วาง (มากกว่าขวา = ซ้ายช้ากว่า)
     // ตำแหน่ง X ที่วางนิ้วเสมือนล่าสุด (อัปเดตทุกครั้งที่ simulateDown ในโหมดมุมมอง)
     private double anchorX = 0.0;
+    private double anchorY = 0.0;
+
+    // สูตร Panda Mouse: ตัวคูณตามระยะจากจุดวางนิ้ว ใช้ความกว้างจอเป็นหน่วยทั้งสองแกน
+    // (ระยะพิกเซลเท่ากัน = ตัวคูณเท่ากัน)
+    private float pandaDistFactor(double distPx) {
+        final float d = (float) Math.abs(distPx) / Math.max(1f, maxScreenWidth);
+        return 0.98f / (6f * d * d + 1f) + 0.02f;
+    }
 
     // [ใหม่] เลือกรูปทรงเส้นโค้งชดเชยแกน X (ตัวคูณ = 1.0 ที่จุดวางนิ้วเสมอ ทุกแบบ):
     //   0 = แบบเดิม            1 / (1 + k*d)                       (เชิงเส้นในตัวหาร, d = หน่วยจอ)
@@ -572,6 +583,7 @@ public class MouseController {
         viewY = ny;
         mouseMoveToken = TouchSimulator.simulateDown(2, Math.round((float) viewX), Math.round((float) viewY));
         anchorX = viewX;
+        anchorY = viewY;
     }
 
     private void sendViewMoveClamped() {
@@ -831,6 +843,7 @@ public class MouseController {
             viewX = sx;
             viewY = sy;
             anchorX = sx;
+            anchorY = sy;
         }
 
         viewX += dx;
@@ -1294,6 +1307,7 @@ public class MouseController {
                         viewY = Math.max(maxScreenHeight * DOWN_SAFE_Y_MIN, Math.min(maxScreenHeight * DOWN_SAFE_Y_MAX, viewY));
                         mouseMoveToken = TouchSimulator.simulateDown(2, Math.round((float) viewX), Math.round((float) viewY));
                         anchorX = viewX;
+                        anchorY = viewY;
                     }
 
                     // คำนวณ dt เสมอ เพื่อใช้ตรวจจับ "ช่วงเงียบ" ของระบบคงที่ด้วย
@@ -1342,12 +1356,11 @@ public class MouseController {
                         // ===== โซนความเร็วคงที่ =====
                         // สูตรแบบ Panda: ขยับเมาส์ x ความไว x 2^(-5 x 0.25) ทั้งแกน X และ Y
                         float mvX = dx * gain * (viewSensX / VIEW_SPEED_SCALE_X) * CONST_PANDA_BASE;
-                        // ชดเชยแกน X แบบ Panda (โหมด Free Fire): d = ระยะจากจุดวางนิ้ว เทียบความกว้างจอ
-                        if (PANDA_X_COMP) {
-                            final float d = (float) Math.abs(viewX - anchorX) / Math.max(1f, maxScreenWidth);
-                            mvX *= 0.98f / (6f * d * d + 1f) + 0.02f;
-                        }
-                        viewY += dy * gain * ((dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE;
+                        float mvY = dy * gain * ((dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE;
+                        // ชดเชยแบบ Panda ทั้งสองแกนด้วยสูตรเดียวกัน
+                        if (PANDA_X_COMP) mvX *= pandaDistFactor(viewX - anchorX);
+                        if (PANDA_Y_COMP) mvY *= pandaDistFactor(viewY - anchorY);
+                        viewY += mvY;
                         if (VIEW_Y_FREE_IN_ZONE) {
                             final double yLim = maxScreenHeight * VIEW_Y_LIMIT_SCREENS;
                             if (viewY < -yLim) viewY = -yLim;
@@ -1704,6 +1717,7 @@ public class MouseController {
 
                 mouseMoveToken = TouchSimulator.simulateDown(2, Math.round((float) viewX), Math.round((float) viewY));
                 anchorX = viewX;
+                anchorY = viewY;
             }
 
             // แค่ซ่อนเคอร์เซอร์ ไม่ลบ view ทิ้ง
