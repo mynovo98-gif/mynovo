@@ -90,7 +90,7 @@ public class MouseController {
     // true = ลดความเร็วแกน X ตามระยะจากจุดวางนิ้ว (สูตร Panda) ควรเปิดคู่กับการวางนิ้วใหม่ตอนหยุด
     // เพดานระยะแกน X ของระบบคงที่ (กี่เท่าของความกว้างจอ) ตั้งสูงเพราะไม่วางนิ้วใหม่
     private static final float CONST_X_LIMIT_SCREENS = 1000f;
-    private static final boolean PANDA_X_COMP = true;
+    private static final boolean PANDA_X_COMP = false;
     // true = แกน Y ใช้สูตรชดเชยตัวเดียวกับแกน X (X/Y เท่ากันทั้งในจอและนอกจอ)
     // false = แกน Y ไม่ชดเชย เหมือน Panda Mouse ต้นฉบับ (ซอร์สต้นฉบับชดเชยเฉพาะแกน X)
     private static final boolean PANDA_Y_COMP = false;
@@ -1182,27 +1182,8 @@ public class MouseController {
             return;
         }
 
-        // ระบบคงที่ใช้จังหวะแบบ Panda / ระบบบิตใช้แบบเดิมด้านล่าง
-        if (!bitMode) {
-            if (!injectScheduled) pandaTick.run();
-            return;
-        }
-
-        long intervalNs = 1_000_000_000L / viewInjectHz;
-        long waitNs = lastInjectNs + intervalNs - System.nanoTime();
-
-        if (waitNs <= 0) {
-            if (injectScheduled) {
-                injectHandler.removeCallbacks(injectRunnable);
-                injectScheduled = false;
-            }
-            doViewInject();
-        } else if (!injectScheduled) {
-            // [แก้ข้อ 1] ปัดเวลารอ "ลง" เป็น ms (เดิมปัดขึ้น: 240Hz = 4.17ms กลายเป็น 5ms ~ 200Hz)
-            // ไม่คลาดสะสม เพราะ doViewInject เดินตามตาราง lastInjectNs + interval อยู่แล้ว (ส่งเร็วกว่าตารางไม่เกิน 1ms)
-            injectScheduled = true;
-            injectHandler.postDelayed(injectRunnable, Math.max(1L, waitNs / 1_000_000L));
-        }
+        // ระบบคงที่และระบบบิตใช้จังหวะส่งตำแหน่งเดียวกัน (แบบ Panda)
+        if (!injectScheduled) pandaTick.run();
     }
 
     private void doViewInject() {
