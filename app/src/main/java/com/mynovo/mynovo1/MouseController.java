@@ -83,7 +83,7 @@ public class MouseController {
 
     // ค่าแกน X/Y ของระบบคงที่ ยกจาก Panda Mouse: ตัวคูณ = 2^(ค่า x 0.25), ค่าเริ่มต้นของ Panda = -5 (~0.42)
     // ในแอปเรา ช่อง X/Y = 1.0 เท่ากับค่าเริ่มต้นของ Panda (ใช้เฉพาะระบบคงที่)
-    private static final float CONST_PANDA_BASE = (float) Math.pow(2.0, -5.0 * 0.25);
+    private static final float CONST_PANDA_BASE = (float) Math.pow(2.0, -8.0 * 0.25);
 
     // ตัวคูณความเร็วแกน X ทั้งหมดของระบบคงที่
     private static final float CONST_X_SPEED_SCALE = 0.52f;
