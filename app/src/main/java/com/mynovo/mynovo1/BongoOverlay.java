@@ -19,7 +19,7 @@ import java.util.ArrayList;
 public class BongoOverlay extends UrumeOverlay {
     private static final float W = 612, H = 354;
     // ปรับตำแหน่งเอฟเฟกต์คลิก: X บวก = ไปขวา, Y บวก = ลงล่าง
-    private static final int CLICK_DX = 0, CLICK_DY = 0;
+    private static final int CLICK_DX = 10, CLICK_DY = -20;
     // ความไวและระยะลากของมือเมาส์
     private static final float SENS = 0.6f, MIN_X = -35, MAX_X = 25, MIN_Y = -25, MAX_Y = 22;
     // ลำดับรูปใน sprites: ฉาก, มือเมาส์, อุ้งเท้าพัก, หยดน้ำตอนคลิก แล้วตามด้วย {แขน, ปุ่มสว่าง} ของแต่ละปุ่ม
@@ -103,7 +103,15 @@ public class BongoOverlay extends UrumeOverlay {
 
         // เอฟเฟกต์คลิกสีฟ้าขยับตามมือ ด้วยระยะเดียวกัน
         if (click || held.contains(60006) || held.contains(60007))
-            part(c, CLICK, Math.round(ox) + CLICK_DX, Math.round(oy) + CLICK_DY);
+        {
+            // กลับด้านเอฟเฟกต์ซ้าย<->ขวา รอบจุดกึ่งกลางของตัวมันเอง
+            int[] s = parts.get(CLICK);
+            int cx = Math.round(ox) + CLICK_DX, cy = Math.round(oy) + CLICK_DY;
+            c.save();
+            c.scale(-1f, 1f, s[4] + cx + s[2] / 2f, 0f);
+            part(c, CLICK, cx, cy);
+            c.restore();
+        }
         // ปุ่มสว่างทุกปุ่มที่กดค้าง แขนชี้ปุ่มล่าสุด
         int last = -1;
         for (int scan : held) {
