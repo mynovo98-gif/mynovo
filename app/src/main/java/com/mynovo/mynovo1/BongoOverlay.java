@@ -18,12 +18,12 @@ import java.util.ArrayList;
 /** แบบ Bongo Cat: ใช้ res/drawable-nodpi/bongo.png + assets/bongo.json */
 public class BongoOverlay extends UrumeOverlay {
     private static final float W = 612, H = 354;
-    // ปรับตำแหน่งเอฟเฟกต์คลิก: X บวก = ไปขวา, Y บวก = ลงล่าง
-    private static final int CLICK_DX = 10, CLICK_DY = -20;
+    // สีปุ่มเมาส์ตอนคลิก
+    private static final int CLICK_COLOR = 0xFF36C6D0;
     // ความไวและระยะลากของมือเมาส์
     private static final float SENS = 0.6f, MIN_X = -35, MAX_X = 25, MIN_Y = -25, MAX_Y = 22;
-    // ลำดับรูปใน sprites: ฉาก, มือเมาส์, อุ้งเท้าพัก, หยดน้ำตอนคลิก แล้วตามด้วย {แขน, ปุ่มสว่าง} ของแต่ละปุ่ม
-    private static final int BASE = 0, MOUSE_PAW = 1, IDLE_PAW = 2, CLICK = 3, FIRST_KEY = 4;
+    // ลำดับรูปใน sprites: ฉาก, มือเมาส์, อุ้งเท้าพัก, หยดน้ำ (ไม่ใช้แล้ว) แล้วตามด้วย {แขน, ปุ่มสว่าง} ของแต่ละปุ่ม
+    private static final int BASE = 0, MOUSE_PAW = 1, IDLE_PAW = 2, FIRST_KEY = 4;
 
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     private final ArrayList<int[]> parts = new ArrayList<>(); // {sx, sy, w, h, dx, dy}
@@ -33,11 +33,43 @@ public class BongoOverlay extends UrumeOverlay {
     // แขนฝั่งเมาส์ใช้รูปต้นฉบับ ดัดด้วยตาข่าย: โคนแขนอยู่กับที่ ปลายมือขยับ
     private static final int MESH = 12;
     private final float[] verts = new float[(MESH + 1) * (MESH + 1) * 2];
-    private Bitmap paw;
+    private Bitmap paw, pawClick;
 
-    private void drawPaw(Canvas c, float ox, float oy) {
+    // ก๊อปรูปมือ แล้วเทสีเฉพาะพื้นขาวของปุ่มเมาส์ (เส้นขอบดำกั้นไม่ให้สีล้นไปที่แขน)
+    private static Bitmap tintMouse(Bitmap source) {
+        Bitmap out = source.copy(Bitmap.Config.ARGB_8888, true);
+        int w = out.getWidth(), h = out.getHeight();
+        int[] px = new int[w * h];
+        out.getPixels(px, 0, w, 0, 0, w, h);
+        boolean[] seen = new boolean[w * h];
+        int[] stack = new int[w * h];
+        int top = 0;
+        // จุดเริ่มเทสี: ปุ่มบน (20,125) และปุ่มล่าง (40,150) ในรูปมือ
+        for (int seed : new int[]{125 * w + 20, 150 * w + 40}) {
+            if (!seen[seed]) { seen[seed] = true; stack[top++] = seed; }
+        }
+        while (top > 0) {
+            int p = stack[--top];
+            int light = (px[p] >> 16) & 0xFF;
+            if ((px[p] >>> 24) < 200 || light < 80) continue; // เส้นขอบหรือพื้นโปร่งใส
+            int r = ((CLICK_COLOR >> 16) & 0xFF) * light / 255;
+            int g = ((CLICK_COLOR >> 8) & 0xFF) * light / 255;
+            int b = (CLICK_COLOR & 0xFF) * light / 255;
+            px[p] = (px[p] & 0xFF000000) | (r << 16) | (g << 8) | b;
+            int x = p % w;
+            int[] next = {x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w};
+            for (int q : next) {
+                if (q >= 0 && q < w * h && !seen[q]) { seen[q] = true; stack[top++] = q; }
+            }
+        }
+        out.setPixels(px, 0, w, 0, 0, w, h);
+        return out;
+    }
+
+    private void drawPaw(Canvas c, float ox, float oy, boolean click) {
         int[] s = parts.get(MOUSE_PAW);
         if (paw == null) paw = Bitmap.createBitmap(image, s[0], s[1], s[2], s[3]);
+        if (click && pawClick == null) pawClick = tintMouse(paw);
         int n = 0;
         for (int j = 0; j <= MESH; j++) {
             for (int i = 0; i <= MESH; i++) {
@@ -50,7 +82,7 @@ public class BongoOverlay extends UrumeOverlay {
                 verts[n++] = y + oy * w;
             }
         }
-        c.drawBitmapMesh(paw, MESH, MESH, verts, 0, null, 0, paint);
+        c.drawBitmapMesh(click ? pawClick : paw, MESH, MESH, verts, 0, null, 0, paint);
     }
 
     public BongoOverlay(Context c) {
@@ -99,19 +131,8 @@ public class BongoOverlay extends UrumeOverlay {
         // แกน Y กลับทิศ และจำกัดระยะไม่ให้มือหลุดแผ่นรองเมาส์
         float ox = Math.max(MIN_X, Math.min(MAX_X, mouseX * SENS));
         float oy = Math.max(MIN_Y, Math.min(MAX_Y, -mouseY * SENS)) + (click ? 4 : 0);
-        drawPaw(c, ox, oy);
+        drawPaw(c, ox, oy, click || held.contains(60006) || held.contains(60007));
 
-        // เอฟเฟกต์คลิกสีฟ้าขยับตามมือ ด้วยระยะเดียวกัน
-        if (click || held.contains(60006) || held.contains(60007))
-        {
-            // กลับด้านเอฟเฟกต์ซ้าย<->ขวา รอบจุดกึ่งกลางของตัวมันเอง
-            int[] s = parts.get(CLICK);
-            int cx = Math.round(ox) + CLICK_DX, cy = Math.round(oy) + CLICK_DY;
-            c.save();
-            c.scale(-1f, 1f, s[4] + cx + s[2] / 2f, 0f);
-            part(c, CLICK, cx, cy);
-            c.restore();
-        }
         // ปุ่มสว่างทุกปุ่มที่กดค้าง แขนชี้ปุ่มล่าสุด
         int last = -1;
         for (int scan : held) {
