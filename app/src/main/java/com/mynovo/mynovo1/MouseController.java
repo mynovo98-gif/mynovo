@@ -55,65 +55,26 @@ public class MouseController {
     // ความทึบของหน้าต่างเคอร์เซอร์ (ชั้นที่วาดไอคอนเมาส์)
     private static final float CURSOR_LAYER_ALPHA = 0.79f;
 
-    // true = บังคับโหมดโซนความเร็วคงที่ให้ "ระบบบิต" ด้วย (ปกติ false) ระบบคงที่ใช้โซนอยู่แล้วเสมอ
-    // ขอบเขตโซนแบบเดิม (ใช้เฉพาะตอน VIEW_X_FREE_IN_ZONE = false)
-    private static final float ZONE_X_MIN = 0.12f;
-    private static final float ZONE_X_MAX = 0.88f;
-    // ZONE_Y_*, ZONE_RESTART ใช้เฉพาะตอน VIEW_Y_FREE_IN_ZONE = false
-    private static final float ZONE_Y_MIN = 0.18f;
-    private static final float ZONE_Y_MAX = 0.88f;
-    private static final float ZONE_RESTART = 0.04f;
-
-    // true = แกน Y ลากทะลุขอบจอได้ ไม่ยก-วางนิ้วใหม่
-    private static final boolean VIEW_Y_FREE_IN_ZONE = true;
     // ลอยไกลสุดของแกน Y กี่เท่าของความสูงจอ
     // ห้ามตั้งต่ำ: เคยลองเป็น 0.15f แล้วตอนล็อคศัตรูลากขึ้นไม่ขึ้น (นิ้วเสมือนชนเพดานก่อนเกมจะยอมหมุนกล้อง)
     private static final float VIEW_Y_LIMIT_SCREENS = 50f;
 
-    // true = แกน X ลากทะลุขอบจอได้ ไม่ยก-วางนิ้วใหม่
-    private static final boolean VIEW_X_FREE_IN_ZONE = true;
     // ลอยไกลสุดของแกน X กี่เท่าของความกว้างจอ
     private static final float VIEW_X_LIMIT_SCREENS = 20f;
 
-
-    // ความเร็วตอนนิ้วเสมือนอยู่นอกจอ (ระบบคงที่) 1.0 = ไม่ลด
-    private static final float CONST_OFFSCREEN_GAIN_X = 1.0f; // ความเร็วแกน X เมื่อนิ้วอยู่ห่างขอบจอ >= CONST_OFFSCREEN_BAND จอ (1.0 = ไม่หน่วง) ใช้ร่วมกับ xDistFactor()
-    private static final float CONST_OFFSCREEN_GAIN_Y = 1.0f;
-    private static final float CONST_OFFSCREEN_BAND = 1.0f;
 
     // ค่าแกน X/Y ของระบบคงที่ ยกจาก Panda Mouse: ตัวคูณ = 2^(ค่า x 0.25), ค่าเริ่มต้นของ Panda = -5 (~0.42)
     // ในแอปเรา ช่อง X/Y = 1.0 เท่ากับค่าเริ่มต้นของ Panda (ใช้เฉพาะระบบคงที่)
     private static final float CONST_PANDA_BASE = (float) Math.pow(2.0, -5.0 * 0.25);
 
-    // ตัวคูณความเร็วแกน X ทั้งหมดของระบบคงที่
-    private static final float CONST_X_SPEED_SCALE = 0.52f;
-    // true = ลดความเร็วแกน X ตามระยะจากจุดวางนิ้ว (สูตร Panda) ควรเปิดคู่กับการวางนิ้วใหม่ตอนหยุด
     // เพดานระยะแกน X ของระบบคงที่ (กี่เท่าของความกว้างจอ) ตั้งสูงเพราะไม่วางนิ้วใหม่
     private static final float CONST_X_LIMIT_SCREENS = 1000f;
-    private static final boolean PANDA_X_COMP = true;
-    // true = แกน Y ใช้สูตรชดเชยตัวเดียวกับแกน X (X/Y เท่ากันทั้งในจอและนอกจอ)
-    // false = แกน Y ไม่ชดเชย เหมือน Panda Mouse ต้นฉบับ (ซอร์สต้นฉบับชดเชยเฉพาะแกน X)
-    private static final boolean PANDA_Y_COMP = true;
-
-    // ช่วงปลอดภัยตอนวางนิ้วใหม่ (ใช้เฉพาะเส้นทางโซนแบบเดิม)
     private static final float DOWN_SAFE_X_MIN = 0.22f;
     private static final float DOWN_SAFE_X_MAX = 0.94f;
-    private static final int MAX_ZONE_WRAPS = 6;
-
     private static final float DOWN_SAFE_Y_MIN = 0.16f;
     private static final float DOWN_SAFE_Y_MAX = 0.88f;
-
-
-    // กันกล้องพุ่งตอน "ยกเมาส์แล้ววางใหม่" (เฉพาะระบบคงที่)
-    private static final float POST_GAP_MS = 150f;
-    private static final float POST_GAP_MAX_V = 0.8f;
-    private static final float POST_GAP_CAP_DT_MS = 16f;
-
-    // เพดานความเร็วดิบของระบบคงที่ (0 = ปิด)
-    private static final float CONST_MAX_RAW_SPEED_X = 0f;
-    private static final float CONST_MAX_RAW_SPEED_Y = 0f;
-    private static final float CONST_CAP_DT_MIN_MS = 2f;
-    private static final float CONST_CAP_DT_MAX_MS = 16f;
+    // ตัวคูณความเร็วแกน X ของระบบคงที่ (น้อยลง = ช้าลง, 1.0 = เท่าเดิม)
+    private static final float CONST_X_TRIM = 0.8f;
 
     // ความถี่ส่งตำแหน่งเริ่มต้น (Hz) ก่อนที่หน้าตั้งค่าจะเรียก setViewHz()
     // [แก้] เดิม 0 (ซิงค์เฟรมจอผ่าน Choreographer) -> เปลี่ยนเป็นความถี่คงที่ (ตอนนี้ตั้ง 240)
@@ -122,13 +83,6 @@ public class MouseController {
     // ความถี่คงที่จะเดินตามเวลาจริง ไม่ขึ้นกับเฟรมเรต ลดอาการกระตุกตอนเฟรมเรตต่ำ/ไม่คงที่
     // หมายเหตุ: ถ้าหน้าตั้งค่าเรียก setViewHz(...) ค่าที่ตั้งไว้ในนั้นจะทับค่านี้ ต้องไปแก้ที่หน้าตั้งค่าด้วย
     private static final int DEFAULT_VIEW_HZ = 240; // [PATCH A] was 1000
-
-    // true = ข้ามระบบ Hz ทั้งหมด ส่งตำแหน่งทันทีทุก event เหมือนต้นฉบับ (po1 -> xc3 -> jua.m ไม่มีระบบ Hz)
-    // ไม่สนค่าที่หน้าตั้งค่าส่งมาทาง setViewHz() (เช่นค่าเก่า 0 = ซิงค์เฟรมจอ หรือค่าต่ำๆ ที่ทำให้หน่วง)
-    // false = กลับไปใช้ระบบ Hz ตามที่ตั้งไว้
-    // [PATCH A] false = limit the injected touch rate to the Hz chosen in settings (default 240).
-    // true = old behaviour: inject on every mouse event (up to ~1000/s, can make the game stutter).
-    private static final boolean VIEW_HZ_BYPASS = false;
 
     // [ทดสอบ] true = ขอ unbuffered dispatch ทุก MOVE ของโหมดมุมมอง (พฤติกรรมเดิม)
     // false = ไม่ขอตอนกดยิงค้าง (pressing) -> ระบบส่ง event เป็นก้อนตามเฟรมจอเหมือนตอนไม่กดปุ่ม
@@ -243,12 +197,6 @@ public class MouseController {
         else slcOut[0] = dx * keep;
     }
 
-    // ===== ตัวชดเชยแกน X ตามระยะจากจุดที่วางนิ้วเสมือน (ระบบคงที่) =====
-    // เกมเร่งความเร็วหมุนยิ่งนิ้วอยู่ไกลจากจุดที่วางนิ้ว (ทั้งในจอและนอกจอ ทั้งซ้ายและขวา)
-    // factor = 1 / (1 + k * ระยะ(หน่วย: จอ)) -> ต่อเนื่อง ไม่มีขั้น ไม่ขึ้นกับครึ่งจอ
-    // k = 0 ปิดชดเชย / ยังเร็วขึ้นตามระยะ = เพิ่ม k / ช้าลงตามระยะ = ลด k (จูนทีละ 0.05)
-    private static final float X_DIST_COMP_RIGHT = 0.30f; // นิ้วอยู่ขวาของจุดที่วาง
-    private static final float X_DIST_COMP_LEFT = 0.50f;  // นิ้วอยู่ซ้ายของจุดที่วาง (มากกว่าขวา = ซ้ายช้ากว่า)
     // ตำแหน่ง X ที่วางนิ้วเสมือนล่าสุด (อัปเดตทุกครั้งที่ simulateDown ในโหมดมุมมอง)
     private double anchorX = 0.0;
     private double anchorY = 0.0;
@@ -258,58 +206,6 @@ public class MouseController {
     private float pandaDistFactor(double distPx) {
         final float d = (float) Math.abs(distPx) / Math.max(1f, maxScreenWidth);
         return 0.98f / (6f * d * d + 1f) + 0.02f;
-    }
-
-    // [ใหม่] เลือกรูปทรงเส้นโค้งชดเชยแกน X (ตัวคูณ = 1.0 ที่จุดวางนิ้วเสมอ ทุกแบบ):
-    //   0 = แบบเดิม            1 / (1 + k*d)                       (เชิงเส้นในตัวหาร, d = หน่วยจอ)
-    //   1 = กำลังสอง [ค่าเริ่มต้น] floor + (1-floor) / (1 + k*d^2)  (ใกล้จุดวางแทบไม่ลด แล้วตกเร็วเมื่อไกล, มีพื้นขั้นต่ำ)
-    //   2 = อิงระยะจริง/DPI    1 / (1 + (326/dpi) * ระยะพิกเซล / DIV)  (เส้นโค้งชันมาก เป็นแบบเดียวกันทุกขนาดจอ)
-    //   3 = สูตรต้นฉบับ yc3.b  (xc3.c เมื่อ J6 == true) อิง DPI + ระยะจากจุดวาง + ขนาดก้าว dx
-    //       ** ตัวคูณ ~3.2 ที่จุดวาง (ไม่ใช่ 1.0) แล้วลดลงตามระยะ -> ปรับด้วย X_DIST_YC3_GAIN **
-    // ถ้ารู้สึกแย่กว่าเดิม ตั้งเป็น 0 เพื่อกลับไปใช้ของเดิมทุกอย่าง
-    private static final int X_DIST_MODEL = 3;
-
-    // แบบ 1: k ฝั่งซ้ายคงอัตราส่วนซ้าย:ขวา เดิม (0.50 : 0.30) ไว้ = ซ้ายยังช้ากว่าขวาเหมือนที่จูนไว้
-    private static final float X_DIST_QUAD_K_RIGHT = 5.6f;
-    private static final float X_DIST_QUAD_K_LEFT = X_DIST_QUAD_K_RIGHT * (X_DIST_COMP_LEFT / X_DIST_COMP_RIGHT);
-    // ตัวคูณต่ำสุดเมื่อไกลมากๆ (0 = ลดจนเกือบหยุด)
-    private static final float X_DIST_QUAD_FLOOR = 0.02f;
-
-    // แบบ 2: ตัวหารระยะ (ยิ่งมาก = ลดช้าลง) ฝั่งซ้ายคูณระยะเพิ่มตามอัตราส่วนซ้าย:ขวาเดิม
-    private static final float X_DIST_HYP_DIV = 100f;
-    private static final float X_DIST_HYP_REF_DPI = 326f;
-    // แบบ 3: คงที่ที่ได้จาก bm2.a(35, 15, 0.65, 15) = (35-15)*0.65+15 = 28
-    private static final float X_DIST_YC3_SPEED = 28f;
-    // ตัวคูณรวมของแบบ 3 (1.0 = ตามต้นฉบับ xc3 เป๊ะ / ถ้าไวเกินไปให้ลด เช่น 0.5)
-    private static final float X_DIST_YC3_GAIN = 1.0f;
-    private float cachedDensityDpi = 0f;
-
-    private float densityDpi() {
-        if (cachedDensityDpi <= 0f) {
-            try {
-                cachedDensityDpi = context.getResources().getDisplayMetrics().densityDpi;
-            } catch (Exception ignored) {}
-            if (cachedDensityDpi <= 0f) cachedDensityDpi = X_DIST_HYP_REF_DPI;
-        }
-        return cachedDensityDpi;
-    }
-
-    // แบบ 3: ถอดจาก yc3.b (ค่าที่คืน) * 3.0 ตามที่ xc3.c คูณ แล้วเอาไปคูณ dx
-    // dx ต้องเป็นค่าเมาส์ดิบ (ต้นฉบับ po1.F ส่ง us6.b เป็น float เข้า xc3.c ก่อนคูณ G6)
-    // pointF  = u()  -> anchorX (จุดวางนิ้ว)   pointF2.x = x (ตอนนี้)   pointF3.x = x + dx
-    private float yc3Factor(double x, float dx) {
-        if (dx == 0f) return 1f;
-        final float dpi = Math.max(1f, densityDpi());
-        final float fromAnchor = (float) ((x + dx) - anchorX);
-        final float dpiTerm = Math.abs((326f / dpi) * (fromAnchor - dx * 0.5f)) / 300f;
-        final float clamped = Math.max(-1f, Math.min(1f, dx / 300f));
-        // หมายเหตุ: ต้นฉบับคูณ 3.0 อยู่ในตัว speedTerm ด้วย
-        final float speedTerm = (X_DIST_YC3_SPEED * clamped) * 3.0f;
-        final float denom = (((dpiTerm * 3.0f) + 1.0f) * speedTerm * 0.2f) / 0.6f;
-        if (Math.abs(denom) < 1e-6f) return 1f; // กัน NaN/Infinity
-        final double ratio = Math.abs((dx * 0.1f) / denom);
-        final float f = (float) (ratio * 3.0d) * X_DIST_YC3_GAIN;
-        return (Float.isNaN(f) || Float.isInfinite(f)) ? 1f : f;
     }
 
     // ===== แก้ไขค่าชดเชย (ระบบบิต): ลดความเร็วตามระยะจากจุดวางนิ้ว =====
@@ -372,46 +268,8 @@ public class MouseController {
         viewY = Math.max(-yLim, Math.min(maxScreenHeight + yLim, viewY));
     }
 
-    private float xDistFactor(double x) { return xDistFactor(x, 0f); }
-
-    private float xDistFactor(double x, float dx) {
-        if (X_DIST_MODEL == 3) return yc3Factor(x, dx);
-        final double dpx = x - anchorX;
-        final double d = dpx / Math.max(1f, maxScreenWidth); // หน่วย: จอ
-        final boolean right = d >= 0.0;
-
-        if (X_DIST_MODEL == 1) {
-            final double k = right ? X_DIST_QUAD_K_RIGHT : X_DIST_QUAD_K_LEFT;
-            return (float) (X_DIST_QUAD_FLOOR + (1.0 - X_DIST_QUAD_FLOOR) / (1.0 + k * d * d));
-        }
-        if (X_DIST_MODEL == 2) {
-            final double side = right ? 1.0 : (X_DIST_COMP_LEFT / X_DIST_COMP_RIGHT);
-            final double t = (X_DIST_HYP_REF_DPI / densityDpi()) * Math.abs(dpx) * side;
-            return (float) (1.0 / (1.0 + t / X_DIST_HYP_DIV));
-        }
-
-        // แบบเดิม
-        final double k = right ? X_DIST_COMP_RIGHT : X_DIST_COMP_LEFT;
-        return (float) (1.0 / (1.0 + k * Math.abs(d)));
-    }
-
-    // ตัวคูณตอนอยู่นอกจอ (ระบบคงที่): ในจอ = 1.0 เป๊ะ
-    private float constOffscreenFactor(float v, float max, float gain) {
-        float d = v < 0f ? -v : (v > max ? v - max : 0f);
-        if (d <= 0f || gain >= 1f) return 1f;
-        float t = Math.min(1f, d / Math.max(1f, CONST_OFFSCREEN_BAND * max));
-        t = t * t * (3f - 2f * t);
-        return 1f - (1f - gain) * t;
-    }
-
-    // ===== ความไวนอกจอ (ระบบคงที่) ปรับได้จากหน้าตั้งค่า: 1.0 = ไม่ลด =====
-    private volatile float offGainX = CONST_OFFSCREEN_GAIN_X;
-    private volatile float offGainY = CONST_OFFSCREEN_GAIN_Y;
-
-    public void setViewOffscreenGain(float x, float y) {
-        offGainX = Math.max(0.05f, Math.min(1f, x));
-        offGainY = Math.max(0.05f, Math.min(1f, y));
-    }
+    // เมธอดด้านล่างไม่มีผลแล้ว เก็บไว้เพราะไฟล์อื่นอาจเรียกอยู่ (ลบแล้ว build อาจพัง)
+    public void setViewOffscreenGain(float x, float y) {}
 
     // ===== คืนนิ้วมุมมองกลับจุดเริ่มเมื่อเมาส์หยุด (ระบบคงที่) =====
     // เกมเร่งความเร็วตามระยะจากจุดที่วางนิ้ว ถ้าไม่วางใหม่ การหันครั้งถัดไปจะเร็วกว่าครั้งแรก
@@ -444,7 +302,7 @@ public class MouseController {
             if (Math.abs(viewX - homeX) < maxScreenWidth * RECENTER_MIN_DIST
                     && Math.abs(viewY - homeY) < maxScreenHeight * RECENTER_MIN_DIST) return;
             cancelViewInject();
-            recenterTo(homeX, homeY, true); // UP ที่ตำแหน่งจริง แล้ว DOWN ที่จุดเริ่ม
+            recenterTo(homeX, homeY); // UP ที่ตำแหน่งจริง แล้ว DOWN ที่จุดเริ่ม
             sentX = viewX;
             sentY = viewY;
         }
@@ -554,21 +412,10 @@ public class MouseController {
         }
     }
 
+    // UP ที่ตำแหน่งจริงของนิ้ว แล้ว DOWN ใหม่
     private void recenterTo(float nx, float ny) {
-        recenterTo(nx, ny, false);
-    }
-
-    // rawUp = true: UP ที่พิกัดจริงของนิ้ว (ไม่บีบเข้าจอ)
-    private void recenterTo(float nx, float ny, boolean rawUp) {
         if (mouseMoveToken != 0) {
-            float ux, uy;
-            if (rawUp) {
-                ux = (float) viewX;
-                uy = (float) viewY;
-            } else {
-                ux = (float) Math.max(0.0, Math.min(maxScreenWidth - 1, viewX));
-                uy = (float) Math.max(0.0, Math.min(maxScreenHeight - 1, viewY));
-            }
+            final float ux = (float) viewX, uy = (float) viewY;
             TouchSimulator.simulateUp(mouseMoveToken, 2, Math.round(ux), Math.round(uy));
         }
         final float safeTop = maxScreenHeight * DOWN_SAFE_Y_MIN;
@@ -580,23 +427,6 @@ public class MouseController {
         anchorX = viewX;
         anchorY = viewY;
     }
-
-    private void sendViewMoveClamped() {
-        if (mouseMoveToken != 0) {
-            TouchSimulator.simulateMoveF(mouseMoveToken, 2,
-                    (float) Math.max(0.0, Math.min(maxScreenWidth - 1, viewX)),
-                    (float) Math.max(0.0, Math.min(maxScreenHeight - 1, viewY)));
-        }
-    }
-
-    private void sendViewMoveRawY() {
-        if (mouseMoveToken != 0) {
-            TouchSimulator.simulateMoveF(mouseMoveToken, 2,
-                    (float) Math.max(0.0, Math.min(maxScreenWidth - 1, viewX)),
-                    (float) viewY);
-        }
-    }
-
 
     // [แก้] ตัวเฝ้า pointer capture ถาวร (ตราบที่ไม่ pause / ไม่พิมพ์ / ไม่ destroy)
     // - ยังไม่ติด: ลองถี่ 16ms x20 ครั้ง แล้วลองต่อทุก 100ms ไม่จำกัดจนกว่าจะติด และบังคับ refocus เป็นระยะ
@@ -673,41 +503,9 @@ public class MouseController {
     private float viewSensY = 1f;
     private float viewSensYDown = 1f; // [Y-DOWN] ความไวแกน Y ตอนเมาส์ขยับลง (dy > 0); viewSensY = ตอนขยับขึ้น
 
-    // [ต้นฉบับ] ความไวแกน X ของโหมดคงที่ = horizontalSensitivity / 500 (tb2: G6 = V1/500, หลังสลับ gga.c = n6/500)
-    // ใช้เฉพาะเมื่อ X_DIST_MODEL == 3 และ X_USE_ORIG_SENS = true (แกน Y ไม่เกี่ยว)
-    private static final boolean X_USE_ORIG_SENS = true;
-    private volatile float xOrigSens = 350f / 500f; // ค่าเริ่มต้น V1 = 350 -> 0.7
-
-    // true = โมเดล 3 ใช้ผลรวม dx ดิบของเฟรม (sumDx) ข้าม StraightLine/เพดาน เหมือนต้นฉบับ (rs6 รวม REL_X ดิบ -> po1 -> xc3.c)
-    // false = ใช้ dx ที่ผ่าน StraightLine แล้ว (ต่างจากต้นฉบับ) ยังคงเพดาน MAX_FRAME_DELTA_X เพื่อกันค่าพุ่ง
-    private static final boolean X_YC3_RAW_INPUT = true;
-
-    // เรียกด้วยค่า config ตรงๆ: ปกติ = mainview:horizontalSensitivity (350), หลังสลับความไว = horizontalSensitivityAfterSwitch (300)
-    public void setViewXOriginalSens(int horizontalSensitivity) {
-        this.xOrigSens = horizontalSensitivity / 500f;
-    }
-
-    // [ต้นฉบับ] แกน Y ของโหมดคงที่ = ใช้ dy ดิบของเฟรม (rs6 -> po1 -> xc3.c -> pw7) x (verticalSensitivity / 500)
-    // (tb2: R(l6/500) -> H6, หลังสลับความไว gga.d = o6/500) ความไวขึ้น/ลงเท่ากัน ไม่คูณ gain ไม่มีสูตรชะลอนอกจอ
-    // ยังไม่เรียก setViewYOriginalSens() = ใช้สูตรเดิมของโปรเจกต์ตามเดิม (ไม่เปลี่ยนค่าที่ผู้ใช้เคยจูนไว้)
-    // ถ้าเปิด Straight Line Correction แกน Y (VIP) จะใช้ dy ที่ผ่าน SLC แต่คูณความไวต้นฉบับ
-    // แยกแกน Y ขึ้น/ลงยังใช้ได้: ตอนขยับลงใช้ yOrigSensDown ถ้ากำหนดไว้ ไม่งั้นใช้อัตราส่วน viewSensYDown / viewSensY
-    // ที่ตั้งผ่าน setViewSensitivity(sx, sy, syDown) เหมือนเดิม (ตั้งขึ้น = ลง ก็ได้ตัวคูณ 1.0 เท่ากัน)
-    private static final boolean Y_USE_ORIG_SENS = true;
-    private volatile float yOrigSens = -1f;
-    private volatile float yOrigSensDown = -1f;
-
-    // เรียกด้วยค่า config ตรงๆ: ปกติ = mainview:verticalSensitivity, หลังสลับความไว = verticalSensitivityAfterSwitch
-    public void setViewYOriginalSens(int verticalSensitivity) {
-        this.yOrigSens = verticalSensitivity / 500f;
-        this.yOrigSensDown = -1f; // ลง = ตามอัตราส่วนของ setViewSensitivity
-    }
-
-    // แยกความไวแกน Y ขึ้น/ลงแบบกำหนดค่า config ตรงๆ
-    public void setViewYOriginalSens(int verticalSensitivityUp, int verticalSensitivityDown) {
-        this.yOrigSens = verticalSensitivityUp / 500f;
-        this.yOrigSensDown = verticalSensitivityDown / 500f;
-    }
+    public void setViewXOriginalSens(int horizontalSensitivity) {}
+    public void setViewYOriginalSens(int verticalSensitivity) {}
+    public void setViewYOriginalSens(int verticalSensitivityUp, int verticalSensitivityDown) {}
 
     private long lastMoveNs = 0;
 
@@ -1145,14 +943,6 @@ public class MouseController {
     // Hz > 0: ส่งทันทีถ้าพ้น interval แล้ว (leading) ถ้ายังไม่พ้นให้นัดส่งตำแหน่งล่าสุดตอนครบ interval (trailing)
     // หมายเหตุ: TouchSimulator มีเธรดส่งของตัวเอง (และรวม MOVE ที่ค้างให้) เรียกจาก main thread ได้เลย ไม่ต้องมีเธรดซ้อน
     private void scheduleViewInject() {
-        if (VIEW_HZ_BYPASS) {
-            if (injectScheduled) {
-                injectHandler.removeCallbacks(injectRunnable);
-                injectScheduled = false;
-            }
-            doViewInject();
-            return;
-        }
         if (viewInjectHz <= 0) {
             if (!frameQueued) {
                 try {
@@ -1304,19 +1094,6 @@ public class MouseController {
                     dx = slcOut[0];
                     dy = slcOut[1];
 
-                    // ระบบคงที่เท่านั้น: เพดานความเร็วดิบ (ตอนนี้ปิดอยู่ = 0)
-                    {
-                        final float capDt = Math.max(CONST_CAP_DT_MIN_MS, Math.min(dtMsFull, CONST_CAP_DT_MAX_MS));
-                        if (CONST_MAX_RAW_SPEED_X > 0f) {
-                            final float capRawX = CONST_MAX_RAW_SPEED_X * capDt;
-                            dx = Math.max(-capRawX, Math.min(capRawX, dx));
-                        }
-                        if (CONST_MAX_RAW_SPEED_Y > 0f) {
-                            final float capRawY = CONST_MAX_RAW_SPEED_Y * capDt;
-                            dy = Math.max(-capRawY, Math.min(capRawY, dy));
-                        }
-                    }
-
                     // ขอให้ระบบส่ง event เมาส์มาทันที ไม่รอรวมตามเฟรม
                     requestUnbufferedForEvent(e);
 
@@ -1328,90 +1105,21 @@ public class MouseController {
 
                     armIdleRecenter();
 
-                    {
-                        // ===== โซนความเร็วคงที่ =====
-                        
-                        float mvY = dy * gain * ((dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE * 0.8f;
-                        // ชดเชยแบบ Panda ทั้งสองแกนด้วยสูตรเดียวกัน
-                        if (PANDA_X_COMP) mvX *= pandaDistFactor(viewX - anchorX);
-                        if (PANDA_Y_COMP) mvY *= pandaDistFactor(viewY - anchorY);
-                        viewY += mvY;
-                        if (VIEW_Y_FREE_IN_ZONE) {
-                            final double yLim = maxScreenHeight * VIEW_Y_LIMIT_SCREENS;
-                            if (viewY < -yLim) viewY = -yLim;
-                            else if (viewY > maxScreenHeight + yLim) viewY = maxScreenHeight + yLim;
-                        }
+                    // ===== ระบบคงที่ =====
+                    // สูตรแบบ Panda: ขยับเมาส์ x ความไว x 2^(-5 x 0.25)
+                    float mvX = dx * gain * (viewSensX / VIEW_SPEED_SCALE_X) * CONST_PANDA_BASE * CONST_X_TRIM;
+                    float mvY = dy * gain * ((dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE;
+                    // ชดเชยตามระยะจากจุดวางนิ้ว
+                    mvX *= pandaDistFactor(viewX - anchorX);
+                    mvY *= pandaDistFactor(viewY - anchorY);
 
-                        // แกน X ลากทะลุขอบจอได้
-                        if (VIEW_X_FREE_IN_ZONE) {
-                            viewX += mvX;
-                            final double xLim = maxScreenWidth * CONST_X_LIMIT_SCREENS;
-                            if (viewX < -xLim) viewX = -xLim;
-                            else if (viewX > maxScreenWidth + xLim) viewX = maxScreenWidth + xLim;
+                    final double xLim = maxScreenWidth * CONST_X_LIMIT_SCREENS;
+                    final double yLim = maxScreenHeight * VIEW_Y_LIMIT_SCREENS;
+                    viewX = Math.max(-xLim, Math.min(maxScreenWidth + xLim, viewX + mvX));
+                    viewY = Math.max(-yLim, Math.min(maxScreenHeight + yLim, viewY + mvY));
 
-                            // ถ้า Y ตั้งเป็นแบบเดิม (VIEW_Y_FREE_IN_ZONE = false) ให้ Y หลุดโซนแล้วยก-วางใหม่
-                            if (!VIEW_Y_FREE_IN_ZONE) {
-                                final float yTop = maxScreenHeight * ZONE_Y_MIN;
-                                final float yBot = maxScreenHeight * ZONE_Y_MAX;
-                                if (viewY < yTop || viewY > yBot) {
-                                    final float yNew = viewY > yBot ? yTop + (yBot - yTop) * ZONE_RESTART
-                                                                    : yBot - (yBot - yTop) * ZONE_RESTART;
-                                    sendViewMoveClamped();
-                                    recenterTo((float) Math.max(0.0, Math.min(maxScreenWidth - 1, viewX)), yNew);
-                                }
-                            }
-
-                            scheduleViewInject();
-                            break;
-                        }
-
-                        // ===== ใช้เฉพาะตอน VIEW_X_FREE_IN_ZONE = false (พฤติกรรมเดิมของแกน X) =====
-                        final float zx0 = maxScreenWidth * ZONE_X_MIN, zx1 = maxScreenWidth * ZONE_X_MAX;
-                        final float zy0 = maxScreenHeight * ZONE_Y_MIN, zy1 = maxScreenHeight * ZONE_Y_MAX;
-
-                        final float restartRightX = Math.max(zx0, maxScreenWidth * DOWN_SAFE_X_MIN);
-                        final float restartLeftX = Math.min(zx1, maxScreenWidth * DOWN_SAFE_X_MAX);
-
-                        boolean yOut = !VIEW_Y_FREE_IN_ZONE && (viewY < zy0 || viewY > zy1);
-                        final float newY = viewY > zy1 ? zy0 + (zy1 - zy0) * ZONE_RESTART
-                                                       : zy1 - (zy1 - zy0) * ZONE_RESTART;
-
-                        double remain = mvX;
-                        for (int i = 0; i < MAX_ZONE_WRAPS && remain != 0.0; i++) {
-                            double target = viewX + remain;
-                            if (target >= zx0 && target <= zx1) {
-                                viewX = target;
-                                remain = 0.0;
-                                break;
-                            }
-                            boolean toRight = target > zx1;
-                            double edge = toRight ? zx1 : zx0;
-                            remain -= (edge - viewX);
-                            viewX = edge;
-
-                            if (VIEW_Y_FREE_IN_ZONE) {
-                                sendViewMoveRawY();
-                                recenterTo(toRight ? restartRightX : restartLeftX, (float) viewY, true);
-                            } else {
-                                sendViewMoveClamped();
-                                float ry = yOut ? newY : (float) viewY;
-                                yOut = false;
-                                recenterTo(toRight ? restartRightX : restartLeftX, ry);
-                            }
-                        }
-                        if (remain != 0.0) {
-                            double target = viewX + remain;
-                            viewX = Math.max(zx0, Math.min(zx1, target));
-                        }
-
-                        if (yOut) {
-                            sendViewMoveClamped();
-                            recenterTo((float) viewX, newY);
-                        }
-
-                        scheduleViewInject();
-                        break;
-                    }
+                    scheduleViewInject();
+                    break;
 
                 } else {
                     // ===== โหมดเคอร์เซอร์ปกติ =====
