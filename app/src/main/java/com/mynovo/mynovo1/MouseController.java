@@ -93,7 +93,7 @@ public class MouseController {
     private static final boolean PANDA_X_COMP = true;
     // true = แกน Y ใช้สูตรชดเชยตัวเดียวกับแกน X (X/Y เท่ากันทั้งในจอและนอกจอ)
     // false = แกน Y ไม่ชดเชย เหมือน Panda Mouse ต้นฉบับ (ซอร์สต้นฉบับชดเชยเฉพาะแกน X)
-    private static final boolean PANDA_Y_COMP = false;
+    private static final boolean PANDA_Y_COMP = true;
 
     // ช่วงปลอดภัยตอนวางนิ้วใหม่ (ใช้เฉพาะเส้นทางโซนแบบเดิม)
     private static final float DOWN_SAFE_X_MIN = 0.22f;
