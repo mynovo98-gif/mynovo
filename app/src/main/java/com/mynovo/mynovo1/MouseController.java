@@ -312,14 +312,27 @@ public class MouseController {
         return (Float.isNaN(f) || Float.isInfinite(f)) ? 1f : f;
     }
 
-    // ===== ความหนืด (ความหน่วง) X / Y ยกสูตรจาก VDMapper: 0 = ปิด, สูงสุด 300 =====
-    private volatile float dampX = 100f;
-    private volatile float dampY = 100f;
+    // ===== แก้ไขค่าชดเชย (ระบบบิต): ลดความเร็วตามระยะจากจุดวางนิ้ว =====
+    // ตัวคูณ = จุดตัด / (จุดตัด + ความชัน x ระยะ px x 0.1) -> ที่จุดวาง = 1.0
+    private volatile boolean corrOn = false;
+    private volatile int corrMode = 0; // 0 = X, 1 = Y, 2 = ทั้งคู่
+    private volatile float corrSlope = 0.0107f;
+    private volatile float corrIntercept = 1.55f;
 
-    public void setViewDamping(float x, float y) {
-        dampX = Math.max(0f, Math.min(300f, x));
-        dampY = Math.max(0f, Math.min(300f, y));
+    public void setOffsetCorrection(boolean on, int mode, float slope, float intercept) {
+        corrOn = on;
+        corrMode = mode;
+        corrSlope = Math.max(0f, slope);
+        corrIntercept = Math.max(0.1f, intercept);
     }
+
+    private float correctionFactor(double distPx) {
+        final float i = corrIntercept;
+        return i / (i + corrSlope * (float) Math.abs(distPx) * 0.1f);
+    }
+
+    // เก็บเมธอดไว้ให้โค้ดเดิมเรียกได้ (เลิกใช้ความหนืดแล้ว)
+    public void setViewDamping(float x, float y) {}
 
     private volatile float bitSensX = 1f;
     private volatile float bitSensY = 1f;
@@ -328,8 +341,6 @@ public class MouseController {
         bitSensX = Math.max(0f, x);
         bitSensY = Math.max(0f, y);
     }
-
-    private long bitYNs = 0; // เวลาที่ขยับแกน Y ครั้งก่อน (ระบบบิต)
 
     // ระบบบิต: คำนวณตามซอร์ส VDMapper ใช้ค่าเมาส์ดิบ x ความไว X/Y ที่ตั้งไว้ตรงๆ
     private void moveViewBit(float dx, float dy, float dtMs) {
@@ -345,30 +356,13 @@ public class MouseController {
         final float sensX = bitSensX;
         final float sensY = bitSensY;
 
-        float fy = 1f;
-        final float ky = dampY;
-        if (dy != 0f && ky > 0f) {
-            final long now = System.nanoTime();
-            final long since = bitYNs == 0 ? intervalNs : now - bitYNs;
-            bitYNs = now;
-            long t = intervalNs;
-            if (since > 0 && since <= intervalNs * 3 + 1_000_000L) t = Math.max(since, intervalNs / 2);
-            final float v = Math.abs(dy) * 1_000_000f / Math.max(1L, t) / 300f;
-            fy = Math.max(0f, Math.min(1f, 1f / ((ky / 150f) * 20f * 48f * v * v + 1f)));
-        }
-
-        final float dpiScale = 326f / Math.max(1f, densityDpi());
-        final float kx = dampX;
         for (int i = 0; i < steps; i++) {
-            if (stepX != 0f) {
-                float fx = 1f;
-                if (kx > 0f) {
-                    final float dist = (float) Math.abs(viewX - anchorX);
-                    final float t = (Math.abs(stepX) * 0.5f + dist) * dpiScale / 300f;
-                    fx = Math.max(0f, Math.min(1f, 30f / ((t * 3f + 1f) * kx)));
-                }
-                viewX += stepX * sensX * fx;
+            float fx = 1f, fy = 1f;
+            if (corrOn) {
+                if (corrMode != 1) fx = correctionFactor(viewX - anchorX);
+                if (corrMode != 0) fy = correctionFactor(viewY - anchorY);
             }
+            viewX += stepX * sensX * fx;
             viewY += stepY * sensY * fy;
         }
 

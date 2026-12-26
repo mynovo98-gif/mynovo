@@ -248,7 +248,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // X axis straight line: [6]=on/off [7]=max angle (deg) [8]=strength (0-1)
     // Y axis straight line: [9]=on/off [10]=max angle (deg) [11]=strength (0-1)
     // bit mode damping: [12]=X [13]=Y (0-20, shown to the user as bit 2-16500), bit mode sensitivity: [14]=X [15]=Y
-    private static final float[] FLICK_DEFAULTS = {1f, 0.8f, 0.8f, 0f, 4f, 9f, 0f, 10f, 0.8f, 0f, 10f, 0.8f, 20f, 20f, 1f, 1f};
+    private static final float[] FLICK_DEFAULTS = {1f, 0.8f, 0.8f, 0f, 4f, 9f, 0f, 10f, 0.8f, 0f, 10f, 0.8f, 20f, 20f, 1f, 1f, 0f, 0f, 10.7f, 1.55f};
 
     private float[] flickCfg(View c) {
         float[] f = buttonFlickMap.get(c);
@@ -6312,6 +6312,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 mouseController.setBitParams(0.8f, fc[3], 4f);
                 mouseController.setViewDamping(fc[12], fc[13]);
                 mouseController.setBitSensitivity(fc[14], fc[15]);
+                mouseController.setOffsetCorrection(fc[16] > 0.5f, (int) fc[17], fc[18] / 1000f, fc[19]);
                 mouseController.setStraightCorrectionXY(
                         fc[6] > 0.5f, fc[7], fc[8],
                         fc[9] > 0.5f, fc[10], fc[11]);
@@ -6601,30 +6602,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         final LinearLayout bitGroup = new LinearLayout(ui());
         bitGroup.setOrientation(LinearLayout.VERTICAL);
 
-        // สองตัวเลือกเท่านั้น: บิต 2 = ค่าในโค้ด 0, บิต 16500 = ค่าในโค้ด 20 (ใช้ทั้ง X และ Y)
-        LinearLayout bitRow = new LinearLayout(ui());
-        bitRow.setOrientation(LinearLayout.HORIZONTAL);
-        bitRow.setGravity(Gravity.CENTER);
-        final Button btnBit2 = createSubMenuOption("บิต 2", "#2E3447", null);
-        final Button btnBit16500 = createSubMenuOption("บิต 16500", "#2E3447", null);
-        bitRow.addView(btnBit2);
-        bitRow.addView(btnBit16500);
-        bitGroup.addView(bitRow);
-        final Runnable showBit = () -> {
-            styleModeButton(btnBit2, cfg[12] < 10f);
-            styleModeButton(btnBit16500, cfg[12] >= 10f);
-        };
-        btnBit2.setOnClickListener(v -> {
-            if (!vipOk()) return;
-            cfg[12] = 0f; cfg[13] = 0f; showBit.run(); applyViewSettingsFromButton(); savePresetToCloud();
-        });
-        btnBit16500.setOnClickListener(v -> {
-            if (!vipOk()) return;
-            cfg[12] = 20f; cfg[13] = 20f; showBit.run(); applyViewSettingsFromButton(); savePresetToCloud();
-        });
-        showBit.run();
-        layout.addView(bitGroup);
-
         final Runnable refresh = () -> {
             // not VIP = show the mode that is really in use (Constant)
             boolean bit = vipOk() && cfg[0] > 0.5f;
@@ -6642,6 +6619,54 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (!vipOk()) { toastVipOnly(); return; }
             cfg[0] = 1f; refresh.run(); for (Runnable r : sensRefreshers.values()) r.run(); applyViewSettingsFromButton(); savePresetToCloud();
         });
+        refresh.run();
+    }
+
+    // แก้ไขค่าชดเชย (ระบบบิต): [16]=เปิด [17]=แกน [18]=ความชัน x1000 [19]=จุดตัด
+    private void addCorrectionSettings(LinearLayout layout, final View container) {
+        final float[] cfg = flickCfg(container);
+        layout.addView(createSettingsLabel("แก้ไขค่าชดเชย (ระบบบิต)"));
+
+        LinearLayout onRow = new LinearLayout(ui());
+        onRow.setOrientation(LinearLayout.HORIZONTAL);
+        onRow.setGravity(Gravity.CENTER);
+        final Button btnOff = createSubMenuOption(Lang.tr("Off"), "#2E3447", null);
+        final Button btnOn = createSubMenuOption(Lang.tr("On"), "#2E3447", null);
+        onRow.addView(btnOff);
+        onRow.addView(btnOn);
+        layout.addView(onRow);
+
+        final LinearLayout group = new LinearLayout(ui());
+        group.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout axisRow = new LinearLayout(ui());
+        axisRow.setOrientation(LinearLayout.HORIZONTAL);
+        axisRow.setGravity(Gravity.CENTER);
+        final Button[] axis = {
+                createSubMenuOption("X", "#2E3447", null),
+                createSubMenuOption("Y", "#2E3447", null),
+                createSubMenuOption("X+Y", "#2E3447", null)};
+        for (Button b : axis) axisRow.addView(b);
+        group.addView(axisRow);
+        addNumberRow(group, "ความชัน", 5f, 15f, cfg[18],
+                v -> { cfg[18] = v; applyViewSettingsFromButton(); });
+        addNumberRow(group, "จุดตัด", 0.5f, 3f, cfg[19],
+                v -> { cfg[19] = v; applyViewSettingsFromButton(); });
+        layout.addView(group);
+
+        final Runnable refresh = () -> {
+            boolean on = cfg[16] > 0.5f;
+            styleModeButton(btnOff, !on);
+            styleModeButton(btnOn, on);
+            for (int i = 0; i < axis.length; i++) styleModeButton(axis[i], (int) cfg[17] == i);
+            group.setVisibility(on ? View.VISIBLE : View.GONE);
+        };
+        final Runnable commit = () -> { refresh.run(); applyViewSettingsFromButton(); savePresetToCloud(); };
+        btnOff.setOnClickListener(v -> { cfg[16] = 0f; commit.run(); });
+        btnOn.setOnClickListener(v -> { cfg[16] = 1f; commit.run(); });
+        for (int i = 0; i < axis.length; i++) {
+            final int mode = i;
+            axis[i].setOnClickListener(v -> { cfg[17] = mode; commit.run(); });
+        }
         refresh.run();
     }
 
@@ -9264,6 +9289,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     applyViewSettingsFromButton();
                 });
                 addFlickSettings(layout, container, constExtra);
+                addCorrectionSettings(layout, container);
                 addStraightLineSettings(layout, container);
             }
 
@@ -9388,6 +9414,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     obj.put("dy", (double) (fc.length > 13 ? fc[13] : 20.0));
                     obj.put("bx", (double) (fc.length > 14 ? fc[14] : 1.0));
                     obj.put("by", (double) (fc.length > 15 ? fc[15] : 1.0));
+                    if (fc.length > 19) {
+                        obj.put("ce", (double) fc[16]);
+                        obj.put("cm", (double) fc[17]);
+                        obj.put("cs", (double) fc[18]);
+                        obj.put("ci", (double) fc[19]);
+                    }
                 }
                 Integer rr = buttonIntervalMap.get(btn);
                 if (rr != null) obj.put("ims", (int) rr);
@@ -9481,6 +9513,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
                                         (float) obj.optDouble("dy", 20.0),
                                         (float) obj.optDouble("bx", 1.0),
                                         (float) obj.optDouble("by", 1.0)});
+                                final float[] cc = flickCfg(added);
+                                cc[16] = (float) obj.optDouble("ce", 0.0);
+                                cc[17] = (float) obj.optDouble("cm", 0.0);
+                                cc[18] = (float) obj.optDouble("cs", 10.7);
+                                cc[19] = (float) obj.optDouble("ci", 1.55);
                             }
                             if (obj.has("ims")) {
                                 buttonIntervalMap.put(added, obj.getInt("ims"));
