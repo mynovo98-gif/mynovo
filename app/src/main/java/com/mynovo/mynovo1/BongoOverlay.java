@@ -4,9 +4,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.Rect;
 import android.util.Log;
 
@@ -21,23 +19,34 @@ import java.util.ArrayList;
 public class BongoOverlay extends UrumeOverlay {
     private static final float W = 612, H = 354;
     // ลำดับรูปใน sprites: ฉาก, มือเมาส์, อุ้งเท้าพัก, หยดน้ำตอนคลิก แล้วตามด้วย {แขน, ปุ่มสว่าง} ของแต่ละปุ่ม
-    private static final int BASE = 0, IDLE_PAW = 2, CLICK = 3, FIRST_KEY = 4;
+    private static final int BASE = 0, MOUSE_PAW = 1, IDLE_PAW = 2, CLICK = 3, FIRST_KEY = 4;
 
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     private final ArrayList<int[]> parts = new ArrayList<>(); // {sx, sy, w, h, dx, dy}
     private final ArrayList<Integer> scans = new ArrayList<>();
     private final Rect src = new Rect(), dst = new Rect();
     private Bitmap image;
-    // วาดแขนฝั่งเมาส์ด้วยเส้นโค้ง: โคนแขนตรึงกับตัว จึงไม่แหว่งตอนขยับ
-    private final Path arm = new Path(), toes = new Path();
-    private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), line = new Paint(Paint.ANTI_ALIAS_FLAG);
-    {
-        fill.setColor(Color.WHITE);
-        line.setColor(Color.BLACK);
-        line.setStyle(Paint.Style.STROKE);
-        line.setStrokeWidth(5f);
-        line.setStrokeCap(Paint.Cap.ROUND);
-        line.setStrokeJoin(Paint.Join.ROUND);
+    // แขนฝั่งเมาส์ใช้รูปต้นฉบับ ดัดด้วยตาข่าย: โคนแขนอยู่กับที่ ปลายมือขยับ
+    private static final int MESH = 12;
+    private final float[] verts = new float[(MESH + 1) * (MESH + 1) * 2];
+    private Bitmap paw;
+
+    private void drawPaw(Canvas c, float ox, float oy) {
+        int[] s = parts.get(MOUSE_PAW);
+        if (paw == null) paw = Bitmap.createBitmap(image, s[0], s[1], s[2], s[3]);
+        int n = 0;
+        for (int j = 0; j <= MESH; j++) {
+            for (int i = 0; i <= MESH; i++) {
+                float x = s[4] + s[2] * i / (float) MESH, y = s[5] + s[3] * j / (float) MESH;
+                // 0 = โคนแขน (207,136), 1 = มือ (112,232)
+                float t = ((207 - x) * 95 + (y - 136) * 96) / (95f * 95 + 96 * 96);
+                float w = Math.max(0f, Math.min(1f, (t - 0.15f) / 0.7f));
+                w = w * w * (3 - 2 * w);
+                verts[n++] = x + ox * w;
+                verts[n++] = y + oy * w;
+            }
+        }
+        c.drawBitmapMesh(paw, MESH, MESH, verts, 0, null, 0, paint);
     }
 
     public BongoOverlay(Context c) {
@@ -84,21 +93,9 @@ public class BongoOverlay extends UrumeOverlay {
         // มือฝั่งเมาส์
         boolean click = held.contains(MOUSE) || held.contains(60002) || held.contains(60003);
         // แกน Y กลับทิศ และจำกัดระยะไม่ให้มือหลุดแผ่นรองเมาส์
-        float ox = Math.max(-15, Math.min(12, mouseX * 0.3f));
+        float ox = Math.max(-15, Math.min(8, mouseX * 0.3f));
         float oy = Math.max(-14, Math.min(14, -mouseY * 0.3f)) + (click ? 4 : 0);
-        arm.reset();
-        arm.moveTo(190, 93);
-        arm.cubicTo(150, 122, 98 + ox, 172 + oy, 82 + ox, 212 + oy);
-        arm.cubicTo(68 + ox, 250 + oy, 122 + ox, 260 + oy, 140 + ox, 228 + oy);
-        arm.cubicTo(158 + ox * 0.6f, 224 + oy * 0.6f, 200, 208, 222, 179);
-        c.drawPath(arm, fill); // ถมก่อน แล้วค่อยตัดเส้น (ไม่ปิดเส้นตรงโคนแขน)
-        c.drawPath(arm, line);
-        toes.reset();
-        toes.moveTo(84 + ox, 214 + oy);
-        toes.quadTo(108 + ox, 200 + oy, 140 + ox, 228 + oy);
-        toes.moveTo(96 + ox, 243 + oy);
-        toes.lineTo(108 + ox, 229 + oy);
-        c.drawPath(toes, line);
+        drawPaw(c, ox, oy);
 
         // เอฟเฟกต์คลิกสีฟ้าขยับตามมือ ด้วยระยะเดียวกัน
         if (click || held.contains(60006) || held.contains(60007))
