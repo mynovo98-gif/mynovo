@@ -477,6 +477,7 @@ public class MouseController {
 
     private float cursorX = 0f;
     private float cursorY = 0f;
+    private volatile boolean cursorPinned = false; // [HOLD CURSOR] cursor stays at screen center
     private float maxScreenWidth;
     private float maxScreenHeight;
 
@@ -1415,8 +1416,13 @@ public class MouseController {
 
                 } else {
                     // ===== โหมดเคอร์เซอร์ปกติ =====
-                    cursorX += sumDx * gain;
-                    cursorY += sumDy * gain;
+                    if (cursorPinned) { // [HOLD CURSOR] ignore movement
+                        cursorX = maxScreenWidth / 2f;
+                        cursorY = maxScreenHeight / 2f;
+                    } else {
+                        cursorX += sumDx * gain;
+                        cursorY += sumDy * gain;
+                    }
                     cursorX = Math.max(0f, Math.min(maxScreenWidth - 1, cursorX));
                     cursorY = Math.max(0f, Math.min(maxScreenHeight - 1, cursorY));
 
@@ -1764,6 +1770,18 @@ public class MouseController {
             if (cursorLayer.getParent() != null) windowManager.removeViewImmediate(cursorLayer);
             windowManager.addView(cursorLayer, cursorLayerParams);
         } catch (Exception ignored) {}
+    }
+
+    // [HOLD CURSOR] pin the visible cursor to the center of the screen (false = free again)
+    public void setCursorPinned(boolean pinned) {
+        cursorPinned = pinned;
+        if (!pinned) return;
+        cursorX = maxScreenWidth / 2f;
+        cursorY = maxScreenHeight / 2f;
+        if (customCursorView != null) {
+            customCursorView.setTranslationX(cursorX - hotX);
+            customCursorView.setTranslationY(cursorY - hotY);
+        }
     }
 
     public boolean isMouseActive() {

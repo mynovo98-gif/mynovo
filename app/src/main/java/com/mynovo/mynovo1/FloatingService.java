@@ -366,6 +366,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private boolean isWaitingForKey = false;
     private View pendingMappingButton = null;
+    private View hiddenNewButton = null; // [1-TAP ADD] new button, kept invisible until its key is chosen
     private Runnable cancelWaitingRunnable = null;
     private long keyWaitStartTime = 0;
 
@@ -1027,6 +1028,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             recoilPattern = parseRecoilPattern(recoilPatternText);
             // [REC] screen recording / instant replay
             recKeyId = cp.getInt("rec_key", -1);
+            holdCursorKeyId = cp.getInt("hold_cursor_key", -1); // [HOLD CURSOR]
             replayKeyId = cp.getInt("replay_key", -1);
             replaySecsPref = Math.max(5, Math.min(120, cp.getInt("replay_seconds", 30)));
         } catch (Exception ignored) {}
@@ -1382,6 +1384,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void scheduleCursorModeOnEntry() {
         userChangedMouseMode = false;
+        holdCursorActive = false; // [HOLD CURSOR]
         cursorEnforceCount = 0;
         lastCursorEnforceAt = 0;
         final long[] delays = {100, 400, 900, 1600, 2600, 4000};
@@ -1610,7 +1613,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
             String tag = String.valueOf(b.getTag());
             if ("DPAD".equals(tag)) continue;
 
-            if ("HIDE_MOUSE".equals(tag)) {
+            if ("HOLD_CURSOR".equals(tag)) {
+                setHoldCursor(down);
+            } else if ("HIDE_MOUSE".equals(tag)) {
                 if (down) toggleViewModeFromKey();
             } else if ("MOUSE_LOCK".equals(tag)) {
                 if (down) toggleMouseLock();
@@ -1675,7 +1680,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
             String tag = String.valueOf(b.getTag());
             if ("DPAD".equals(tag)) continue;
             if (isEditModeActive() || !isTargetInForeground) continue;
-            if ("HIDE_MOUSE".equals(tag)) {
+            if ("HOLD_CURSOR".equals(tag)) {
+                setHoldCursor(!holdCursorActive); // right click has no release event
+            } else if ("HIDE_MOUSE".equals(tag)) {
                 toggleViewModeFromKey();
             } else if ("MOUSE_LOCK".equals(tag)) {
                 toggleMouseLock();
@@ -1896,6 +1903,16 @@ public class FloatingService extends Service implements MouseController.MouseEve
             editModeBackgroundView.setVisibility(View.GONE);
             editModeBackgroundView.setOnTouchListener((v, event) -> {
                 if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                    // [1-TAP ADD] nothing is visible yet: a mouse click on the same spot = assign that mouse button,
+                    // a finger tap or a click somewhere else = move the new button there
+                    if (hiddenNewButton != null) {
+                        WindowManager.LayoutParams hp = (WindowManager.LayoutParams) hiddenNewButton.getLayoutParams();
+                        float half = dpToPx(globalBtnSizeDp) / 2f + dpToPx(10);
+                        boolean sameSpot = hp != null
+                                && Math.abs(event.getRawX() - (hp.x + half)) <= half
+                                && Math.abs(event.getRawY() - (hp.y + half)) <= half;
+                        if (!sameSpot || event.getToolType(0) != MotionEvent.TOOL_TYPE_MOUSE) cancelKeyWait();
+                    }
                     if (isWaitingForKey && pendingMappingButton != null) {
                         if ((event.getButtonState() & MotionEvent.BUTTON_SECONDARY) != 0) {
                             assignMouseRightToPending();
@@ -1906,15 +1923,14 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     }
                     if (isWaitingForKey) cancelKeyWait();
 
-                    long clickTime = System.currentTimeMillis();
-                    if (clickTime - lastBgClickTime < DOUBLE_CLICK_TIME_DELTA) {
-                        int btnSize = dpToPx(globalBtnSizeDp);
-                        int spawnX = (int) event.getRawX() - (btnSize / 2);
-                        int spawnY = (int) event.getRawY() - (btnSize / 2);
-                        addNewMappingButton("NORMAL", spawnX, spawnY, true, -1, false);
-                        lastBgClickTime = 0;
-                    } else {
-                        lastBgClickTime = clickTime;
+                    // [1-TAP ADD] one click on an empty spot adds a tap button there and waits for its key
+                    int btnSize = dpToPx(globalBtnSizeDp);
+                    int spawnX = (int) event.getRawX() - (btnSize / 2) - dpToPx(10); // 10dp = container padding
+                    int spawnY = (int) event.getRawY() - (btnSize / 2) - dpToPx(10);
+                    addNewMappingButton("NORMAL", spawnX, spawnY, true, -1, false);
+                    if (pendingMappingButton != null) {
+                        hiddenNewButton = pendingMappingButton;
+                        hiddenNewButton.setVisibility(View.INVISIBLE);
                     }
                 }
                 return true;
@@ -2618,6 +2634,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
             cancelToggleKeyWait();
             return;
         }
+        if (holdCursorKeyId != -1 && keyMatches(holdCursorKeyId, e)) {
+            Toast.makeText(this, Lang.tr("This key is used to unlock the mouse"), Toast.LENGTH_SHORT).show();
+            cancelToggleKeyWait();
+            return;
+        }
         for (Integer v : buttonKeyMap.values()) {
             if (v != null && keyMatches(v, e)) {
                 Toast.makeText(this, Lang.tr("This key is already used by an on-screen button"), Toast.LENGTH_SHORT).show();
@@ -3094,6 +3115,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private Runnable pendingCaptureAction;
     private boolean recProjectionGranted = false;
     private volatile int recKeyId = -1;      // hotkey: start / stop recording
+    private volatile int holdCursorKeyId = -1; // [HOLD CURSOR] hold = show cursor, release = back to view
+    private Button btnHoldCursorKey = null;
     private volatile int replayKeyId = -1;   // hotkey: save the last N seconds
     private int replaySecsPref = 30;
     // [REPLAY TEST] false = normal recording is switched off, only instant replay works
@@ -3474,6 +3497,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (dpadWaitSlot >= 0) cancelDpadWait();
         hkWait = which;
         refreshRecUi();
+        refreshHoldCursorKeyUi();
         syncKeyListening(); // [GAME PAUSE FIX] take window focus only while waiting for a key press
         if (cancelHkWaitRunnable != null) handler.removeCallbacks(cancelHkWaitRunnable);
         cancelHkWaitRunnable = this::cancelHkWait;
@@ -3486,7 +3510,21 @@ public class FloatingService extends Service implements MouseController.MouseEve
         cancelHkWaitRunnable = null;
         hkWait = 0;
         refreshRecUi();
+        refreshHoldCursorKeyUi();
         syncKeyListening();
+    }
+
+    private void refreshHoldCursorKeyUi() {
+        if (btnHoldCursorKey == null) return;
+        String key = hkWait == 3 ? "..." : (holdCursorKeyId == -1 ? "-" : labelOfId(holdCursorKeyId));
+        btnHoldCursorKey.setText(Lang.tr("คีย์ปลดเมาส์ (กดค้าง): ") + key);
+    }
+
+    private void saveHoldCursorKey() {
+        try {
+            getSharedPreferences("MynovoCore", MODE_PRIVATE).edit()
+                    .putInt("hold_cursor_key", holdCursorKeyId).apply();
+        } catch (Exception ignored) {}
     }
 
     private void assignHkKey(KeyEvent e) {
@@ -3503,7 +3541,18 @@ public class FloatingService extends Service implements MouseController.MouseEve
             cancelHkWait();
             return;
         }
-        int other = which == 1 ? replayKeyId : recKeyId;
+        if (which != 3 && holdCursorKeyId != -1 && keyMatches(holdCursorKeyId, e)) {
+            Toast.makeText(this, Lang.tr("This key is used to unlock the mouse"), Toast.LENGTH_SHORT).show();
+            cancelHkWait();
+            return;
+        }
+        if (which == 3 && ((recKeyId != -1 && keyMatches(recKeyId, e))
+                || (replayKeyId != -1 && keyMatches(replayKeyId, e)))) {
+            Toast.makeText(this, Lang.tr("This key is used by a recording hotkey"), Toast.LENGTH_SHORT).show();
+            cancelHkWait();
+            return;
+        }
+        int other = which == 1 ? replayKeyId : which == 2 ? recKeyId : -1;
         if (other != -1 && keyMatches(other, e)) {
             Toast.makeText(this, Lang.tr("This key is used by a recording hotkey"), Toast.LENGTH_SHORT).show();
             cancelHkWait();
@@ -3517,8 +3566,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
             }
         }
         int id = makeKeyId(e.getKeyCode(), e.getScanCode());
-        if (which == 1) recKeyId = id; else replayKeyId = id;
-        saveRecKeys();
+        if (which == 3) { holdCursorKeyId = id; saveHoldCursorKey(); }
+        else {
+            if (which == 1) recKeyId = id; else replayKeyId = id;
+            saveRecKeys();
+        }
         cancelHkWait();
     }
 
@@ -3691,6 +3743,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         setEditBgActive(editMode);
 
         setListeningForKey(editMode && waitingForAnyKey()); // [GAME PAUSE FIX]
+        if (!editMode && hiddenNewButton != null) cancelKeyWait(); // [1-TAP ADD]
 
         for (View container : mappingButtons) {
             if (container == null) continue;
@@ -5340,7 +5393,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             View b = e.getKey();
             if (v == null || b == null || idKeyCode(v) != 60001) continue;
             String tag = String.valueOf(b.getTag());
-            if ("HIDE_MOUSE".equals(tag) || "MOUSE_LOCK".equals(tag) || "DPAD".equals(tag)) continue;
+            if ("HIDE_MOUSE".equals(tag) || "MOUSE_LOCK".equals(tag) || "HOLD_CURSOR".equals(tag) || "DPAD".equals(tag)) continue;
             return b;
         }
         return null;
@@ -5571,6 +5624,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     : type.equals("HIDE_MOUSE") ? "VIEW"
                     : type.equals("RAPID_FIRE") ? "RAPID"
                     : type.equals("MOUSE_LOCK") ? "LOCK"
+                    : type.equals("HOLD_CURSOR") ? "HOLD"
                     : type.equals("FIRE") ? Lang.tr("Fire") : "?");
         }
     }
@@ -5645,6 +5699,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
         pendingMappingButton = null;
         if (c != null) restoreLabel(c);
         syncKeyListening();
+        if (c != null && c == hiddenNewButton) { // [1-TAP ADD] no key chosen -> remove it
+            hiddenNewButton = null;
+            View close = c.findViewWithTag("BTN_CLOSE");
+            if (close != null) close.performClick();
+        }
     }
 
     private String keyLabelOf(int keyCode) {
@@ -5973,6 +6032,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
         TextView tv = buttonTextViewMap.get(pendingMappingButton);
         if (tv != null) tv.setText(keyLabel);
         buttonKeyMap.put(pendingMappingButton, id);
+        if (hiddenNewButton != null && hiddenNewButton == pendingMappingButton) {
+            hiddenNewButton.setVisibility(View.VISIBLE);
+            hiddenNewButton = null;
+        }
         isWaitingForKey = false;
         pendingMappingButton = null;
         updateEditModeUI();
@@ -5993,6 +6056,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private boolean isKeyAllowedForButton(View btn, KeyEvent ev) {
         if (toggleBtnsKeyId != -1 && keyMatches(toggleBtnsKeyId, ev)) {
             Toast.makeText(this, Lang.tr("This key is already the show/hide buttons hotkey"), Toast.LENGTH_SHORT).show();
+            return false;
+        }
+
+        if (holdCursorKeyId != -1 && keyMatches(holdCursorKeyId, ev)) {
+            Toast.makeText(this, Lang.tr("This key is used to unlock the mouse"), Toast.LENGTH_SHORT).show();
             return false;
         }
 
@@ -6041,7 +6109,16 @@ public class FloatingService extends Service implements MouseController.MouseEve
         finishAssign(id, "");
     }
 
+    // [NO ESC BACK] ESC from the keyboard never acts as "Back" while the game is in front.
+    // It still works as a mappable button. The phone's own Back button is not affected (scancode is not 1).
     public boolean handleKey(KeyEvent event) {
+        boolean handled = handleKeyInner(event);
+        boolean isEsc = event.getKeyCode() == KeyEvent.KEYCODE_ESCAPE
+                || (event.getKeyCode() == KeyEvent.KEYCODE_BACK && event.getScanCode() == 1);
+        return handled || (isEsc && !destroyed && isTargetInForeground);
+    }
+
+    private boolean handleKeyInner(KeyEvent event) {
         if (destroyed) return false;
 
         // [REST] ปุ่มคีย์บอร์ดนับเป็นการใช้งาน และปลุกจอ
@@ -6153,6 +6230,14 @@ public class FloatingService extends Service implements MouseController.MouseEve
             return true;
         }
 
+        // [HOLD CURSOR] key set in the View button settings
+        if (holdCursorKeyId != -1 && keyMatches(holdCursorKeyId, event)) {
+            if (isUp) setHoldCursor(false);
+            else if (isDown && event.getRepeatCount() == 0 && !isEditModeActive() && isTargetInForeground)
+                setHoldCursor(true);
+            return true;
+        }
+
         int dpadKey = dpadKeyOf(event);
         if (dpadKey != -1) {
             if (!isEditModeActive()) {
@@ -6168,6 +6253,15 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         if (isUp) {
             boolean h = false;
+            for (Map.Entry<View, Integer> en : buttonKeyMap.entrySet()) {
+                Integer v = en.getValue();
+                if (v != null && keyMatches(v, event)
+                        && "HOLD_CURSOR".equals(String.valueOf(en.getKey().getTag()))) {
+                    setHoldCursor(false);
+                    h = true;
+                    break;
+                }
+            }
             for (Map.Entry<View, Integer> en : buttonKeyMap.entrySet()) {
                 Integer v = en.getValue();
                 if (v != null && keyMatches(v, event)
@@ -6201,6 +6295,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (v != null && keyMatches(v, event)) {
                 View b = entry.getKey();
                 String tag = String.valueOf(b.getTag());
+
+                if ("HOLD_CURSOR".equals(tag)) {
+                    if (!isEditModeActive() && isTargetInForeground) setHoldCursor(true);
+                    handled = true;
+                    continue;
+                }
 
                 if ("HIDE_MOUSE".equals(tag)) {
                     if (!isEditModeActive()) toggleViewModeFromKey();
@@ -6886,8 +6986,25 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (mouseController != null) mouseController.bringCursorToFront();
     }
 
+    // [HOLD CURSOR] show the cursor only while the key is held, then go back to view mode
+    private boolean holdCursorActive = false;
+
+    private void setHoldCursor(boolean down) {
+        if (mouseController == null) return;
+        if (down) {
+            if (!holdCursorActive && mouseController.isMouseActive()) { // view mode, cursor hidden
+                toggleMouseLock();
+                holdCursorActive = !mouseController.isMouseActive();
+            }
+        } else if (holdCursorActive) {
+            holdCursorActive = false;
+            if (!mouseController.isMouseActive()) toggleMouseLock();
+        }
+    }
+
     private void toggleMouseLock() {
         if (isTypingMode) return;
+        holdCursorActive = false; // any other mode change cancels a pending "go back"
         userChangedMouseMode = true; // [CURSOR ON ENTRY] the user chose the mode, never auto-override it
         stopRecoil();
         releaseAllTapHolds();
@@ -8391,7 +8508,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private static final String SHARE_PREFIX2 = "MNV2:";
     private static final int SHARE_MAX_BUTTONS = 60;
     private static final java.util.List<String> SHARE_TYPES = java.util.Arrays.asList(
-            "NORMAL", "DPAD", "HIDE_MOUSE", "RAPID_FIRE", "MOUSE_LOCK", "FIRE", "SWIPE", "ZOOM");
+            "NORMAL", "DPAD", "HIDE_MOUSE", "RAPID_FIRE", "MOUSE_LOCK", "FIRE", "SWIPE", "ZOOM", "HOLD_CURSOR");
 
     private static boolean near(double a, double b) { return Math.abs(a - b) < 0.004; }
     private static int c100(double v) { return (int) Math.round(v * 100.0); }
@@ -8984,6 +9101,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     label = "RAPID";
                     mapBtn.setBackground(makeRapidBg());
                 }
+                else if (type.equals("HOLD_CURSOR")) {
+                    label = "HOLD";
+                    mapBtn.setBackground(makeButtonBg());
+                }
                 else if (type.equals("MOUSE_LOCK")) {
                     label = "LOCK";
                     mapBtn.setBackground(makeButtonBg());
@@ -9149,6 +9270,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
             }
             if (!batchLoading) updateEditModeUI();
 
+            // [1-TAP ADD] show "..." right away so the next key press lands on this button
+            if (askKey) startKeyWait(mapBtnContainer);
+
             if (askKey || useStagger) savePresetToCloud();
         } catch (Exception e) {
             Log.e("OVERLAY", "addNewMappingButton failed", e);
@@ -9213,6 +9337,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private String buttonTypeName(String type) {
         if ("DPAD".equals(type)) return Lang.tr("Joystick");
         if ("HIDE_MOUSE".equals(type)) return Lang.tr("View");
+        if ("HOLD_CURSOR".equals(type)) return Lang.tr("ปลดเมาส์ชั่วคราว");
         if ("RAPID_FIRE".equals(type)) return Lang.tr("Rapid tap");
         if ("MOUSE_LOCK".equals(type)) return Lang.tr("Mouse lock");
         if ("SWIPE".equals(type)) return Lang.tr("Swipe");
@@ -9272,6 +9397,22 @@ public class FloatingService extends Service implements MouseController.MouseEve
             addSideScroll(outer, layout);
 
             if ("HIDE_MOUSE".equals(type)) {
+                // [HOLD CURSOR] temporary mouse unlock key
+                LinearLayout holdRow = cloudRow();
+                btnHoldCursorKey = createSubMenuOption("", "#2E3447", v -> startHkWait(3));
+                btnHoldCursorKey.setTextSize(12f);
+                holdRow.addView(btnHoldCursorKey);
+                layout.addView(holdRow);
+                LinearLayout holdClearRow = cloudRow();
+                holdClearRow.addView(createSubMenuOption(Lang.tr("ล้างคีย์ปลดเมาส์"), "#FF5555", v -> {
+                    cancelHkWait();
+                    holdCursorKeyId = -1;
+                    saveHoldCursorKey();
+                    refreshHoldCursorKeyUi();
+                }));
+                layout.addView(holdClearRow);
+                refreshHoldCursorKeyUi();
+
                 addSensRow(layout, container, 0); // X speed
                 addSensRow(layout, container, 1); // Y speed
                 addYDownSettings(layout, container); // [Y-DOWN]
@@ -9307,7 +9448,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             // [RECOIL MOVED] recoil compensation is set from the fire button's settings
             // [BUTTON DELAY] every tap button; not rapid tap, joystick or view/lock
             if (!"RAPID_FIRE".equals(type) && !"DPAD".equals(type)
-                    && !"HIDE_MOUSE".equals(type) && !"MOUSE_LOCK".equals(type)) {
+                    && !"HIDE_MOUSE".equals(type) && !"MOUSE_LOCK".equals(type) && !"HOLD_CURSOR".equals(type)) {
                 addDelayRow(layout, container);
             }
             if ("FIRE".equals(type)) {
