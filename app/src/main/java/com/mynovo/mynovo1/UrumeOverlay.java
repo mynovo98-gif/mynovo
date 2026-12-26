@@ -26,7 +26,7 @@ public class UrumeOverlay extends View {
     private final ArrayList<int[]> sprites = new ArrayList<>(); // {sx, sy, w, h, dx, dy}
     private final ArrayList<Integer> codes = new ArrayList<>(); // scan code ของแต่ละปุ่ม
     private final Path desk = new Path();
-    private final Runnable recenter = () -> { mouseX = 0; mouseY = 0; OverlayRelay.mouse(0, 0); invalidate(); };
+    private final Runnable recenter = () -> { mouseX = 0; mouseY = 0; invalidate(); };
     private Bitmap sheet;
     private WindowManager wm;
 
@@ -72,7 +72,6 @@ public class UrumeOverlay extends View {
 
     public void detach() {
         held.clear();
-        OverlayRelay.clear();
         removeCallbacks(recenter);
         mouseX = mouseY = 0;
         try { if (wm != null && getParent() != null) wm.removeView(this); } catch (Exception ignored) {}
@@ -80,10 +79,7 @@ public class UrumeOverlay extends View {
     }
 
     public void onKey(int scan, boolean down) {
-        if (down ? held.add(scan) : held.remove(scan)) {
-            OverlayRelay.key(scan, down);
-            invalidate();
-        }
+        if (down ? held.add(scan) : held.remove(scan)) invalidate();
     }
 
     public void onMouse(boolean down) { onKey(MOUSE, down); }
@@ -101,7 +97,6 @@ public class UrumeOverlay extends View {
         final float speed = 0.3f;
         mouseX = Math.max(-45, Math.min(45, mouseX + dx * speed));
         mouseY = Math.max(-22, Math.min(22, mouseY + dy * speed));
-        OverlayRelay.mouse(mouseX, mouseY);
         removeCallbacks(recenter);
         postDelayed(recenter, 600);
         postInvalidateOnAnimation();
@@ -141,7 +136,7 @@ public class UrumeOverlay extends View {
         }
         layer(c, last < 0 ? 2 : 61 + last); // มือ: ท่าพัก หรือท่าของปุ่มล่าสุด
 
-        float px = mouseX / 45, py = mouseY / 22;
+        float px = mouseX / 45, py = -mouseY / 22; // กลับทิศขึ้น/ลง
         float mx = 124 + 56 * px - 22 * py, my = 239 + 12 * px + 15 * py;
         c.save();
         c.translate(mx - 55, my - 47);

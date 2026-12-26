@@ -589,9 +589,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
             content.addView(row);
 
             content.addView(tvW);
-            content.addView(createSizeRow(size, 0, maxLong / 2, maxLong, show));
+            content.addView(createSizeRow(size, 0, maxLong / 2, maxLong, show, portrait));
             content.addView(tvH);
-            content.addView(createSizeRow(size, 1, maxShort / 2, maxShort, show));
+            content.addView(createSizeRow(size, 1, maxShort / 2, maxShort, show, portrait));
             show.run();
 
             Button apply = createSubMenuOption("ใช้ขนาดนี้", "#2E3447",
@@ -630,7 +630,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private View createSizeRow(final int[] size, final int index, final int min, final int max,
-                               final Runnable show) {
+                               final Runnable show, final boolean portrait) {
         final SeekBar bar = new SeekBar(ui());
         bar.setMax(max - min);
         bar.setProgress(Math.max(0, Math.min(max, size[index]) - min));
@@ -640,9 +640,16 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (!fromUser) return;
                 size[index] = min + progress;
                 show.run();
+                applyScreenSizeLive(size[0], size[1], portrait); // [LIVE] เลื่อนแล้วเปลี่ยนทันที
             }
-            @Override public void onStartTrackingTouch(SeekBar s) {}
-            @Override public void onStopTrackingTouch(SeekBar s) {}
+            @Override public void onStartTrackingTouch(SeekBar s) {
+                ratioDragging = true;
+                handler.removeCallbacks(ratioRebuild);
+            }
+            @Override public void onStopTrackingTouch(SeekBar s) {
+                ratioDragging = false;
+                applyScreenSizeLive(size[0], size[1], portrait);
+            }
         });
         final int[] step = { -10, 10 };
         TextView[] btn = { createStepButton("-"), createStepButton("+") };
@@ -652,6 +659,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 size[index] = Math.max(min, Math.min(max, size[index] + d));
                 bar.setProgress(size[index] - min);
                 show.run();
+                applyScreenSizeLive(size[0], size[1], portrait); // [LIVE]
             });
         }
         LinearLayout row = new LinearLayout(ui());
@@ -700,13 +708,52 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     // [MENU SIZE] menus are built with fixed pixel sizes: build them again once the new density is active
+    private boolean ratioDragging = false;
+    private final Runnable ratioRebuild = () -> {
+        if (destroyed || ratioDragging || ratioPageView == null) return;
+        closeRatioPage();
+        rebuildMenusForLanguage();
+        openRatioPage();
+    };
+
     private void rebuildMenusAfterResize() {
-        handler.postDelayed(() -> {
-            if (destroyed || ratioPageView == null) return;
-            closeRatioPage();
-            rebuildMenusForLanguage();
-            openRatioPage();
-        }, 800);
+        handler.removeCallbacks(ratioRebuild); // สร้างเมนูใหม่หลังขนาดนิ่งแล้วเท่านั้น
+        handler.postDelayed(ratioRebuild, 800);
+    }
+
+    // [LIVE] ปรับขนาดระหว่างเลื่อน: ใช้เธรดเดียว และส่งเฉพาะค่าล่าสุด (ข้ามค่าระหว่างทาง)
+    private final Object liveSizeLock = new Object();
+    private int[] liveSizePending;
+    private boolean liveSizeBusy;
+
+    private void applyScreenSizeLive(int longSide, int shortSide, boolean portrait) {
+        synchronized (liveSizeLock) {
+            liveSizePending = new int[] { longSide, shortSide, portrait ? 1 : 0 };
+            if (liveSizeBusy) return;
+            liveSizeBusy = true;
+        }
+        new Thread(() -> {
+            boolean ok = true;
+            while (true) {
+                final int[] next;
+                synchronized (liveSizeLock) {
+                    next = liveSizePending;
+                    liveSizePending = null;
+                    if (next == null) {
+                        liveSizeBusy = false;
+                        break;
+                    }
+                }
+                ok = setScreenSize(next[0], next[1], next[2] == 1);
+                try { Thread.sleep(150); } catch (InterruptedException ignored) {}
+            }
+            final boolean result = ok;
+            handler.post(() -> {
+                refreshRatioButtons();
+                if (result) rebuildMenusAfterResize();
+                else Toast.makeText(this, "เปลี่ยนไม่ได้ เช็ก Shizuku", Toast.LENGTH_SHORT).show();
+            });
+        }).start();
     }
 
     private void applyScreenSize(final int longSide, final int shortSide, final boolean portrait) {
@@ -723,6 +770,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private void closeRatioPage() {
         if (ratioPageView != null) removeViewSafely(ratioPageView);
         ratioPageView = null;
+        ratioDragging = false;
     }
 
     private void restoreNavBlocking() {
@@ -3704,7 +3752,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private void setTypingMode(boolean typing) {
-        OverlayRelay.setPaused(typing);
         if (destroyed || mouseController == null || isTypingMode == typing) return;
         if (typing) {
             if (isWaitingForKey) cancelKeyWait();
@@ -4664,7 +4711,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 urume = style == 0 ? new StandardOverlay(ui())
                         : style == 2 ? new BongoOverlay(ui()) : new UrumeOverlay(ui()); // [BONGO]
             }
-            OverlayRelay.start(this);
             urume.attach(windowManager, overlayType(), ui().getResources().getDisplayMetrics().density);
             applyPetLock();
         } catch (Throwable t) {

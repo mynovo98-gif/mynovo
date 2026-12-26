@@ -133,6 +133,8 @@ public class InputServer {
                 synchronized (injectLock) {
                     if (current == qe.socket) injectTracked(qe.event);
                 }
+            } catch (Throwable t) {
+                System.out.println("inject worker error: " + t); // กันเธรด inject ตายเงียบ
             } finally {
                 qe.event.recycle();
             }
@@ -344,6 +346,11 @@ public class InputServer {
             active = false;
         }
 
+        // [lag fix] MOVE ที่จำนวนนิ้วเท่าเดิมไม่ต้องทำสำเนาใหม่ (ใช้แค่ตอนส่ง CANCEL)
+        if (act == MotionEvent.ACTION_MOVE && lastEvent != null
+                && lastEvent.getPointerCount() == ev.getPointerCount()) {
+            return;
+        }
         if (lastEvent != null) {
             lastEvent.recycle();
             lastEvent = null;

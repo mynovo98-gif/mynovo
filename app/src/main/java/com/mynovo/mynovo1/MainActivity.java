@@ -557,6 +557,28 @@ public class MainActivity extends AppCompatActivity {
         gameHeaderRow.addView(tvMyGameHeader, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         addAppParams.setMargins(0, 0, 0, 0);
+        // ปุ่มคุณภาพภาพ (ซ้ายของปุ่มเพิ่มเกม)
+        TextView btnGraphics = new TextView(this);
+        btnGraphics.setText(Lang.tr("คุณภาพภาพ"));
+        btnGraphics.setTextColor(Color.WHITE);
+        btnGraphics.setTextSize(13f);
+        btnGraphics.setTypeface(null, android.graphics.Typeface.BOLD);
+        btnGraphics.setGravity(Gravity.CENTER);
+        btnGraphics.setPadding(dp(20), dp(6), dp(20), dp(6));
+        styleBg(btnGraphics, "#2563EB");
+        btnGraphics.setOnClickListener(v -> {
+            List<String> names = new ArrayList<>();
+            List<String> packages = new ArrayList<>();
+            for (GameItem item : savedGamesList) {
+                names.add(item.name);
+                packages.add(item.packageName);
+            }
+            GraphicsDialog.show(this, names, packages);
+        });
+        LinearLayout.LayoutParams graphicsParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        graphicsParams.setMargins(0, 0, dp(10), 0);
+        gameHeaderRow.addView(btnGraphics, graphicsParams);
         gameHeaderRow.addView(btnAddApp, addAppParams);
         leftColumn.addView(gameHeaderRow);
         topRow.addView(leftColumn);
