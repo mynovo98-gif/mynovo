@@ -87,6 +87,10 @@ public class MouseController {
 
     // ตัวคูณความเร็วแกน X ทั้งหมดของระบบคงที่
     private static final float CONST_X_SPEED_SCALE = 0.52f;
+    // true = ลดความเร็วแกน X ตามระยะจากจุดวางนิ้ว (สูตร Panda) ควรเปิดคู่กับการวางนิ้วใหม่ตอนหยุด
+    // เพดานระยะแกน X ของระบบคงที่ (กี่เท่าของความกว้างจอ) ตั้งสูงเพราะไม่วางนิ้วใหม่
+    private static final float CONST_X_LIMIT_SCREENS = 1000f;
+    private static final boolean PANDA_X_COMP = false;
 
     // ช่วงปลอดภัยตอนวางนิ้วใหม่ (ใช้เฉพาะเส้นทางโซนแบบเดิม)
     private static final float DOWN_SAFE_X_MIN = 0.22f;
@@ -406,7 +410,7 @@ public class MouseController {
 
     // ===== คืนนิ้วมุมมองกลับจุดเริ่มเมื่อเมาส์หยุด (ระบบคงที่) =====
     // เกมเร่งความเร็วตามระยะจากจุดที่วางนิ้ว ถ้าไม่วางใหม่ การหันครั้งถัดไปจะเร็วกว่าครั้งแรก
-    private static final int DEFAULT_RECENTER_IDLE_MS = 120; // 0 = ปิด
+    private static final int DEFAULT_RECENTER_IDLE_MS = 0; // 0 = ปิด
     private static final float RECENTER_MIN_DIST = 0.04f;   // ขยับไม่ถึง 4% ของจอ ไม่ต้องวางใหม่
     private volatile int recenterIdleMs = DEFAULT_RECENTER_IDLE_MS;
     private boolean recenterArmed = false;
@@ -838,7 +842,7 @@ public class MouseController {
         if (viewY < -yLim) viewY = -yLim;
         else if (viewY > maxScreenHeight + yLim) viewY = maxScreenHeight + yLim;
 
-        final double xLim = maxScreenWidth * VIEW_X_LIMIT_SCREENS;
+        final double xLim = maxScreenWidth * (bitMode ? VIEW_X_LIMIT_SCREENS : CONST_X_LIMIT_SCREENS);
         if (viewX < -xLim) viewX = -xLim;
         else if (viewX > maxScreenWidth + xLim) viewX = maxScreenWidth + xLim;
 
@@ -885,6 +889,7 @@ public class MouseController {
             public void onPointerCaptureChange(boolean hasCapture) {
                 super.onPointerCaptureChange(hasCapture);
                 setUnbufferedSource(hasCapture);
+                android.util.Log.d("MouseDbg", "capture=" + hasCapture);
                 if (!hasCapture && !destroyed && !isPaused && !typingMode) {
                     requestCaptureFast();
                 }
@@ -1282,6 +1287,7 @@ public class MouseController {
                     }
                     final int lostLimit = pressing ? 3 : LOST_POINTER_STREAK_LIMIT;
                     if (tokenGone || lostPointerStreak >= lostLimit) {
+                        android.util.Log.d("MouseDbg", "re-down tokenGone=" + tokenGone + " " + dbg());
                         lostPointerStreak = 0;
                         // [EDGE FIX] วางนิ้วใหม่ในโซนปลอดภัย ไม่ใช่ขอบจอ (กันท่าทางกลับหน้าโฮม/ลากแถบแจ้งเตือน)
                         viewX = Math.max(maxScreenWidth * DOWN_SAFE_X_MIN, Math.min(maxScreenWidth * DOWN_SAFE_X_MAX, viewX));
@@ -1307,14 +1313,6 @@ public class MouseController {
                     applyStraightLine(dx, dy, dtMsFull);
                     dx = slcOut[0];
                     dy = slcOut[1];
-
-                    // ระบบคงที่เท่านั้น: event แรกหลัง "ช่วงเงียบ" บีบให้เท่าเพดาน (ไม่ทิ้งทั้งก้อน)
-                    if (dtMsFull > POST_GAP_MS) {
-                        float capPx = POST_GAP_MAX_V * Math.min(dtMsFull, POST_GAP_CAP_DT_MS);
-                        dx = Math.max(-capPx, Math.min(capPx, dx));
-                        // [แก้อาการหน่วงแกน Y] ไม่บีบ dy: แกน X ข้ามเพดานนี้อยู่แล้ว (ใช้ sumDx ดิบ) และต้นฉบับ
-                        // (xc3 -> pw7) ก็ไม่บีบ ทำให้ Y ช้ากว่า X ตอนเริ่มขยับหลังหยุดนิ่ง >150ms
-                    }
 
                     // ระบบคงที่เท่านั้น: เพดานความเร็วดิบ (ตอนนี้ปิดอยู่ = 0)
                     {
@@ -1342,33 +1340,14 @@ public class MouseController {
 
                     {
                         // ===== โซนความเร็วคงที่ =====
-                        // โมเดล 3 + X_USE_ORIG_SENS: ความไวแกน X ตามต้นฉบับ (V1/500) แทน gain*viewSensX*scale
-                        // [แก้] เมื่อเปิด SLC แกน Y ใช้ dx ที่ผ่าน SLC (slcOut[0]) แทน sumDx ดิบ
-                        // (เดิมแกน X ใช้ sumDx ดิบเสมอ ค่าที่ SLC แก้จึงถูกทิ้ง) ใช้ slcOut[0] เพื่อไม่ให้โดนเพดาน POST_GAP
-                        final float dxIn = (X_DIST_MODEL == 3 && X_YC3_RAW_INPUT)
-                                ? (slcYEnabled
-                                        ? slcOut[0]
-                                        : Math.max(-MAX_FRAME_DELTA_X, Math.min(MAX_FRAME_DELTA_X, sumDx)))
-                                : dx;
-                        final float mvX = dx * gain * (viewSensX / VIEW_SPEED_SCALE_X) * CONST_PANDA_BASE; // สูตรเดียวกับแกน Y
-
-                        // แกน Y: ชะลอเฉพาะตอนนิ้วเสมือนอยู่นอกจอ
-                        if (Y_USE_ORIG_SENS && yOrigSens > 0f) {
-                            // แบบต้นฉบับ: dy ดิบ x (verticalSensitivity/500) เหมือนแกน X
-                            // [แก้] ใช้ dy ที่ผ่าน SLC เมื่อเปิด SLC แกนใดแกนหนึ่ง (เดิมเช็คแค่ slcYEnabled ทำให้ SLC แกน X ไม่มีผลต่อ Y)
-                            final float dyIn = (slcXEnabled || slcYEnabled)
-                                    ? dy
-                                    : Math.max(-1_000_000f, Math.min(1_000_000f, sumDy));
-                            final float yDownRatio = viewSensY > 0f ? viewSensYDown / viewSensY : 1f;
-                            final float yUp = yOrigSens;
-                            final float yMul = dyIn > 0f
-                                    ? (yOrigSensDown > 0f ? yOrigSensDown : yUp * yDownRatio) // ลง
-                                    : yUp;                                                             // ขึ้น
-                            viewY += dyIn * yMul;
-                        } else {
-                            viewY += dy * gain * ((dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE
-                                    * constOffscreenFactor((float) viewY, maxScreenHeight, offGainY);
+                        // สูตรแบบ Panda: ขยับเมาส์ x ความไว x 2^(-5 x 0.25) ทั้งแกน X และ Y
+                        float mvX = dx * gain * (viewSensX / VIEW_SPEED_SCALE_X) * CONST_PANDA_BASE;
+                        // ชดเชยแกน X แบบ Panda (โหมด Free Fire): d = ระยะจากจุดวางนิ้ว เทียบความกว้างจอ
+                        if (PANDA_X_COMP) {
+                            final float d = (float) Math.abs(viewX - anchorX) / Math.max(1f, maxScreenWidth);
+                            mvX *= 0.98f / (6f * d * d + 1f) + 0.02f;
                         }
+                        viewY += dy * gain * ((dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE;
                         if (VIEW_Y_FREE_IN_ZONE) {
                             final double yLim = maxScreenHeight * VIEW_Y_LIMIT_SCREENS;
                             if (viewY < -yLim) viewY = -yLim;
@@ -1377,8 +1356,8 @@ public class MouseController {
 
                         // แกน X ลากทะลุขอบจอได้
                         if (VIEW_X_FREE_IN_ZONE) {
-                            viewX += mvX * constOffscreenFactor((float) viewX, maxScreenWidth, offGainX);
-                            final double xLim = maxScreenWidth * VIEW_X_LIMIT_SCREENS;
+                            viewX += mvX;
+                            final double xLim = maxScreenWidth * CONST_X_LIMIT_SCREENS;
                             if (viewX < -xLim) viewX = -xLim;
                             else if (viewX > maxScreenWidth + xLim) viewX = maxScreenWidth + xLim;
 
