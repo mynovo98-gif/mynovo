@@ -19,7 +19,7 @@ import java.util.ArrayList;
 public class BongoOverlay extends UrumeOverlay {
     private static final float W = 612, H = 354;
     // ปรับตำแหน่งเอฟเฟกต์คลิก: X บวก = ไปขวา, Y บวก = ลงล่าง
-    private static final int CLICK_DX = 10, CLICK_DY = -20;
+    private static final int CLICK_DX = 0, CLICK_DY = 0;
     // ความไวและระยะลากของมือเมาส์
     private static final float SENS = 0.6f, MIN_X = -35, MAX_X = 25, MIN_Y = -25, MAX_Y = 22;
     // ลำดับรูปใน sprites: ฉาก, มือเมาส์, อุ้งเท้าพัก, หยดน้ำตอนคลิก แล้วตามด้วย {แขน, ปุ่มสว่าง} ของแต่ละปุ่ม
