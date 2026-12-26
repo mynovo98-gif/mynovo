@@ -395,6 +395,58 @@ public class MouseController {
         return 1f - (1f - gain) * t;
     }
 
+    // ===== ความไวนอกจอ (ระบบคงที่) ปรับได้จากหน้าตั้งค่า: 1.0 = ไม่ลด =====
+    private volatile float offGainX = CONST_OFFSCREEN_GAIN_X;
+    private volatile float offGainY = CONST_OFFSCREEN_GAIN_Y;
+
+    public void setViewOffscreenGain(float x, float y) {
+        offGainX = Math.max(0.05f, Math.min(1f, x));
+        offGainY = Math.max(0.05f, Math.min(1f, y));
+    }
+
+    // ===== คืนนิ้วมุมมองกลับจุดเริ่มเมื่อเมาส์หยุด (ระบบคงที่) =====
+    // เกมเร่งความเร็วตามระยะจากจุดที่วางนิ้ว ถ้าไม่วางใหม่ การหันครั้งถัดไปจะเร็วกว่าครั้งแรก
+    private static final int DEFAULT_RECENTER_IDLE_MS = 120; // 0 = ปิด
+    private static final float RECENTER_MIN_DIST = 0.04f;   // ขยับไม่ถึง 4% ของจอ ไม่ต้องวางใหม่
+    private volatile int recenterIdleMs = DEFAULT_RECENTER_IDLE_MS;
+    private boolean recenterArmed = false;
+
+    public void setViewRecenterIdleMs(int ms) {
+        recenterIdleMs = Math.max(0, Math.min(1000, ms));
+    }
+
+    private final Runnable idleRecenter = new Runnable() {
+        @Override
+        public void run() {
+            recenterArmed = false;
+            final int wait = recenterIdleMs;
+            if (wait <= 0 || destroyed || isPaused || typingMode || !isMouseMode || bitMode
+                    || mouseMoveToken == 0) return;
+            final long idle = (System.nanoTime() - lastMoveNs) / 1_000_000L;
+            // ยังขยับอยู่ หรือกดยิงค้างอยู่ -> รอรอบหน้า
+            if (pressing || idle < wait) {
+                recenterArmed = true;
+                injectHandler.postDelayed(this, pressing ? wait : Math.max(1L, wait - idle));
+                return;
+            }
+            final float homeX = hasCustomTarget ? targetBtnX : maxScreenWidth * 0.75f;
+            final float homeY = Math.max(maxScreenHeight * DOWN_SAFE_Y_MIN, Math.min(maxScreenHeight * DOWN_SAFE_Y_MAX,
+                    hasCustomTarget ? targetBtnY : maxScreenHeight * 0.5f));
+            if (Math.abs(viewX - homeX) < maxScreenWidth * RECENTER_MIN_DIST
+                    && Math.abs(viewY - homeY) < maxScreenHeight * RECENTER_MIN_DIST) return;
+            cancelViewInject();
+            recenterTo(homeX, homeY, true); // UP ที่ตำแหน่งจริง แล้ว DOWN ที่จุดเริ่ม
+            sentX = viewX;
+            sentY = viewY;
+        }
+    };
+
+    private void armIdleRecenter() {
+        if (recenterArmed || recenterIdleMs <= 0) return;
+        recenterArmed = true;
+        injectHandler.postDelayed(idleRecenter, recenterIdleMs);
+    }
+
     private final Context context;
     private final WindowManager windowManager;
 
@@ -481,6 +533,8 @@ public class MouseController {
     private void cancelViewInject() {
         injectHandler.removeCallbacks(injectRunnable);
         injectHandler.removeCallbacks(pandaTick);
+        injectHandler.removeCallbacks(idleRecenter);
+        recenterArmed = false;
         injectScheduled = false;
         if (frameQueued) {
             frameQueued = false;
@@ -1284,6 +1338,8 @@ public class MouseController {
                         break;
                     }
 
+                    armIdleRecenter();
+
                     {
                         // ===== โซนความเร็วคงที่ =====
                         // โมเดล 3 + X_USE_ORIG_SENS: ความไวแกน X ตามต้นฉบับ (V1/500) แทน gain*viewSensX*scale
@@ -1311,7 +1367,7 @@ public class MouseController {
                             viewY += dyIn * yMul;
                         } else {
                             viewY += dy * gain * ((dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE
-                                    * constOffscreenFactor((float) viewY, maxScreenHeight, CONST_OFFSCREEN_GAIN_Y);
+                                    * constOffscreenFactor((float) viewY, maxScreenHeight, offGainY);
                         }
                         if (VIEW_Y_FREE_IN_ZONE) {
                             final double yLim = maxScreenHeight * VIEW_Y_LIMIT_SCREENS;
@@ -1321,7 +1377,7 @@ public class MouseController {
 
                         // แกน X ลากทะลุขอบจอได้
                         if (VIEW_X_FREE_IN_ZONE) {
-                            viewX += mvX * constOffscreenFactor((float) viewX, maxScreenWidth, CONST_OFFSCREEN_GAIN_Y);
+                            viewX += mvX * constOffscreenFactor((float) viewX, maxScreenWidth, offGainX);
                             final double xLim = maxScreenWidth * VIEW_X_LIMIT_SCREENS;
                             if (viewX < -xLim) viewX = -xLim;
                             else if (viewX > maxScreenWidth + xLim) viewX = maxScreenWidth + xLim;
