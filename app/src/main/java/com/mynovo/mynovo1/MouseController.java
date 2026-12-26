@@ -81,6 +81,10 @@ public class MouseController {
     private static final float CONST_OFFSCREEN_GAIN_Y = 1.0f;
     private static final float CONST_OFFSCREEN_BAND = 1.0f;
 
+    // ค่าแกน X/Y ของระบบคงที่ ยกจาก Panda Mouse: ตัวคูณ = 2^(ค่า x 0.25), ค่าเริ่มต้นของ Panda = -5 (~0.42)
+    // ในแอปเรา ช่อง X/Y = 1.0 เท่ากับค่าเริ่มต้นของ Panda (ใช้เฉพาะระบบคงที่)
+    private static final float CONST_PANDA_BASE = (float) Math.pow(2.0, -5.0 * 0.25);
+
     // ตัวคูณความเร็วแกน X ทั้งหมดของระบบคงที่
     private static final float CONST_X_SPEED_SCALE = 0.52f;
 
@@ -457,9 +461,26 @@ public class MouseController {
         }
     };
 
+    // จังหวะ Hz แบบ Panda Mouse (ระบบคงที่): ส่งทันทีครั้งแรก แล้วส่งตำแหน่งสะสมทุกคาบคงที่ หยุดเมื่อเมาส์ไม่ขยับ
+    private double sentX, sentY;
+    private final Runnable pandaTick = new Runnable() {
+        @Override
+        public void run() {
+            injectScheduled = false;
+            if (destroyed || isPaused || !isMouseMode || mouseMoveToken == 0 || viewInjectHz <= 0) return;
+            if (viewX == sentX && viewY == sentY) return;
+            doViewInject();
+            sentX = viewX;
+            sentY = viewY;
+            injectScheduled = true;
+            injectHandler.postDelayed(this, Math.max(1L, 1000L / viewInjectHz)); // 125=8ms, 250=4ms, 500=2ms
+        }
+    };
+
     // ยกเลิกงานส่งตำแหน่งที่นัดไว้ทั้งหมด (ทั้งแบบ Hz และแบบซิงค์เฟรม)
     private void cancelViewInject() {
         injectHandler.removeCallbacks(injectRunnable);
+        injectHandler.removeCallbacks(pandaTick);
         injectScheduled = false;
         if (frameQueued) {
             frameQueued = false;
@@ -1089,6 +1110,12 @@ public class MouseController {
             return;
         }
 
+        // ระบบคงที่ใช้จังหวะแบบ Panda / ระบบบิตใช้แบบเดิมด้านล่าง
+        if (!bitMode) {
+            if (!injectScheduled) pandaTick.run();
+            return;
+        }
+
         long intervalNs = 1_000_000_000L / viewInjectHz;
         long waitNs = lastInjectNs + intervalNs - System.nanoTime();
 
@@ -1267,7 +1294,7 @@ public class MouseController {
                                         ? slcOut[0]
                                         : Math.max(-MAX_FRAME_DELTA_X, Math.min(MAX_FRAME_DELTA_X, sumDx)))
                                 : dx;
-                        final float mvX = dx * gain * viewSensX; // สูตรเดียวกับแกน Y
+                        final float mvX = dx * gain * (viewSensX / VIEW_SPEED_SCALE_X) * CONST_PANDA_BASE; // สูตรเดียวกับแกน Y
 
                         // แกน Y: ชะลอเฉพาะตอนนิ้วเสมือนอยู่นอกจอ
                         if (Y_USE_ORIG_SENS && yOrigSens > 0f) {
@@ -1283,7 +1310,7 @@ public class MouseController {
                                     : yUp;                                                             // ขึ้น
                             viewY += dyIn * yMul;
                         } else {
-                            viewY += dy * gain * (dy > 0f ? viewSensYDown : viewSensY)
+                            viewY += dy * gain * ((dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE
                                     * constOffscreenFactor((float) viewY, maxScreenHeight, CONST_OFFSCREEN_GAIN_Y);
                         }
                         if (VIEW_Y_FREE_IN_ZONE) {
