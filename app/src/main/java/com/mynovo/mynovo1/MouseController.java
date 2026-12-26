@@ -90,7 +90,7 @@ public class MouseController {
     // true = ลดความเร็วแกน X ตามระยะจากจุดวางนิ้ว (สูตร Panda) ควรเปิดคู่กับการวางนิ้วใหม่ตอนหยุด
     // เพดานระยะแกน X ของระบบคงที่ (กี่เท่าของความกว้างจอ) ตั้งสูงเพราะไม่วางนิ้วใหม่
     private static final float CONST_X_LIMIT_SCREENS = 1000f;
-    private static final boolean PANDA_X_COMP = false;
+    private static final boolean PANDA_X_COMP = true;
     // true = แกน Y ใช้สูตรชดเชยตัวเดียวกับแกน X (X/Y เท่ากันทั้งในจอและนอกจอ)
     // false = แกน Y ไม่ชดเชย เหมือน Panda Mouse ต้นฉบับ (ซอร์สต้นฉบับชดเชยเฉพาะแกน X)
     private static final boolean PANDA_Y_COMP = false;
