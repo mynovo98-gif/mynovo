@@ -5487,6 +5487,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (isViewTouched(restView, x, y)) targetUiView = restView;
             else if (isViewTouched(warningDialogView, x, y)) targetUiView = warningDialogView;
             else if (isViewTouched(floatingView, x, y)) targetUiView = floatingView;
+            else if (!isEditModeActive() && !webLocked() && isViewTouched(webFloat, x, y)) targetUiView = webFloat; // [WEB FLOAT]
             else if (isViewTouched(gifChooseView, x, y)) targetUiView = gifChooseView;
             else if (isViewTouched(restSetView, x, y)) targetUiView = restSetView;
             else if (isViewTouched(crosshairSetView, x, y)) targetUiView = crosshairSetView; // [AIM]
@@ -7334,11 +7335,404 @@ public class FloatingService extends Service implements MouseController.MouseEve
         return g;
     }
 
+    // ===== [LINKS] the user types any URL; saved on the device =====
+    private static final int LINK_SLOTS = 3;
+
+    private void addLinkButtons(LinearLayout layout) {
+        final SharedPreferences cp = getSharedPreferences("MynovoCore", MODE_PRIVATE);
+        layout.addView(createCompactLabel("ลิงก์ของฉัน (URL)"));
+        for (int i = 0; i < LINK_SLOTS; i++) {
+            final String key = "link_url_" + i;
+            final EditText et = new EditText(ui());
+            et.setText(cp.getString(key, ""));
+            et.setHint("วาง URL ที่ " + (i + 1));
+            et.setHintTextColor(Color.parseColor("#5C6280"));
+            et.setTextColor(Color.WHITE);
+            et.setTextSize(12f);
+            et.setSingleLine(true);
+            et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+            et.setImeOptions(EditorInfo.IME_ACTION_DONE);
+            et.setPadding(dpToPx(10), dpToPx(8), dpToPx(10), dpToPx(8));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.parseColor("#0F111A"));
+            bg.setCornerRadius(dpToPx(8));
+            bg.setStroke(dpToPx(1), Color.parseColor("#2E3447"));
+            et.setBackground(bg);
+            et.addTextChangedListener(new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+                @Override public void afterTextChanged(Editable s) {
+                    cp.edit().putString(key, s.toString().trim()).apply();
+                }
+            });
+            et.setOnEditorActionListener((tv, actionId, ev) -> {
+                et.clearFocus();
+                setConfigFocusable(false);
+                return true;
+            });
+            et.setOnTouchListener((v, ev) -> {
+                if (ev.getAction() == MotionEvent.ACTION_DOWN) {
+                    setConfigFocusable(true); // let the keyboard type into this field
+                    et.post(et::requestFocus);
+                }
+                return false;
+            });
+
+            Button open = createSubMenuOption("เปิด", "#44496B", v -> openLink(et.getText().toString()));
+            open.setLayoutParams(new LinearLayout.LayoutParams(dpToPx(52), dpToPx(38)));
+            open.setPadding(0, 0, 0, 0);
+            open.setTextSize(12f);
+
+            Button floatBtn = createSubMenuOption("ลอย", "#44496B", v -> showWebFloat(et.getText().toString()));
+            LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(dpToPx(52), dpToPx(38));
+            fLp.leftMargin = dpToPx(4);
+            floatBtn.setLayoutParams(fLp);
+            floatBtn.setPadding(0, 0, 0, 0);
+            floatBtn.setTextSize(12f);
+
+            LinearLayout row = cloudRow();
+            row.setPadding(0, dpToPx(3), 0, dpToPx(3));
+            LinearLayout.LayoutParams etLp = new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            etLp.rightMargin = dpToPx(6);
+            row.addView(et, etLp);
+            row.addView(open);
+            row.addView(floatBtn);
+            layout.addView(row);
+        }
+
+        final Button lock = createSubMenuOption("", "#2E3447", null);
+        final Runnable showLock = () -> {
+            boolean locked = webLocked();
+            lock.setText(locked ? "เว็บลอย: ล็อคอยู่" : "เว็บลอย: ปรับได้");
+            styleModeButton(lock, locked);
+        };
+        lock.setOnClickListener(v -> {
+            setWebLocked(!webLocked());
+            showLock.run();
+        });
+        showLock.run();
+        LinearLayout webRow = cloudRow();
+        webRow.addView(lock);
+        webRow.addView(createSubMenuOption("ปิดเว็บลอย", "#6B2E2E", v -> closeWebFloat()));
+        layout.addView(webRow);
+
+        // opacity 10-100%
+        int pct = Math.max(10, Math.min(100, webPrefs().getInt("web_float_alpha", 100)));
+        final TextView tvAlpha = createCompactLabel("ความทึบเว็บลอย: " + pct + "%");
+        layout.addView(tvAlpha);
+        SeekBar alphaBar = new SeekBar(ui());
+        alphaBar.setMax(90);
+        alphaBar.setProgress(pct - 10);
+        alphaBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                int value = 10 + progress;
+                tvAlpha.setText("ความทึบเว็บลอย: " + value + "%");
+                webPrefs().edit().putInt("web_float_alpha", value).apply();
+                applyWebWindowState();
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {}
+        });
+        addTightSeekBar(layout, alphaBar);
+    }
+
+    // ===== [WEB FLOAT] a web page floating over the game: drag the top bar to move, drag the corner to resize =====
+    private FrameLayout webFloat = null;
+    private android.webkit.WebView webView = null;
+    private View webHeader = null;
+    private View webHandle = null;
+    private WindowManager webWm = null;
+    private WindowManager.LayoutParams webParams = null;
+
+    private SharedPreferences webPrefs() {
+        return getSharedPreferences("MynovoCore", MODE_PRIVATE);
+    }
+
+    private boolean webLocked() {
+        return webPrefs().getBoolean("web_float_lock", false);
+    }
+
+    private void setWebLocked(boolean locked) {
+        webPrefs().edit().putBoolean("web_float_lock", locked).apply();
+        applyWebWindowState();
+    }
+
+    private void showWebFloat(String text) {
+        String url = text.trim();
+        if (url.isEmpty()) {
+            Toast.makeText(this, "ยังไม่ได้ใส่ URL", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!url.contains("://")) url = "https://" + url;
+        if (!url.startsWith("https://") && !url.startsWith("http://")) {
+            Toast.makeText(this, "หน้าต่างลอยเปิดได้เฉพาะลิงก์เว็บ", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        webPrefs().edit().putString("web_float_url", url).putBoolean("web_float_lock", false).apply();
+        removeWebFloat();
+        // close the settings window so the new window can be moved right away
+        closeSubWindows();
+        if (menuView != null) menuView.setVisibility(View.GONE);
+        if (floatingView != null) floatingView.setVisibility(View.VISIBLE);
+        updateEditModeUI();
+        ensureWebFloat();
+    }
+
+    private void closeWebFloat() {
+        webPrefs().edit().remove("web_float_url").apply();
+        removeWebFloat();
+    }
+
+    private void removeWebFloat() {
+        try {
+            if (webFloat != null && webFloat.getParent() != null && webWm != null) webWm.removeView(webFloat);
+        } catch (Exception ignored) {}
+        try {
+            if (webView != null) {
+                if (webView.getParent() != null) ((android.view.ViewGroup) webView.getParent()).removeView(webView);
+                webView.destroy();
+            }
+        } catch (Exception ignored) {}
+        webFloat = null;
+        webView = null;
+        webHeader = null;
+        webHandle = null;
+        webWm = null;
+        webParams = null;
+    }
+
+    // also called by the focus guard: restores the window after a restart and follows the overlay to another display
+    private void ensureWebFloat() {
+        if (destroyed || !overlayBuilt || windowManager == null || !isTargetInForeground) return;
+        String url = webPrefs().getString("web_float_url", "");
+        if (url.isEmpty()) return;
+        if (webFloat != null && webWm == windowManager && webFloat.getParent() != null) return;
+        removeWebFloat();
+        createWebFloat(url);
+    }
+
+    private void createWebFloat(String url) {
+        try {
+            SharedPreferences cp = webPrefs();
+            int[] scr = realScreenSize();
+            final int bar = dpToPx(30);
+
+            FrameLayout root = new FrameLayout(ui());
+            LinearLayout column = new LinearLayout(ui());
+            column.setOrientation(LinearLayout.VERTICAL);
+            root.addView(column, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+            LinearLayout header = new LinearLayout(ui());
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            header.setBackgroundColor(Color.parseColor("#E6151823"));
+
+            TextView title = new TextView(ui());
+            title.setText("≡ ลากตรงนี้");
+            title.setTextColor(Color.WHITE);
+            title.setTextSize(12f);
+            title.setSingleLine(true);
+            title.setGravity(Gravity.CENTER_VERTICAL);
+            title.setPadding(dpToPx(8), 0, 0, 0);
+            header.addView(title, new LinearLayout.LayoutParams(0, bar, 1f));
+
+            TextView lock = new TextView(ui());
+            lock.setText("ล็อค");
+            lock.setTextColor(Color.parseColor("#8BE9FD"));
+            lock.setGravity(Gravity.CENTER);
+            lock.setOnClickListener(v -> setWebLocked(true));
+            header.addView(lock, new LinearLayout.LayoutParams(dpToPx(44), bar));
+
+            TextView close = new TextView(ui());
+            close.setText("X");
+            close.setTextColor(Color.parseColor("#FF5555"));
+            close.setGravity(Gravity.CENTER);
+            close.setOnClickListener(v -> handler.post(this::closeWebFloat));
+            header.addView(close, new LinearLayout.LayoutParams(dpToPx(34), bar));
+            column.addView(header, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, bar));
+
+            android.webkit.WebView web = new android.webkit.WebView(ui());
+            web.setBackgroundColor(Color.TRANSPARENT); // alert widgets stay see-through
+            android.webkit.WebSettings ws = web.getSettings();
+            ws.setJavaScriptEnabled(true);
+            ws.setDomStorageEnabled(true);
+            ws.setMediaPlaybackRequiresUserGesture(false); // alert sounds
+            ws.setAllowFileAccess(false);
+            ws.setAllowContentAccess(false);
+            ws.setUseWideViewPort(true);
+            ws.setLoadWithOverviewMode(true);
+            web.setWebViewClient(new android.webkit.WebViewClient() {
+                @SuppressWarnings("deprecation")
+                @Override public boolean shouldOverrideUrlLoading(android.webkit.WebView w, String next) {
+                    return !(next.startsWith("https://") || next.startsWith("http://"));
+                }
+            });
+            column.addView(web, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+            TextView handle = new TextView(ui());
+            handle.setText("◢");
+            handle.setTextColor(Color.parseColor("#00E5C0"));
+            handle.setTextSize(20f);
+            handle.setGravity(Gravity.BOTTOM | Gravity.END);
+            root.addView(handle, new FrameLayout.LayoutParams(
+                    dpToPx(36), dpToPx(36), Gravity.BOTTOM | Gravity.END));
+
+            final WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    Math.min(scr[0], cp.getInt("web_float_w", dpToPx(260))),
+                    Math.min(scr[1], cp.getInt("web_float_h", dpToPx(180))),
+                    overlayType(),
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                            | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                    PixelFormat.TRANSLUCENT);
+            lp.gravity = Gravity.TOP | Gravity.START;
+            lp.x = Math.max(0, Math.min(scr[0] - lp.width, cp.getInt("web_float_x", dpToPx(60))));
+            lp.y = Math.max(0, Math.min(scr[1] - lp.height, cp.getInt("web_float_y", dpToPx(60))));
+
+            title.setOnTouchListener(webDragListener(false));
+            handle.setOnTouchListener(webDragListener(true));
+
+            windowManager.addView(root, lp);
+            webFloat = root;
+            webView = web;
+            webHeader = header;
+            webHandle = handle;
+            webWm = windowManager;
+            webParams = lp;
+            web.loadUrl(url);
+            applyWebWindowState();
+            bringCursorToFront();
+        } catch (Exception e) {
+            Log.e("WEB", "createWebFloat failed", e);
+            webPrefs().edit().remove("web_float_url").apply(); // do not retry forever
+            removeWebFloat();
+            Toast.makeText(this, "สร้างหน้าต่างเว็บไม่ได้", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    // resize = false: move the window / true: change width and height
+    private View.OnTouchListener webDragListener(final boolean resize) {
+        return new View.OnTouchListener() {
+            private int a, b;
+            private float downX, downY;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent e) {
+                if (webParams == null || webWm == null || webFloat == null) return false;
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        a = resize ? webParams.width : webParams.x;
+                        b = resize ? webParams.height : webParams.y;
+                        downX = e.getRawX();
+                        downY = e.getRawY();
+                        return true;
+                    case MotionEvent.ACTION_MOVE: {
+                        int[] scr = realScreenSize();
+                        int na = a + Math.round(e.getRawX() - downX);
+                        int nb = b + Math.round(e.getRawY() - downY);
+                        if (resize) {
+                            webParams.width = Math.max(dpToPx(120), Math.min(scr[0], na));
+                            webParams.height = Math.max(dpToPx(80), Math.min(scr[1], nb));
+                        } else {
+                            webParams.x = Math.max(0, Math.min(scr[0] - webParams.width, na));
+                            webParams.y = Math.max(0, Math.min(scr[1] - webParams.height, nb));
+                        }
+                        try { webWm.updateViewLayout(webFloat, webParams); } catch (Exception ignored) {}
+                        return true;
+                    }
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        webPrefs().edit()
+                                .putInt("web_float_x", webParams.x)
+                                .putInt("web_float_y", webParams.y)
+                                .putInt("web_float_w", webParams.width)
+                                .putInt("web_float_h", webParams.height)
+                                .apply();
+                        return true;
+                }
+                return false;
+            }
+        };
+    }
+
+    // locked = touches go through to the game; outside the game the window is invisible
+    private void applyWebWindowState() {
+        if (webFloat == null || webParams == null || webWm == null) return;
+        boolean locked = webLocked();
+        boolean visible = isTargetInForeground;
+        // INVISIBLE keeps the page where it is when the bar is hidden
+        webHeader.setVisibility(locked ? View.INVISIBLE : View.VISIBLE);
+        webHandle.setVisibility(locked ? View.INVISIBLE : View.VISIBLE);
+        if (locked || !visible) webParams.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        else webParams.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        // Android 12+ blocks touches passing through windows above 0.8 opacity
+        boolean limit = locked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
+        float chosen = Math.max(10, Math.min(100, webPrefs().getInt("web_float_alpha", 100))) / 100f;
+        webParams.alpha = !visible ? 0f : limit ? Math.min(0.79f, chosen) : chosen;
+        try { webWm.updateViewLayout(webFloat, webParams); } catch (Exception ignored) {}
+    }
+
+    // while typing a URL the settings window takes focus and the keyboard goes back to the system
+    private boolean configFocused = false;
+
+    private void setConfigFocusable(boolean on) {
+        if (configFocused == on) return;
+        configFocused = on;
+        settingsTextEditing = on;
+        updateKbGrab();
+        try {
+            if (iconSettingsView == null || configParams == null || iconSettingsView.getParent() == null) return;
+            if (on) {
+                configParams.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+                configParams.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
+                configParams.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN;
+            } else {
+                configParams.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+            }
+            windowManager.updateViewLayout(iconSettingsView, configParams);
+        } catch (Exception ignored) {}
+    }
+
+    // open in the browser, on the same display as the overlay
+    private void openLink(String url) {
+        url = url.trim();
+        if (url.isEmpty()) {
+            Toast.makeText(this, "ยังไม่ได้ใส่ URL", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        // "example.com" -> "https://example.com"
+        if (!url.contains("://") && !url.startsWith("mailto:") && !url.startsWith("tel:")) {
+            url = "https://" + url;
+        }
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            android.os.Bundle opts = null;
+            if (Build.VERSION.SDK_INT >= 26 && targetDisplay != null) {
+                android.app.ActivityOptions ao = android.app.ActivityOptions.makeBasic();
+                ao.setLaunchDisplayId(targetDisplay.getDisplayId());
+                opts = ao.toBundle();
+            }
+            startActivity(i, opts);
+            // close the settings window so it does not cover the browser
+            closeSubWindows();
+            if (menuView != null) menuView.setVisibility(View.GONE);
+            if (floatingView != null) floatingView.setVisibility(View.VISIBLE);
+            updateEditModeUI();
+        } catch (Exception e) {
+            Log.w("LINK", "open failed: " + e);
+            Toast.makeText(this, "เปิดลิงก์ไม่ได้", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private void createIconSettingsWindow() {
         try {
             final LinearLayout outer = sidePanel(Lang.tr("System Settings"), v -> {
                 if (isWaitingToggleKey) cancelToggleKeyWait();
                 if (isWaitingForKey) cancelKeyWait();
+                setConfigFocusable(false);
                 iconSettingsView.setVisibility(View.GONE);
                 menuView.setVisibility(View.VISIBLE);
                 updateEditModeUI();
@@ -7624,6 +8018,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             // [REC] screen recording + instant replay
 
             
+
+            addLinkButtons(layout); // [LINKS]
 
             configParams = sidePanelParams();
 
@@ -8279,6 +8675,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (isWaitingToggleKey) cancelToggleKeyWait();
             if (isWaitingForKey) cancelKeyWait();
             closeButtonSettings();
+            setConfigFocusable(false); // [LINKS]
             removeViewSafely(menuView);
             removeViewSafely(addMenuView);
             removeViewSafely(iconSettingsView);
@@ -8442,6 +8839,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         closeRatioPage(); // [16:9 PAGE]
         closeRecWindow();
         closeButtonSettings();
+        setConfigFocusable(false); // [LINKS]
         if (addMenuView != null) addMenuView.setVisibility(View.GONE);
         if (iconSettingsView != null) iconSettingsView.setVisibility(View.GONE);
         if (cloudView != null) cloudView.setVisibility(View.GONE);
@@ -9233,6 +9631,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         if (nowMs - awaySince >= AWAY_STOP_MS) {
                             suspended = true; // the service stays alive, only the system settings are put back
                             suspendSystemSettings();
+                            handler.post(() -> stopCaptureWhenAway());
                         }
                     }
                 }
@@ -9300,6 +9699,17 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }).start();
     }
 
+    // away from the game: finish the recording file, turn instant replay off and give up screen capture
+    private void stopCaptureWhenAway() {
+        if (destroyed || recorder == null || isTargetInForeground || pickerOpen) return;
+        final ScreenRecorder r = recorder;
+        recorder = null; // rec() creates a new one next time (asks for capture again)
+        recProjectionGranted = false;
+        new Thread(() -> {
+            try { r.release(); } catch (Throwable t) { Log.w("REC", "release failed: " + t); }
+        }, "RecAway").start();
+    }
+
     private void resumeSystemSettings() {
         new Thread(() -> {
             synchronized (this) {
@@ -9327,6 +9737,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         if (floatingView == null) return;
 
+        if (nowForeground) ensureWebFloat(); // [WEB FLOAT]
+        else removeWebFloat(); // destroy the page so scripts, video and sound really stop
         refreshCrosshair(); // [AIM] โชว์เฉพาะตอนอยู่ในเกม
         refreshUrume(); // [URUME]
 
@@ -9398,6 +9810,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 checkIdleRest(); // [REST]
                 // [REC] create / re-create the bottom replay bar (also follows the overlay to another display)
                 ensureReplayBar();
+                ensureWebFloat(); // [WEB FLOAT]
                 // [KB] a grab is wanted but InputServer is not connected yet (e.g. activate.sh run later) -> try reconnecting
                 // [lag fix] previously retried every 400 ms constantly, now every 3 seconds
                 if (kbGrabRequested && !ShellServerClient.isConnected()) {
@@ -9605,6 +10018,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     @Override
     public void onDestroy() {
         removeTapDots();
+        removeWebFloat(); // [WEB FLOAT]
         hideRestScreen(); // [REST]
         removeTouchWatcher();
         destroyed = true;
