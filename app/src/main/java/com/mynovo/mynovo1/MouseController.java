@@ -77,13 +77,13 @@ public class MouseController {
 
 
     // ความเร็วตอนนิ้วเสมือนอยู่นอกจอ (ระบบคงที่) 1.0 = ไม่ลด
-    private static final float CONST_OFFSCREEN_GAIN_X = 0.5f; // ความเร็วแกน X เมื่อนิ้วอยู่ห่างขอบจอ >= CONST_OFFSCREEN_BAND จอ (1.0 = ไม่หน่วง) ใช้ร่วมกับ xDistFactor()
-    private static final float CONST_OFFSCREEN_GAIN_Y = 0.5f;
+    private static final float CONST_OFFSCREEN_GAIN_X = 0.1f; // ความเร็วแกน X เมื่อนิ้วอยู่ห่างขอบจอ >= CONST_OFFSCREEN_BAND จอ (1.0 = ไม่หน่วง) ใช้ร่วมกับ xDistFactor()
+    private static final float CONST_OFFSCREEN_GAIN_Y = 0.1f;
     private static final float CONST_OFFSCREEN_BAND = 1.0f;
 
     // ค่าแกน X/Y ของระบบคงที่ ยกจาก Panda Mouse: ตัวคูณ = 2^(ค่า x 0.25), ค่าเริ่มต้นของ Panda = -5 (~0.42)
     // ในแอปเรา ช่อง X/Y = 1.0 เท่ากับค่าเริ่มต้นของ Panda (ใช้เฉพาะระบบคงที่)
-    private static final float CONST_PANDA_BASE = (float) Math.pow(2.0, -8.0 * 0.25);
+    private static final float CONST_PANDA_BASE = (float) Math.pow(2.0, -5.0 * 0.25);
 
     // ตัวคูณความเร็วแกน X ทั้งหมดของระบบคงที่
     private static final float CONST_X_SPEED_SCALE = 0.52f;
@@ -1330,9 +1330,8 @@ public class MouseController {
 
                     {
                         // ===== โซนความเร็วคงที่ =====
-                        // สูตรแบบ Panda: ขยับเมาส์ x ความไว x 2^(-5 x 0.25) ทั้งแกน X และ Y
-                        float mvX = dx * gain * (viewSensX / VIEW_SPEED_SCALE_X) * CONST_PANDA_BASE;
-                        float mvY = dy * gain * ((dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE;
+                        
+                        float mvY = dy * gain * ((dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE * 0.8f;
                         // ชดเชยแบบ Panda ทั้งสองแกนด้วยสูตรเดียวกัน
                         if (PANDA_X_COMP) mvX *= pandaDistFactor(viewX - anchorX);
                         if (PANDA_Y_COMP) mvY *= pandaDistFactor(viewY - anchorY);
