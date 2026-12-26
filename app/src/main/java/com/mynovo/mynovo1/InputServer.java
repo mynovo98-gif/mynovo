@@ -92,6 +92,12 @@ public class InputServer {
         injectWorker.start();
     }
 
+    // [LATENCY] ยก priority ของเธรดที่อยู่บนเส้นทางอินพุต
+    private static void raiseInputPriority() {
+        try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY); }
+        catch (Throwable ignored) {}
+    }
+
     private static void enqueueInject(Socket s, MotionEvent ev) {
         synchronized (queueLock) {
             int count = 1;
@@ -114,8 +120,7 @@ public class InputServer {
     }
 
     private static void injectWorkerLoop() {
-        try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY); }
-        catch (Throwable ignored) {}
+        raiseInputPriority();
         while (true) {
             QueuedEvent qe;
             synchronized (queueLock) {
@@ -218,6 +223,7 @@ public class InputServer {
     }
 
     private static void handle(Socket s) {
+        raiseInputPriority(); // [LATENCY] เธรดอ่าน socket
         try {
             s.setTcpNoDelay(true);
             s.setKeepAlive(true);
@@ -485,6 +491,7 @@ public class InputServer {
 
     // อ่านข้อความจากตัวช่วยทีละบรรทัดแล้วส่งต่อให้แอปเป็นเฟรม
     private static void kbReadLoop(Process p) {
+        raiseInputPriority(); // [LATENCY] เธรดอ่านเมาส์ตอน grab
         try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
             String l;
             // [lag fix] รวมเฟรมเมาส์เลื่อน (type 4) ที่ค้างอยู่ใน buffer ให้เป็นเฟรมเดียว
