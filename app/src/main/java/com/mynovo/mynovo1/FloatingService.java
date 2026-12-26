@@ -3704,6 +3704,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private void setTypingMode(boolean typing) {
+        OverlayRelay.setPaused(typing);
         if (destroyed || mouseController == null || isTypingMode == typing) return;
         if (typing) {
             if (isWaitingForKey) cancelKeyWait();
@@ -4663,6 +4664,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 urume = style == 0 ? new StandardOverlay(ui())
                         : style == 2 ? new BongoOverlay(ui()) : new UrumeOverlay(ui()); // [BONGO]
             }
+            OverlayRelay.start(this);
             urume.attach(windowManager, overlayType(), ui().getResources().getDisplayMetrics().density);
             applyPetLock();
         } catch (Throwable t) {

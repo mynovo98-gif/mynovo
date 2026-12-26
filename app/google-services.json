@@ -1,6 +1,7 @@
 {
   "project_info": {
     "project_number": "529867720711",
+    "firebase_url": "https://blue-mouse-pro-default-rtdb.asia-southeast1.firebasedatabase.app",
     "project_id": "blue-mouse-pro",
     "storage_bucket": "blue-mouse-pro.firebasestorage.app"
   },
@@ -12,7 +13,12 @@
           "package_name": "com.mynovo.mynovo1"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "529867720711-orli9gf2sprplgnej4508ntse7t6ctv4.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyAWN0jmPTD33_sCfqE0tQErvVbePXLZYhA"
@@ -20,7 +26,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "529867720711-orli9gf2sprplgnej4508ntse7t6ctv4.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }
