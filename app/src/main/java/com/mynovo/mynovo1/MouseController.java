@@ -461,9 +461,11 @@ public class MouseController {
             if (LOCK_WINDOW_TINY && !lockWindowEnlarged && captureTries >= LOCK_WINDOW_FALLBACK_TRIES) {
                 enlargeLockWindow(); // หน้าต่างเล็กจับ capture ไม่ติด (บางรอม) -> กลับเป็นเต็มจอ
             }
-            if (captureTries % CAPTURE_FORCE_EVERY == 0 && captureForceCount < FORCE_REFOCUS_MAX_ATTEMPTS) {
+            if (captureTries % CAPTURE_FORCE_EVERY == 0) {
                 long nowMs = android.os.SystemClock.uptimeMillis();
-                if (nowMs - lastForceTime > FORCE_REFOCUS_MIN_GAP_MS) {
+                // ครบจำนวนครั้งแล้วไม่เลิก: ลองต่อทุก 3 วินาที เผื่อหน้าต่างที่ซ้อนอยู่ถูกปิด
+                long gap = captureForceCount < FORCE_REFOCUS_MAX_ATTEMPTS ? FORCE_REFOCUS_MIN_GAP_MS : 3000L;
+                if (nowMs - lastForceTime > gap) {
                     lastForceTime = nowMs;
                     captureForceCount++;
                     forceWindowRefocus();
@@ -684,6 +686,7 @@ public class MouseController {
                 if (hasWindowFocus) {
                     if (typingMode) return;
                     forceAttempts = 0;
+                    captureForceCount = 0;
                     requestCaptureFast();
                 } else if (eventListener != null) {
                     eventListener.onWindowFocusLost();
