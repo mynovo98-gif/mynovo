@@ -476,6 +476,10 @@ public class MainActivity extends AppCompatActivity {
         tvActivatedNote.setVisibility(View.GONE);
         peripheralCard.addView(tvActivatedNote);
         peripheralCardView = peripheralCard;
+        // แตะการ์ดอุปกรณ์ต่อพ่วง = เปิดหน้าต่างเปิด/ปิดแอคติเวท
+        peripheralCard.setClickable(true);
+        peripheralCard.setFocusable(true);
+        peripheralCard.setOnClickListener(v -> handleActivationClick());
 
         TextView tvMyGameHeader = new TextView(this);
         tvMyGameHeader.setText(Lang.tr("My game"));

@@ -702,6 +702,10 @@ public class MouseController {
             }
         };
         mouseLockView.setBackgroundColor(Color.parseColor("#01000000"));
+        if (MOUSE_DIAG) {
+            diagHandler.removeCallbacks(diagRunnable);
+            diagHandler.postDelayed(diagRunnable, 3000);
+        }
 
         cursorX = maxScreenWidth / 2f;
         cursorY = maxScreenHeight / 2f;
@@ -986,7 +990,34 @@ public class MouseController {
         TouchSimulator.simulateMoveF(mouseMoveToken, 2, (float) viewX, (float) viewY);
     }
 
+    // ===== [ทดสอบ] ข้อความสถานะเมาส์ หาสาเหตุแล้วตั้ง MOUSE_DIAG = false =====
+    private static final boolean MOUSE_DIAG = true;
+    private int diagEvents = 0;
+    private String diagLast = "ยังไม่มี";
+    private final android.os.Handler diagHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable diagRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (destroyed) return;
+            if (!isPaused && mouseLockView != null) {
+                boolean capture = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && mouseLockView.hasPointerCapture();
+                android.widget.Toast.makeText(context, "จับเมาส์: " + (capture ? "ได้" : "ไม่ได้")
+                        + " | โฟกัส: " + (mouseLockView.hasWindowFocus() ? "มี" : "ไม่มี")
+                        + " | ล็อกมุมกล้อง: " + (isMouseMode ? "ใช่" : "ไม่")
+                        + "\nevent: " + diagEvents + " | " + diagLast,
+                        android.widget.Toast.LENGTH_SHORT).show();
+                diagEvents = 0;
+            }
+            diagHandler.postDelayed(this, 3000);
+        }
+    };
+
     private void handlePointerEvent(MotionEvent e) {
+        if (MOUSE_DIAG) {
+            diagEvents++;
+            diagLast = "source=0x" + Integer.toHexString(e.getSource())
+                    + " x=" + Math.round(e.getX()) + " y=" + Math.round(e.getY());
+        }
         // ตรวจปุ่มขวาจากการเปลี่ยนของ buttonState ในทุก event
         boolean secNow = (e.getButtonState() & MotionEvent.BUTTON_SECONDARY) != 0;
         if (secNow && !prevSecondary && !rightDown) {
