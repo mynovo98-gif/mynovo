@@ -175,11 +175,7 @@ public class WirelessActivationDialog {
         status.setPadding(dp(4), dp(8), dp(4), 0);
         stepsView.addView(status);
 
-        // ครอบด้วย ScrollView ให้เลื่อนขึ้นลงได้เมื่อจอเตี้ย (แนวนอน) หรือคีย์บอร์ดบัง
-        android.widget.ScrollView scroll = new android.widget.ScrollView(activity);
-        scroll.setBackgroundColor(FRAME);
-        scroll.addView(outer);
-        dialog = new AlertDialog.Builder(activity).setView(scroll).create();
+        dialog = new AlertDialog.Builder(activity).setView(outer).create();
         if (dialog.getWindow() != null) {
             dialog.getWindow().setBackgroundDrawable(new ColorDrawable(FRAME));
         }
@@ -258,10 +254,11 @@ public class WirelessActivationDialog {
 
     private void onPairClicked() {
         if (isDex()) {
-            showPairingPage();
+            showPairingPage(); // โหมด DeX: ไม่แตะ ทำงานแบบเดิม
         } else {
-            wa.startPairing();
-            openDevSettings();
+            // โหมดปกติ: เปลี่ยนจากการเปิด Settings ทับ/รวมกับแอป
+            // มาใช้หน้ากรอกรหัสของแอปเอง + เปิด Settings แยกข้างๆ แทน
+            showPairingPage();
         }
     }
 
@@ -280,12 +277,17 @@ public class WirelessActivationDialog {
         if (pairView.getParent() == null) outer.addView(pairView);
         pairView.setVisibility(View.VISIBLE);
 
-        pairStatus.setText("");
+        pairStatus.setText("กรุณากรอกรหัสจับคู่ 6 หลักที่ปรากฏในหน้าต่าง Wireless debugging ลงในช่องด้านบน");
         codeInput.setText("");
         codeInput.requestFocus();
 
-        // เปิดตั้งค่าแยกหน้าต่างข้างๆ แบบเดิม (หน่วงนิดให้หน้านี้วางเสร็จก่อน)
-        handler.postDelayed(() -> SettingsLauncher.openWirelessDebuggingBeside(act), 400);
+        // เปิดตั้งค่าแยกหน้าต่างข้างๆ (หน่วงนิดให้หน้านี้วางเสร็จก่อน) แทนที่จะเปิดทับ/รวมกับแอป
+        handler.postDelayed(() -> {
+            SettingsLauncher.openWirelessDebuggingBeside(act);
+            Toast.makeText(act,
+                    "เปิดหน้า Wireless debugging แยกไว้ด้านข้างแล้ว กรุณากรอกรหัสจับคู่ 6 หลักในช่องของแอปนี้",
+                    Toast.LENGTH_LONG).show();
+        }, 400);
 
         handler.removeCallbacks(pairPoll);
         handler.post(pairPoll);
