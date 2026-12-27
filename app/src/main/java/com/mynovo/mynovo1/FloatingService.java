@@ -8961,8 +8961,14 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if ("DPAD".equals(type)) { if (hasDpad) continue; hasDpad = true; }
             int x = Math.round(b.getInt("x") * sx);
             int y = Math.round(b.getInt("y") * sy);
-            b.put("x", Math.max(0, Math.min((int) maxScreenWidth, x)));
-            b.put("y", Math.max(0, Math.min((int) maxScreenHeight, y)));
+            // [FIX ปุ่มไม่ตรง] ปุ่มที่ลากไปค้างแถวขอบจอได้ค่า x/y ติดลบ (หรือเลย maxScreenWidth/Height) อยู่แล้วตั้งแต่ตอนลาก
+            // (ไม่มีการ clamp ตอนลาก) การบีบค่าให้อยู่ใน [0, maxScreenWidth]/[0, maxScreenHeight] แบบเดิม
+            // จึงดันปุ่มที่วางไว้ติดขอบให้เลื่อนตำแหน่งทุกครั้งที่ export แล้ว import กลับมา แม้บนจอเดียวกัน
+            // เปลี่ยนเป็นขอบเขตกว้างขึ้น (เผื่อระยะขอบจอ) ยังกันค่าขยะจากโค้ดที่ไม่ได้มาจากแอปนี้ได้อยู่ แต่ไม่ตัดปุ่มติดขอบทิ้ง
+            int marginX = Math.max(1, Math.round(maxScreenWidth * 0.5f));
+            int marginY = Math.max(1, Math.round(maxScreenHeight * 0.5f));
+            b.put("x", Math.max(-marginX, Math.min((int) maxScreenWidth + marginX, x)));
+            b.put("y", Math.max(-marginY, Math.min((int) maxScreenHeight + marginY, y)));
             out.put(b);
         }
         return out.length() > 0 ? out : null;
@@ -10049,8 +10055,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 }
                 final String currentApp = cur0;
 
+                // [FIX วางไฟล์แล้วเซฟตั้งค่าทุกอย่าง] ตอนหน้าเลือกไฟล์ (import/export ไฟล์ปุ่ม) เปิดอยู่ โฟกัสจะย้ายไปที่หน้านั้นชั่วคราว
+                // ทำให้ currentApp ไม่ตรงกับ targetPackage แล้วระบบเข้าใจผิดว่าผู้ใช้ออกจากเกมไปแล้ว (ทั้งที่ยังไม่ได้ออก)
+                // ถือว่ายัง "อยู่หน้าจอ" ต่อไปตราบใดที่ pickerOpen เป็น true กันไม่ให้ applyForegroundChange(false) ทำงานผิดจังหวะ
                 final boolean nowForeground =
-                        targetPackage.isEmpty() || targetPackage.equals(currentApp);
+                        targetPackage.isEmpty() || targetPackage.equals(currentApp) || pickerOpen;
 
                 // [changed] check every time (previously only when gameDisplayId >= 0, which prevented moving back to the phone screen)
                 // [PERF] display lookup runs on the main thread: once per second is enough
@@ -10058,7 +10067,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (tick - lastDisplayCheckAt >= 1000) {
                   lastDisplayCheckAt = tick;
                   handler.post(() -> {
-                    if (destroyed || targetDisplay == null || pendingDisplaySwitch != null) return;
+                    // [FIX วางไฟล์แล้วเซฟตั้งค่าทุกอย่าง] ไม่ต้องตรวจสอบจอใหม่ตอนหน้าเลือกไฟล์เปิดอยู่ เพื่อไม่ให้หลุดไปเข้าใจผิดว่าจอเปลี่ยน
+                    // แล้วเผลอไปเรียก rebuildOverlayForDisplay() -> saveSettings() ทับค่าตั้งค่าทั้งหมดระหว่าง import/export ไฟล์ปุ่ม
+                    if (destroyed || targetDisplay == null || pendingDisplaySwitch != null || pickerOpen) return;
                     android.view.Display want = findTargetDisplay();
                     if (want != null && want.getDisplayId() != targetDisplay.getDisplayId()) {
                         scheduleDisplayReevaluation();
