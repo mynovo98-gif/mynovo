@@ -131,6 +131,13 @@
                 android:resource="@xml/key_block_service_config" />
         </service>
 
+            <activity
+            android:name=".ImagePickActivity"
+            android:exported="false"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
     </application>
 
 </manifest>

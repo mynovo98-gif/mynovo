@@ -1046,6 +1046,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         try { removeViewSafely(iconSettingsView); } catch (Throwable ignored) {}
         try { removeViewSafely(cloudView); } catch (Throwable ignored) {}
         removeCrosshair(); // [AIM]
+            removeScreenText(); // [TEXT]
             removeUrume(); // [URUME]
         closeCrosshairSettings();
         closeCursorSettings();
@@ -1108,6 +1109,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             createIconSettingsWindow();
             createCloudWindow();
             refreshCrosshair(); // [AIM]
+            refreshScreenText(); // [TEXT]
             refreshUrume(); // [URUME]
 
             // [FIX] the create*() helpers swallow their own exceptions, so verify that the floating icon
@@ -1292,6 +1294,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             removeViewSafely(iconSettingsView);
             removeViewSafely(cloudView);
             removeCrosshair(); // [AIM]
+            removeScreenText(); // [TEXT]
             removeUrume(); // [URUME]
             closeCrosshairSettings();
             closeCursorSettings();
@@ -1330,6 +1333,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             createIconSettingsWindow();
             createCloudWindow();
             refreshCrosshair(); // [AIM]
+            refreshScreenText(); // [TEXT]
             refreshUrume(); // [URUME]
 
             mouseController = new MouseController(ui(), windowManager, maxScreenWidth, maxScreenHeight,
@@ -7817,6 +7821,221 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     // while typing a URL the settings window takes focus and the keyboard goes back to the system
+    // ===== [TEXT] ข้อความบนจอ =====
+    private TextView screenTextView;
+    private WindowManager screenTextWm;
+
+    private ImageView screenImageView;
+    private WindowManager screenImageWm;
+
+    private void removeScreenImage() {
+        if (screenImageView == null) return;
+        try { screenImageWm.removeViewImmediate(screenImageView); } catch (Exception ignored) {}
+        screenImageView = null;
+    }
+
+    private void showScreenImage(SharedPreferences sp) {
+        String path = sp.getString("screen_image", "");
+        if (!isTargetInForeground || path.isEmpty() || !new java.io.File(path).exists()) return;
+        try {
+            ImageView iv = new ImageView(ui());
+            if (Build.VERSION.SDK_INT >= 28) {
+                android.graphics.drawable.Drawable d = android.graphics.ImageDecoder.decodeDrawable(
+                        android.graphics.ImageDecoder.createSource(new java.io.File(path)),
+                        (decoder, info, source) -> {
+                            int w = info.getSize().getWidth(), h = info.getSize().getHeight();
+                            if (Math.max(w, h) > 1024) {
+                                float k = 1024f / Math.max(w, h);
+                                decoder.setTargetSize(Math.round(w * k), Math.round(h * k));
+                            }
+                        });
+                iv.setImageDrawable(d);
+                if (d instanceof android.graphics.drawable.AnimatedImageDrawable) {
+                    ((android.graphics.drawable.AnimatedImageDrawable) d).start();
+                }
+            } else {
+                iv.setImageBitmap(android.graphics.BitmapFactory.decodeFile(path));
+            }
+            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            int size = dpToPx(sp.getInt("screen_image_size", 100));
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(size, size, overlayType(),
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                    PixelFormat.TRANSLUCENT);
+            int pos = sp.getInt("screen_image_pos", 0);
+            lp.gravity = (pos < 2 ? android.view.Gravity.TOP : android.view.Gravity.BOTTOM)
+                    | (pos == 1 || pos == 2 ? android.view.Gravity.RIGHT : android.view.Gravity.LEFT);
+            lp.x = dpToPx(24);
+            lp.y = dpToPx(24);
+            lp.alpha = 0.8f;
+            screenImageWm = windowManager;
+            screenImageWm.addView(iv, lp);
+            screenImageView = iv;
+        } catch (Exception e) {
+            Log.w("OVERLAY", "screen image failed: " + e);
+        }
+    }
+
+    private void pickScreenImage() {
+        try {
+            setConfigFocusable(false);
+            pickerOpen = true;
+            Intent i = new Intent(this, ImagePickActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            android.os.Bundle opts = null;
+            if (Build.VERSION.SDK_INT >= 26 && targetDisplay != null) {
+                android.app.ActivityOptions ao = android.app.ActivityOptions.makeBasic();
+                ao.setLaunchDisplayId(targetDisplay.getDisplayId());
+                opts = ao.toBundle();
+            }
+            startActivity(i, opts);
+            handler.postDelayed(() -> pickerOpen = false, 60000); // กันค้าง
+        } catch (Exception e) {
+            pickerOpen = false;
+            Log.w("OVERLAY", "pick image failed: " + e);
+        }
+    }
+
+    public void onImagePicked() {
+        handler.post(() -> { if (!destroyed) refreshScreenText(); });
+    }
+
+    private void removeScreenText() {
+        removeScreenImage();
+        if (screenTextView == null) return;
+        try { screenTextWm.removeViewImmediate(screenTextView); } catch (Exception ignored) {}
+        screenTextView = null;
+    }
+
+    private void refreshScreenText() {
+        removeScreenText();
+        SharedPreferences sp = getSharedPreferences("MynovoCore", MODE_PRIVATE);
+        showScreenImage(sp);
+        String text = sp.getString("screen_text", "");
+        if (!isTargetInForeground || !sp.getBoolean("screen_text_on", false) || text.isEmpty()) return;
+        try {
+            TextView tv = new TextView(ui());
+            tv.setText(text);
+            tv.setTextColor(Color.WHITE);
+            tv.setTextSize(sp.getInt("screen_text_size", 18));
+            tv.setShadowLayer(6f, 2f, 2f, Color.BLACK);
+            tv.setGravity(android.view.Gravity.CENTER);
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+                    overlayType(),
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, // ไม่บังการแตะในเกม
+                    PixelFormat.TRANSLUCENT);
+            int pos = sp.getInt("screen_text_pos", 0);
+            lp.gravity = android.view.Gravity.CENTER_HORIZONTAL
+                    | (pos == 0 ? android.view.Gravity.TOP
+                    : pos == 1 ? android.view.Gravity.CENTER_VERTICAL : android.view.Gravity.BOTTOM);
+            lp.y = pos == 1 ? 0 : dpToPx(24);
+            lp.alpha = 0.8f; // Android 12+ ถ้าทึบเกินนี้จะบล็อกการแตะ
+            screenTextWm = windowManager;
+            screenTextWm.addView(tv, lp);
+            screenTextView = tv;
+        } catch (Exception e) {
+            Log.w("OVERLAY", "screen text failed: " + e);
+        }
+    }
+
+    private void addScreenTextSettings(LinearLayout layout) {
+        final SharedPreferences sp = getSharedPreferences("MynovoCore", MODE_PRIVATE);
+        layout.addView(createCompactLabel("ข้อความบนจอ"));
+        final EditText et = new EditText(ui());
+        et.setText(sp.getString("screen_text", ""));
+        et.setHint("พิมพ์ข้อความ");
+        et.setHintTextColor(Color.parseColor("#5C6280"));
+        et.setTextColor(Color.WHITE);
+        et.setTextSize(13f);
+        et.setOnTouchListener((v, ev) -> {
+            if (ev.getAction() == MotionEvent.ACTION_DOWN) {
+                setConfigFocusable(true);
+                et.post(et::requestFocus);
+            }
+            return false;
+        });
+        layout.addView(et);
+
+        final Runnable apply = () -> {
+            sp.edit().putString("screen_text", et.getText().toString().trim()).apply();
+            et.clearFocus();
+            setConfigFocusable(false);
+            refreshScreenText();
+        };
+        LinearLayout row1 = cloudRow();
+        row1.addView(textButton("แสดง", v -> {
+            sp.edit().putBoolean("screen_text_on", true).apply();
+            apply.run();
+        }));
+        row1.addView(textButton("ซ่อน", v -> {
+            sp.edit().putBoolean("screen_text_on", false).apply();
+            apply.run();
+        }));
+        layout.addView(row1);
+
+        LinearLayout row2 = cloudRow();
+        row2.addView(textButton("เล็กลง", v -> {
+            sp.edit().putInt("screen_text_size", Math.max(10, sp.getInt("screen_text_size", 18) - 2)).apply();
+            apply.run();
+        }));
+        row2.addView(textButton("ใหญ่ขึ้น", v -> {
+            sp.edit().putInt("screen_text_size", Math.min(48, sp.getInt("screen_text_size", 18) + 2)).apply();
+            apply.run();
+        }));
+        row2.addView(textButton("ย้ายที่", v -> {
+            sp.edit().putInt("screen_text_pos", (sp.getInt("screen_text_pos", 0) + 1) % 3).apply();
+            apply.run();
+        }));
+        layout.addView(row2);
+
+        layout.addView(createCompactLabel("รูปบนจอ (GIF ที่อัปโหลดไว้)"));
+        LinearLayout row3 = cloudRow();
+        row3.addView(textButton("เลือกรูป", v -> {
+            java.io.File[] files = listGifLibrary();
+            if (files.length == 0) {
+                ((Button) v).setText("ยังไม่มี GIF");
+                return;
+            }
+            // กดซ้ำเพื่อวนรูป: รูปที่ 1, 2, ... แล้วปิด
+            String current = sp.getString("screen_image", "");
+            int next = 0;
+            for (int i = 0; i < files.length; i++) {
+                if (files[i].getAbsolutePath().equals(current)) next = i + 1;
+            }
+            sp.edit().putString("screen_image",
+                    next < files.length ? files[next].getAbsolutePath() : "").apply();
+            ((Button) v).setText(next < files.length ? "รูปที่ " + (next + 1) : "ปิดรูป");
+            refreshScreenText();
+        }));
+        row3.addView(textButton("รูปในเครื่อง", v -> pickScreenImage()));
+        layout.addView(row3);
+
+        LinearLayout row4 = cloudRow();
+        row4.addView(textButton("เล็กลง", v -> {
+            sp.edit().putInt("screen_image_size", Math.max(40, sp.getInt("screen_image_size", 100) - 20)).apply();
+            refreshScreenText();
+        }));
+        row4.addView(textButton("ใหญ่ขึ้น", v -> {
+            sp.edit().putInt("screen_image_size", Math.min(300, sp.getInt("screen_image_size", 100) + 20)).apply();
+            refreshScreenText();
+        }));
+        row4.addView(textButton("ย้ายมุม", v -> {
+            sp.edit().putInt("screen_image_pos", (sp.getInt("screen_image_pos", 0) + 1) % 4).apply();
+            refreshScreenText();
+        }));
+        layout.addView(row4);
+    }
+
+    private Button textButton(String label, View.OnClickListener l) {
+        Button b = createSubMenuOption(label, "#44496B", l);
+        b.setLayoutParams(new LinearLayout.LayoutParams(0, dpToPx(38), 1f));
+        b.setPadding(0, 0, 0, 0);
+        b.setTextSize(12f);
+        return b;
+    }
+
     private boolean configFocused = false;
 
     private void setConfigFocusable(boolean on) {
@@ -8162,6 +8381,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             
 
             addLinkButtons(layout); // [LINKS]
+            addScreenTextSettings(layout); // [TEXT]
 
             configParams = sidePanelParams();
 
@@ -9918,6 +10138,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (nowForeground) ensureWebFloat(); // [WEB FLOAT]
         else removeWebFloat(); // destroy the page so scripts, video and sound really stop
         refreshCrosshair(); // [AIM] โชว์เฉพาะตอนอยู่ในเกม
+        refreshScreenText(); // [TEXT]
         refreshUrume(); // [URUME]
 
         if (nowForeground) {
@@ -10198,6 +10419,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         removeTapDots();
         removeWebFloat(); // [WEB FLOAT]
         hideRestScreen(); // [REST]
+        removeScreenText(); // [TEXT]
         removeTouchWatcher();
         destroyed = true;
         blockMetaKey = false;
