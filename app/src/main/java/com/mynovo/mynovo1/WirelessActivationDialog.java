@@ -175,7 +175,11 @@ public class WirelessActivationDialog {
         status.setPadding(dp(4), dp(8), dp(4), 0);
         stepsView.addView(status);
 
-        dialog = new AlertDialog.Builder(activity).setView(outer).create();
+        // ครอบด้วย ScrollView ให้เลื่อนขึ้นลงได้เมื่อจอเตี้ย (แนวนอน) หรือคีย์บอร์ดบัง
+        android.widget.ScrollView scroll = new android.widget.ScrollView(activity);
+        scroll.setBackgroundColor(FRAME);
+        scroll.addView(outer);
+        dialog = new AlertDialog.Builder(activity).setView(scroll).create();
         if (dialog.getWindow() != null) {
             dialog.getWindow().setBackgroundDrawable(new ColorDrawable(FRAME));
         }
