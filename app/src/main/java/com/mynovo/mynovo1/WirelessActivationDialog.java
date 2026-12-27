@@ -23,6 +23,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -61,6 +62,7 @@ public class WirelessActivationDialog {
     private final LinearLayout outer;
     private final LinearLayout header;
     private final LinearLayout stepsView;
+    private final ScrollView stepsScroll; // ทำให้หน้าขั้นตอนเลื่อนได้
     private LinearLayout pairView;
     private EditText codeInput;
     private TextView pairStatus;
@@ -103,21 +105,34 @@ public class WirelessActivationDialog {
         outer = new LinearLayout(activity);
         outer.setOrientation(LinearLayout.VERTICAL);
         outer.setBackgroundColor(FRAME);
-        outer.setPadding(dp(14), dp(10), dp(14), dp(14));
+        outer.setPadding(dp(14), dp(6), dp(14), dp(6));
 
         // หัวข้อ + ปุ่มปิด
         header = new LinearLayout(activity);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(2), 0, 0, dp(10));
+        header.setPadding(dp(2), 0, 0, dp(4));
 
         TextView title = new TextView(activity);
         title.setText("Wireless activation");
         title.setTextColor(Color.parseColor("#8BE9FD"));
-        title.setTextSize(20);
+        title.setTextSize(17);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         header.addView(title, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        // ลิงก์สอนใช้งาน (อยู่แถวหัวข้อ ประหยัดความสูง)
+        TextView link = new TextView(activity);
+        link.setText("Click me to watch tutorial");
+        link.setTextColor(Color.parseColor("#8BE9FD"));
+        link.setTextSize(12);
+        link.setPadding(dp(8), dp(6), dp(14), dp(6));
+        link.setPaintFlags(link.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
+        link.setOnClickListener(v -> {
+            try { act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(TUTORIAL_URL))); }
+            catch (Exception ignored) { }
+        });
+        header.addView(link);
 
         TextView close = new TextView(activity);
         close.setText("\u2715");
@@ -134,8 +149,13 @@ public class WirelessActivationDialog {
         stepsView = new LinearLayout(activity);
         stepsView.setOrientation(LinearLayout.VERTICAL);
         stepsView.setBackgroundColor(BG);
-        stepsView.setPadding(dp(4), dp(4), dp(4), dp(4));
-        outer.addView(stepsView);
+        stepsView.setPadding(dp(4), 0, dp(4), 0);
+        // ครอบด้วย ScrollView: จอแนวนอนเตี้ยๆ จะเลื่อนดูข้อ 5-6 ได้ หัวข้อกับปุ่มปิดอยู่ที่เดิม
+        stepsScroll = new ScrollView(activity);
+        stepsScroll.addView(stepsView);
+        outer.addView(stepsScroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         String pairHelp = "กด PAIR แล้วไปที่ Wireless debugging > Pair device with pairing code "
                 + "จากนั้นกรอกรหัสในการแจ้งเตือนของแอป";
@@ -152,27 +172,10 @@ public class WirelessActivationDialog {
         rows[5] = new Row("6. Tap to Activate", null, null);
         for (Row r : rows) stepsView.addView(r.view);
 
-        // แถวลิงก์สอนใช้งาน
-        LinearLayout tut = new LinearLayout(activity);
-        tut.setBackgroundColor(ROW);
-        tut.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        tut.setPadding(dp(12), dp(10), dp(12), dp(10));
-        TextView link = new TextView(activity);
-        link.setText("Click me to watch tutorial");
-        link.setTextColor(Color.parseColor("#8BE9FD"));
-        link.setTextSize(13);
-        link.setPaintFlags(link.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
-        link.setOnClickListener(v -> {
-            try { act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(TUTORIAL_URL))); }
-            catch (Exception ignored) { }
-        });
-        tut.addView(link);
-        stepsView.addView(tut, rowParams());
-
         status = new TextView(activity);
         status.setTextColor(Color.parseColor("#FFD54F"));
         status.setTextSize(12);
-        status.setPadding(dp(4), dp(8), dp(4), 0);
+        status.setPadding(dp(4), 0, dp(4), 0);
         stepsView.addView(status);
 
         dialog = new AlertDialog.Builder(activity).setView(outer).create();
@@ -272,7 +275,7 @@ public class WirelessActivationDialog {
         wa.startPairing();
 
         header.setVisibility(View.GONE);
-        stepsView.setVisibility(View.GONE);
+        stepsScroll.setVisibility(View.GONE);
         outer.setPadding(0, 0, 0, 0);
         if (pairView.getParent() == null) outer.addView(pairView);
         pairView.setVisibility(View.VISIBLE);
@@ -300,8 +303,8 @@ public class WirelessActivationDialog {
         wa.overlayEnabled = true;
         if (pairView != null) pairView.setVisibility(View.GONE);
         header.setVisibility(View.VISIBLE);
-        stepsView.setVisibility(View.VISIBLE);
-        outer.setPadding(dp(14), dp(10), dp(14), dp(14));
+        stepsScroll.setVisibility(View.VISIBLE);
+        outer.setPadding(dp(14), dp(6), dp(14), dp(6));
         refresh();
     }
 
@@ -441,8 +444,10 @@ public class WirelessActivationDialog {
             view.setOrientation(LinearLayout.HORIZONTAL);
             view.setGravity(Gravity.CENTER_VERTICAL);
             view.setBackgroundColor(ROW);
-            view.setPadding(dp(12), dp(8), dp(10), dp(8));
-            view.setLayoutParams(rowParams());
+            view.setPadding(dp(12), dp(3), dp(10), dp(3));
+            LinearLayout.LayoutParams lp = rowParams();
+            lp.bottomMargin = dp(3);
+            view.setLayoutParams(lp);
 
             LinearLayout left = new LinearLayout(act);
             left.setOrientation(LinearLayout.VERTICAL);
@@ -450,15 +455,15 @@ public class WirelessActivationDialog {
             TextView t = new TextView(act);
             t.setText(text);
             t.setTextColor(Color.WHITE);
-            t.setTextSize(14);
+            t.setTextSize(13);
             left.addView(t);
 
             if (sub != null) {
                 TextView s = new TextView(act);
                 s.setText(sub);
                 s.setTextColor(SUB);
-                s.setTextSize(11);
-                s.setPadding(0, dp(2), 0, 0);
+                s.setTextSize(10);
+                s.setPadding(0, 0, 0, 0);
                 left.addView(s);
             }
             view.addView(left, new LinearLayout.LayoutParams(0,
@@ -488,7 +493,7 @@ public class WirelessActivationDialog {
             check = new TextView(act);
             check.setText("\u2713");
             check.setTextColor(GREEN);
-            check.setTextSize(22);
+            check.setTextSize(18);
             check.setTypeface(Typeface.DEFAULT_BOLD);
             check.setPadding(dp(14), 0, dp(14), 0);
             view.addView(check);
@@ -501,10 +506,10 @@ public class WirelessActivationDialog {
             button.setMinWidth(0);
             button.setMinimumWidth(0);
             button.setMinHeight(0);
-            button.setMinimumHeight(dp(34));
+            button.setMinimumHeight(dp(30));
             button.setPadding(dp(20), 0, dp(20), 0);
             view.addView(button, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(34)));
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)));
 
             helpAvailable = helpText != null;
         }
