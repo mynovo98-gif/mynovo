@@ -7828,6 +7828,55 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private ImageView screenImageView;
     private WindowManager screenImageWm;
 
+    private boolean screenDragMode = false;
+    private final List<Button> screenDragButtons = new java.util.ArrayList<>();
+
+    private void setScreenDragMode(boolean on) {
+        screenDragMode = on;
+        for (Button b : screenDragButtons) b.setText(on ? "ล็อกที่" : "ลากย้าย");
+        refreshScreenText();
+    }
+
+    // ใช้ตำแหน่งที่ลากไว้ และเปิดให้ลากได้ตอนอยู่ในโหมดลากย้าย
+    private void placeScreenItem(final View view, final WindowManager.LayoutParams lp,
+                                 final SharedPreferences sp, final String key) {
+        lp.flags |= WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
+        if (sp.contains(key + "_x")) {
+            lp.gravity = android.view.Gravity.TOP | android.view.Gravity.LEFT;
+            lp.x = sp.getInt(key + "_x", 0);
+            lp.y = sp.getInt(key + "_y", 0);
+        }
+        if (!screenDragMode) return;
+        lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        view.setBackgroundColor(0x5533AAFF); // กรอบสีฟ้า = ลากได้
+        final WindowManager wm = windowManager;
+        view.setOnTouchListener(new View.OnTouchListener() {
+            private float downX, downY;
+            private int startX, startY;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent e) {
+                if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                    int[] at = new int[2];
+                    v.getLocationOnScreen(at);
+                    lp.gravity = android.view.Gravity.TOP | android.view.Gravity.LEFT;
+                    startX = at[0];
+                    startY = at[1];
+                    downX = e.getRawX();
+                    downY = e.getRawY();
+                }
+                lp.x = startX + Math.round(e.getRawX() - downX);
+                lp.y = startY + Math.round(e.getRawY() - downY);
+                try { wm.updateViewLayout(v, lp); } catch (Exception ignored) {}
+                if (e.getAction() == MotionEvent.ACTION_UP) {
+                    sp.edit().putInt(key + "_x", lp.x).putInt(key + "_y", lp.y).apply();
+                }
+                return true;
+            }
+        });
+    }
+
     private void removeScreenImage() {
         if (screenImageView == null) return;
         try { screenImageWm.removeViewImmediate(screenImageView); } catch (Exception ignored) {}
@@ -7868,6 +7917,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             lp.x = dpToPx(24);
             lp.y = dpToPx(24);
             lp.alpha = 0.8f;
+            placeScreenItem(iv, lp, sp, "screen_image");
             screenImageWm = windowManager;
             screenImageWm.addView(iv, lp);
             screenImageView = iv;
@@ -7932,6 +7982,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     : pos == 1 ? android.view.Gravity.CENTER_VERTICAL : android.view.Gravity.BOTTOM);
             lp.y = pos == 1 ? 0 : dpToPx(24);
             lp.alpha = 0.8f; // Android 12+ ถ้าทึบเกินนี้จะบล็อกการแตะ
+            placeScreenItem(tv, lp, sp, "screen_text");
             screenTextWm = windowManager;
             screenTextWm.addView(tv, lp);
             screenTextView = tv;
@@ -7984,13 +8035,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
             sp.edit().putInt("screen_text_size", Math.min(48, sp.getInt("screen_text_size", 18) + 2)).apply();
             apply.run();
         }));
-        row2.addView(textButton("ย้ายที่", v -> {
-            sp.edit().putInt("screen_text_pos", (sp.getInt("screen_text_pos", 0) + 1) % 3).apply();
-            apply.run();
+        row2.addView(textButton("ลากย้าย", v -> {
+            setScreenDragMode(!screenDragMode);
         }));
+        screenDragButtons.add((Button) row2.getChildAt(row2.getChildCount() - 1));
         layout.addView(row2);
 
-        layout.addView(createCompactLabel("รูปบนจอ (GIF ที่อัปโหลดไว้)"));
+        layout.addView(createCompactLabel("รูปบนจอ"));
         LinearLayout row3 = cloudRow();
         row3.addView(textButton("เลือกรูป", v -> {
             java.io.File[] files = listGifLibrary();
@@ -8021,16 +8072,18 @@ public class FloatingService extends Service implements MouseController.MouseEve
             sp.edit().putInt("screen_image_size", Math.min(300, sp.getInt("screen_image_size", 100) + 20)).apply();
             refreshScreenText();
         }));
-        row4.addView(textButton("ย้ายมุม", v -> {
-            sp.edit().putInt("screen_image_pos", (sp.getInt("screen_image_pos", 0) + 1) % 4).apply();
-            refreshScreenText();
+        row4.addView(textButton("ลากย้าย", v -> {
+            setScreenDragMode(!screenDragMode);
         }));
+        screenDragButtons.add((Button) row4.getChildAt(row4.getChildCount() - 1));
         layout.addView(row4);
     }
 
     private Button textButton(String label, View.OnClickListener l) {
         Button b = createSubMenuOption(label, "#44496B", l);
-        b.setLayoutParams(new LinearLayout.LayoutParams(0, dpToPx(38), 1f));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, dpToPx(38), 1f);
+        blp.setMargins(dpToPx(4), dpToPx(5), dpToPx(4), dpToPx(5));
+        b.setLayoutParams(blp);
         b.setPadding(0, 0, 0, 0);
         b.setTextSize(12f);
         return b;
@@ -8094,6 +8147,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (isWaitingToggleKey) cancelToggleKeyWait();
                 if (isWaitingForKey) cancelKeyWait();
                 setConfigFocusable(false);
+                if (screenDragMode) setScreenDragMode(false);
                 iconSettingsView.setVisibility(View.GONE);
                 menuView.setVisibility(View.VISIBLE);
                 updateEditModeUI();
@@ -9038,6 +9092,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (isWaitingForKey) cancelKeyWait();
             closeButtonSettings();
             setConfigFocusable(false); // [LINKS]
+            if (screenDragMode) setScreenDragMode(false);
             removeViewSafely(menuView);
             removeViewSafely(addMenuView);
             removeViewSafely(iconSettingsView);
@@ -9202,6 +9257,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         closeRecWindow();
         closeButtonSettings();
         setConfigFocusable(false); // [LINKS]
+            if (screenDragMode) setScreenDragMode(false);
         if (addMenuView != null) addMenuView.setVisibility(View.GONE);
         if (iconSettingsView != null) iconSettingsView.setVisibility(View.GONE);
         if (cloudView != null) cloudView.setVisibility(View.GONE);
