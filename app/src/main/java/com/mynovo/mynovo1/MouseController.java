@@ -440,6 +440,12 @@ public class MouseController {
             if (destroyed || isPaused || typingMode || mouseLockView == null) return;
             boolean ok;
             try {
+                // กันธง NOT_FOCUSABLE ค้าง (pause ระหว่าง forceWindowRefocus)
+                if (mouseLockParams != null
+                        && (mouseLockParams.flags & WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0) {
+                    mouseLockParams.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+                    windowManager.updateViewLayout(mouseLockView, mouseLockParams);
+                }
                 if (!mouseLockView.isFocused()) mouseLockView.requestFocus();
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     if (!mouseLockView.hasPointerCapture()) mouseLockView.requestPointerCapture();
@@ -1004,16 +1010,65 @@ public class MouseController {
             if (destroyed) return;
             if (!isPaused && mouseLockView != null) {
                 boolean capture = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && mouseLockView.hasPointerCapture();
-                android.widget.Toast.makeText(context, "จับเมาส์: " + (capture ? "ได้" : "ไม่ได้")
-                        + " | โฟกัส: " + (mouseLockView.hasWindowFocus() ? "มี" : "ไม่มี")
-                        + " | ล็อกมุมกล้อง: " + (isMouseMode ? "ใช่" : "ไม่")
-                        + "\nevent: " + diagEvents + " | " + diagLast,
+                boolean blocked = (mouseLockParams.flags & WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0;
+                // Android 12+ โชว์ toast ได้แค่ 2 บรรทัด จึงต้องสั้น
+                android.widget.Toast.makeText(context, "จับ:" + (capture ? "Y" : "N")
+                        + " โฟกัส:" + (mouseLockView.hasWindowFocus() ? "Y" : "N")
+                        + " ห้ามโฟกัส:" + (blocked ? "Y" : "N")
+                        + "\nพิมพ์:" + (typingMode ? "Y" : "N")
+                        + " กว้าง:" + mouseLockView.getWidth() + " ev:" + diagEvents,
                         android.widget.Toast.LENGTH_SHORT).show();
                 diagEvents = 0;
             }
             diagHandler.postDelayed(this, 3000);
         }
     };
+
+    // ===== เมาส์จาก InputServer (kbgrab) ไม่ต้องใช้โฟกัส / pointer capture =====
+    private int grabButtons = 0;
+
+    public void onGrabMouseMove(int dx, int dy) {
+        sendGrabEvent(MotionEvent.ACTION_MOVE, dx, dy);
+    }
+
+    // code = Linux button code, down = กด/ปล่อย
+    public void onGrabMouseButton(int code, boolean down) {
+        final int bit;
+        switch (code) {
+            case 272: bit = MotionEvent.BUTTON_PRIMARY; break;
+            case 273: bit = MotionEvent.BUTTON_SECONDARY; break;
+            case 274: bit = MotionEvent.BUTTON_TERTIARY; break;
+            case 275: case 278: bit = MotionEvent.BUTTON_BACK; break;
+            case 276: case 277: bit = MotionEvent.BUTTON_FORWARD; break;
+            default: return;
+        }
+        if (down) grabButtons |= bit; else grabButtons &= ~bit;
+        // คลิกซ้ายในโหมดเคอร์เซอร์ต้องเป็น DOWN/UP ที่เหลือดูจาก buttonState ใน MOVE
+        int action = MotionEvent.ACTION_MOVE;
+        if (!isMouseMode && bit == MotionEvent.BUTTON_PRIMARY) {
+            action = down ? MotionEvent.ACTION_DOWN : MotionEvent.ACTION_UP;
+        }
+        sendGrabEvent(action, 0, 0);
+    }
+
+    private void sendGrabEvent(int action, float dx, float dy) {
+        if (destroyed || isPaused || typingMode) return;
+        MotionEvent.PointerProperties p = new MotionEvent.PointerProperties();
+        p.id = 0;
+        p.toolType = MotionEvent.TOOL_TYPE_MOUSE;
+        MotionEvent.PointerCoords c = new MotionEvent.PointerCoords();
+        c.x = dx;
+        c.y = dy;
+        long now = android.os.SystemClock.uptimeMillis();
+        MotionEvent e = MotionEvent.obtain(now, now, action, 1,
+                new MotionEvent.PointerProperties[]{p}, new MotionEvent.PointerCoords[]{c},
+                0, grabButtons, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_MOUSE, 0);
+        try {
+            handlePointerEvent(e);
+        } finally {
+            e.recycle();
+        }
+    }
 
     private void handlePointerEvent(MotionEvent e) {
         if (MOUSE_DIAG) {
@@ -1530,6 +1585,7 @@ public class MouseController {
     }
 
     public void releaseMouseState() {
+        grabButtons = 0;
         rightDown = false;
         prevSecondary = false;
         // [เพิ่ม] กันปุ่มเสริมและรีคอย์ค้าง

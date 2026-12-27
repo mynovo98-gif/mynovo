@@ -34,6 +34,8 @@ public final class ShellServerClient {
         default void onMouseMove(int dx, int dy) {}
 
         default void onMouseButton(int code, int value) {}
+
+        default void onMouseWheel(int amount) {}
     }
 
     private static final Object lock = new Object();
@@ -192,6 +194,7 @@ public final class ShellServerClient {
                 else if (type == 3) l.onGrabState(a);
                 else if (type == 4) l.onMouseMove(a, b);   
                 else if (type == 5) l.onMouseButton(a, b);
+                else if (type == 6) l.onMouseWheel(a);
             }
         } catch (Throwable ignored) {
         }

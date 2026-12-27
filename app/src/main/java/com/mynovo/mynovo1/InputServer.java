@@ -545,6 +545,10 @@ public class InputServer {
                         if (a.length >= 3) {
                             sendToClient(5, Integer.parseInt(a[1]), Integer.parseInt(a[2]));
                         }
+                    } else if (c == 'W') {
+                        // [MOUSE] ลูกกลิ้ง: W <n> -> type 6
+                        String[] a = l.split(" ");
+                        if (a.length >= 2) sendToClient(6, Integer.parseInt(a[1]), 0);
                     } else if (c == 'H') {
                         System.out.println("kb helper: " + l);
                     }

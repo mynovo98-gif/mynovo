@@ -32,9 +32,9 @@
 // [แก้] 0 = ไม่ grab เมาส์ (เมาส์ยังไปทางระบบตามปกติ ใช้กับเกม/DeX ได้)
 //       1 = grab เมาส์ด้วยและส่งเฟรม M/B ให้แอป (ต้องมีโค้ดฝั่งแอปรับเฟรมเมาส์ไปขยับเคอร์เซอร์เอง
 //           ไม่งั้นพอ grab เมาส์จะตายสนิท)
-// ตอนนี้ FloatingService ยังไม่รับเฟรมเมาส์ จึงตั้งเป็น 0
+// FloatingService รับเฟรมเมาส์แล้ว จึงตั้งเป็น 1 (W <n> = ลูกกลิ้ง)
 #ifndef GRAB_MOUSE
-#define GRAB_MOUSE 0
+#define GRAB_MOUSE 1
 #endif
 
 #ifndef EVIOCGRAB
@@ -239,6 +239,11 @@ static int read_dev(int i) {
             if (devs[i].ms && devs[i].g) {
                 if (ev[k].code == REL_X) devs[i].dx += ev[k].value;
                 else if (ev[k].code == REL_Y) devs[i].dy += ev[k].value;
+                else if (ev[k].code == REL_WHEEL) {
+                    char b[32];
+                    snprintf(b, sizeof b, "W %d\n", ev[k].value);
+                    say(b);
+                }
             }
             continue;
         }
