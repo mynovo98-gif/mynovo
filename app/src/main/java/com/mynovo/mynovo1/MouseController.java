@@ -1000,7 +1000,7 @@ public class MouseController {
     }
 
     // ===== [ทดสอบ] ข้อความสถานะเมาส์ หาสาเหตุแล้วตั้ง MOUSE_DIAG = false =====
-    private static final boolean MOUSE_DIAG = true;
+    private static final boolean MOUSE_DIAG = false;
     private int diagEvents = 0;
     private String diagLast = "ยังไม่มี";
     private final android.os.Handler diagHandler = new android.os.Handler(android.os.Looper.getMainLooper());
