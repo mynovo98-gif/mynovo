@@ -1487,7 +1487,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private int delayMsOf(View b) {
         Integer d = b != null ? buttonDelayMap.get(b) : null;
-        return d != null ? d : 1;
+        return d != null ? d : 8; // ค่าเริ่มต้นดีเลย์ปุ่ม (ms)
     }
 
     private void addDelayRow(LinearLayout layout, final View container) {
