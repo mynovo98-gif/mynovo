@@ -284,6 +284,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // [added] rapid-tap mode per button: false/absent = hold to repeat, true = press to start, press again to stop
     private final Map<View, Boolean> buttonRapidToggleMap = new HashMap<>();
     private final Map<View, Integer> buttonPressMsMap = new HashMap<>();
+    private final Map<View, Boolean> buttonFireRapidMap = new HashMap<>(); // แตะรัวของปุ่มยิง
     private int rapidPtrCounter = 0;
     private View rapidMouseHeld = null;
 
@@ -987,6 +988,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         buttonIntervalMap.remove(b);
         buttonRapidToggleMap.remove(b);
         buttonPressMsMap.remove(b);
+        buttonFireRapidMap.remove(b);
     }
 
     private void clearAllRapidData() {
@@ -995,6 +997,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         buttonIntervalMap.clear();
         buttonRapidToggleMap.clear();
         buttonPressMsMap.clear();
+        buttonFireRapidMap.clear();
         rapidMouseHeld = null;
     }
 
@@ -1029,6 +1032,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             // [REC] screen recording / instant replay
             recKeyId = cp.getInt("rec_key", -1);
             holdCursorKeyId = cp.getInt("hold_cursor_key", -1); // [HOLD CURSOR]
+            fireRapidKeyId = cp.getInt("fire_rapid_key", -1);
             replayKeyId = cp.getInt("replay_key", -1);
             replaySecsPref = Math.max(5, Math.min(120, cp.getInt("replay_seconds", 30)));
         } catch (Exception ignored) {}
@@ -1523,6 +1527,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         View fireBtn = findFireButton();
         if (fireBtn != null) {
+            if (fireRapidKeyId == -1 && Boolean.TRUE.equals(buttonFireRapidMap.get(fireBtn))) { // กดค้าง = แตะรัว
+                rapidMouseHeld = fireBtn;
+                rapidStart(fireBtn);
+                return;
+            }
             if (mouseLeftToken != 0) return; // [FIRE GUARD] กัน down ซ้อน (เหมือนทางปุ่มอื่น) ไม่ให้นิ้วยิงค้าง
             int[] ml = new int[2];
             fireBtn.getLocationOnScreen(ml);
@@ -1606,6 +1615,19 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (down && isWaitingForKey && pendingMappingButton != null) {
             assignMouseCodeToPending(code);
             return;
+        }
+        if (down && hkWait == 4) {
+            saveFireRapidKey(makeKeyId(code, 0));
+            cancelHkWait();
+            return;
+        }
+        if (fireRapidKeyId != -1 && idScan(fireRapidKeyId) == 0 && idKeyCode(fireRapidKeyId) == code) {
+            View fire = findFireButton();
+            if (fire != null && Boolean.TRUE.equals(buttonFireRapidMap.get(fire))) {
+                if (!down) rapidStop(fire);
+                else if (!isEditModeActive() && isTargetInForeground) rapidStart(fire);
+                return;
+            }
         }
         if (isEditModeActive() || !isTargetInForeground) return;
 
@@ -3138,6 +3160,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private Runnable pendingCaptureAction;
     private boolean recProjectionGranted = false;
     private volatile int recKeyId = -1;      // hotkey: start / stop recording
+    private volatile int fireRapidKeyId = -1; // ปุ่มแตะรัวที่เลือกเอง (-1 = คลิกซ้าย)
+    private Button btnFireRapidKey;
     private volatile int holdCursorKeyId = -1; // [HOLD CURSOR] hold = show cursor, release = back to view
     private Button btnHoldCursorKey = null;
     private volatile int replayKeyId = -1;   // hotkey: save the last N seconds
@@ -3537,7 +3561,21 @@ public class FloatingService extends Service implements MouseController.MouseEve
         syncKeyListening();
     }
 
+    private void refreshFireRapidKeyUi() {
+        if (btnFireRapidKey == null) return;
+        String key = hkWait == 4 ? "..." : (fireRapidKeyId == -1 ? "MS_L" : labelOfId(fireRapidKeyId));
+        btnFireRapidKey.setText("ปุ่มแตะรัว: " + key);
+    }
+
+    private void saveFireRapidKey(int id) {
+        View fire = findFireButton();
+        if (fire != null) rapidStop(fire);
+        fireRapidKeyId = id;
+        getSharedPreferences("MynovoCore", MODE_PRIVATE).edit().putInt("fire_rapid_key", id).apply();
+    }
+
     private void refreshHoldCursorKeyUi() {
+        refreshFireRapidKeyUi();
         if (btnHoldCursorKey == null) return;
         String key = hkWait == 3 ? "..." : (holdCursorKeyId == -1 ? "-" : labelOfId(holdCursorKeyId));
         btnHoldCursorKey.setText(Lang.tr("คีย์ปลดเมาส์ (กดค้าง): ") + key);
@@ -3569,7 +3607,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             cancelHkWait();
             return;
         }
-        if (which == 3 && ((recKeyId != -1 && keyMatches(recKeyId, e))
+        if ((which == 3 || which == 4) && ((recKeyId != -1 && keyMatches(recKeyId, e))
                 || (replayKeyId != -1 && keyMatches(replayKeyId, e)))) {
             Toast.makeText(this, Lang.tr("This key is used by a recording hotkey"), Toast.LENGTH_SHORT).show();
             cancelHkWait();
@@ -3589,7 +3627,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             }
         }
         int id = makeKeyId(e.getKeyCode(), e.getScanCode());
-        if (which == 3) { holdCursorKeyId = id; saveHoldCursorKey(); }
+        if (which == 4) saveFireRapidKey(id);
+        else if (which == 3) { holdCursorKeyId = id; saveHoldCursorKey(); }
         else {
             if (which == 1) recKeyId = id; else replayKeyId = id;
             saveRecKeys();
@@ -6094,6 +6133,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
             return false;
         }
 
+        if (fireRapidKeyId != -1 && keyMatches(fireRapidKeyId, ev)) {
+            Toast.makeText(this, "คีย์นี้ใช้เป็นปุ่มแตะรัวอยู่", Toast.LENGTH_SHORT).show();
+            return false;
+        }
+
         if (holdCursorKeyId != -1 && keyMatches(holdCursorKeyId, ev)) {
             Toast.makeText(this, Lang.tr("This key is used to unlock the mouse"), Toast.LENGTH_SHORT).show();
             return false;
@@ -6263,6 +6307,16 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 toggleKeyLongPressFired = false;
             }
             return true;
+        }
+
+        if (fireRapidKeyId != -1 && keyMatches(fireRapidKeyId, event)) {
+            View fire = findFireButton();
+            if (fire != null && Boolean.TRUE.equals(buttonFireRapidMap.get(fire))) {
+                if (isUp) rapidStop(fire);
+                else if (isDown && event.getRepeatCount() == 0 && !isEditModeActive() && isTargetInForeground)
+                    rapidStart(fire);
+                return true;
+            }
         }
 
         // [HOLD CURSOR] key set in the View button settings
@@ -9869,6 +9923,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             }
             if ("FIRE".equals(type)) {
                 layout.addView(createRecoilRow());
+                addFireRapidSettings(layout, container);
             }
 
             if ("RAPID_FIRE".equals(type)) {
@@ -9918,6 +9973,53 @@ public class FloatingService extends Service implements MouseController.MouseEve
         } catch (Exception e) {
             Log.e("OVERLAY", "openButtonSettings failed", e);
         }
+    }
+
+    private void addFireRapidSettings(LinearLayout layout, final View container) {
+        layout.addView(createSettingsLabel("แตะรัว (กดปุ่มค้าง)"));
+        LinearLayout row = new LinearLayout(ui());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER);
+        final Button off = createSubMenuOption("ปิด", "#2E3447", null);
+        final Button on = createSubMenuOption("เปิด", "#2E3447", null);
+        row.addView(off);
+        row.addView(on);
+        layout.addView(row);
+        final Runnable refresh = () -> {
+            boolean r = Boolean.TRUE.equals(buttonFireRapidMap.get(container));
+            styleModeButton(off, !r);
+            styleModeButton(on, r);
+        };
+        off.setOnClickListener(v -> {
+            buttonFireRapidMap.put(container, false);
+            rapidStop(container);
+            refresh.run();
+            savePresetToCloud();
+        });
+        on.setOnClickListener(v -> {
+            buttonFireRapidMap.put(container, true);
+            refresh.run();
+            savePresetToCloud();
+        });
+        refresh.run();
+
+        LinearLayout keyRow = cloudRow();
+        btnFireRapidKey = createSubMenuOption("", "#2E3447", v -> startHkWait(4));
+        keyRow.addView(btnFireRapidKey);
+        keyRow.addView(createSubMenuOption("ใช้คลิกซ้าย", "#2E3447", v -> {
+            cancelHkWait();
+            saveFireRapidKey(-1);
+            refreshFireRapidKeyUi();
+        }));
+        layout.addView(keyRow);
+        refreshFireRapidKeyUi();
+
+        Integer r = buttonIntervalMap.get(container);
+        addIntRow(layout, Lang.tr("Interval between taps (ms): "), 1, 500, r != null ? r : 100,
+                v -> buttonIntervalMap.put(container, v));
+        Integer p = buttonPressMsMap.get(container);
+        addIntRow(layout, Lang.tr("Click duration (ms): "), 1, 100, p != null ? p : 25,
+                v -> buttonPressMsMap.put(container, v));
     }
 
     private void savePresetToCloud() {
@@ -9984,6 +10086,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (tgv != null) obj.put("tg", tgv ? 1 : 0);
                 Integer pp = buttonPressMsMap.get(btn);
                 if (pp != null) obj.put("pms", (int) pp);
+                if (Boolean.TRUE.equals(buttonFireRapidMap.get(btn))) obj.put("rf", 1);
                 jsonArray.put(obj);
             }
             json = jsonArray.toString();
@@ -10085,6 +10188,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                             }
                             if (obj.has("tg")) buttonRapidToggleMap.put(added, obj.getInt("tg") == 1);
                             if (obj.has("pms")) buttonPressMsMap.put(added, obj.getInt("pms"));
+                            if (obj.optInt("rf") == 1) buttonFireRapidMap.put(added, true);
                         }
                     }
                 }
