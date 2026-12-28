@@ -1004,6 +1004,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
     @Override
     public void onCreate() {
         super.onCreate();
+        if (!SignatureVerifier.isAppIntact(getApplicationContext())) {
+            stopSelf();
+            return;
+        }
         instance = this;
         Lang.init(this);
         for (int i = 0; i < 4; i++) dpadKeyIds[i] = makeKeyId(DPAD_CANON[i], DPAD_DEFAULT_SC[i]);

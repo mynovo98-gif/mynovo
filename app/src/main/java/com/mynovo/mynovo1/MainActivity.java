@@ -161,7 +161,7 @@ public class MainActivity extends AppCompatActivity {
         installCrashLog();
 
         // [SECURITY] เช็กว่า APK นี้เซ็นด้วยคีย์ release ของเราจริง ถ้าไม่ตรงให้ปิดแอปทันที
-        if (!SignatureVerifier.isSignatureValid(this)) {
+        if (!SignatureVerifier.isAppIntact(this)) {
             new android.app.AlertDialog.Builder(this)
                     .setMessage("ลายเซ็นแอปไม่ถูกต้อง กรุณาติดตั้งจากไฟล์ของผู้พัฒนา")
                     .setPositiveButton("ปิด", null)
@@ -362,7 +362,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (!SignatureVerifier.isSignatureValid(this)) return;
+        if (!SignatureVerifier.isAppIntact(this)) return;
         // [lag fix] เล่น animation เครดิตต่อ
         try {
             if (creditsAnim != null && creditsAnim.isPaused()) creditsAnim.resume();
