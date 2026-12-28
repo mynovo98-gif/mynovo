@@ -3948,7 +3948,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // eventually disappear). If it is already attached we only make sure it is visible; it is added again ONLY
     // when it is really detached, and a failed addView is retried a few times instead of being given up on.
     private int logoAddRetry = 0;
-    private static final boolean LOGO_HALF_HIDDEN = false;
+    private static final boolean LOGO_HALF_HIDDEN = true;
     private void bringLogoToFront() {
         if (destroyed || floatingView == null || floatingParams == null || windowManager == null) return;
         if (logoTouching) return;
@@ -4096,7 +4096,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             imgOverlayIcon.setBackground(circleDrawable);
             imgOverlayIcon.setClipToOutline(true);
 
-            final int iconSize = dpToPx(21); // [LOGO] half size (was 42)
+            final int iconSize = dpToPx(42);
 
             floatingParams = new WindowManager.LayoutParams(
                     iconSize, iconSize, overlayType(),
