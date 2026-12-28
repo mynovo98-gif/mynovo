@@ -1046,7 +1046,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         try { removeViewSafely(iconSettingsView); } catch (Throwable ignored) {}
         try { removeViewSafely(cloudView); } catch (Throwable ignored) {}
         removeCrosshair(); // [AIM]
-            removeScreenText(); // [TEXT]
+            endScreenDrag(false); removeScreenText(); // [TEXT]
             removeUrume(); // [URUME]
         closeCrosshairSettings();
         closeCursorSettings();
@@ -1294,7 +1294,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             removeViewSafely(iconSettingsView);
             removeViewSafely(cloudView);
             removeCrosshair(); // [AIM]
-            removeScreenText(); // [TEXT]
+            endScreenDrag(false); removeScreenText(); // [TEXT]
             removeUrume(); // [URUME]
             closeCrosshairSettings();
             closeCursorSettings();
@@ -2754,6 +2754,21 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (!destroyed && mouseController != null) mouseController.onGrabMouseButton(code, value != 0);
             });
         }
+        @Override public void onMouseMove(final int dx, final int dy) {
+            handler.post(() -> {
+                if (!destroyed && mouseController != null) mouseController.onGrabMouseMove(dx, dy);
+            });
+        }
+        @Override public void onMouseButton(final int code, final int value) {
+            handler.post(() -> {
+                if (!destroyed && mouseController != null) mouseController.onGrabMouseButton(code, value != 0);
+            });
+        }
+        @Override public void onMouseWheel(final int amount) {
+            handler.post(() -> {
+                if (!destroyed && mouseController != null) onMouseScroll(amount);
+            });
+        }
         @Override public void onEscape() {
             handler.post(() -> onKbEscape());
         }
@@ -4103,7 +4118,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                             logoTouching = false;
                             v.setTranslationY(restShift);
                             handler.removeCallbacks(logoLongPressRunnable);
-                            if (!isMoved && !logoLongPressFired) {
+                            try {
+                                if (!isMoved && !logoLongPressFired) {
                                 if (isTypingMode) {
                                     setTypingMode(false);
                                 } else {
@@ -4120,6 +4136,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
                                     }
                                     lastClickTime = clickTime;
                                 }
+                            }
+                            } catch (Exception ex) {
+                                Log.e("OVERLAY", "logo click failed", ex);
+                                isMenuShown = false;
+                                if (floatingView != null) floatingView.setVisibility(View.VISIBLE);
+                                android.widget.Toast.makeText(getApplicationContext(),
+                                        "เมนูเปิดไม่ได้: " + ex, android.widget.Toast.LENGTH_LONG).show();
                             }
                             logoLongPressFired = false;
                             // [LOGO] go back to the half-hidden resting position (X stays where it was dropped)
@@ -7839,12 +7862,61 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private WindowManager screenImageWm;
 
     private boolean screenDragMode = false;
-    private final List<Button> screenDragButtons = new java.util.ArrayList<>();
+    private Button screenSaveButton;
+    private WindowManager screenSaveWm;
+    private String screenImageKey = "", screenTextKey = "";
 
-    private void setScreenDragMode(boolean on) {
-        screenDragMode = on;
-        for (Button b : screenDragButtons) b.setText(on ? "ล็อกที่" : "ลากย้าย");
+    // โหมดลากย้าย: ปิดหน้าต่างตั้งค่า แล้วเปิดกลับเมื่อกดบันทึก
+    private void startScreenDrag() {
+        setConfigFocusable(false);
+        screenDragMode = true;
+        if (iconSettingsView != null) iconSettingsView.setVisibility(View.GONE);
         refreshScreenText();
+        showScreenSaveButton();
+    }
+
+    private void showScreenSaveButton() {
+        if (screenSaveButton != null) {
+            screenSaveButton.setVisibility(View.VISIBLE);
+            return;
+        }
+        try {
+            Button b = new Button(ui());
+            b.setText("บันทึก");
+            b.setTextColor(Color.WHITE);
+            b.setBackgroundColor(0xFF2E9E5B);
+            b.setOnClickListener(v -> endScreenDrag(true));
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(dpToPx(120), dpToPx(44),
+                    overlayType(), WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                    PixelFormat.TRANSLUCENT);
+            lp.gravity = android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL;
+            lp.y = dpToPx(20);
+            screenSaveWm = windowManager;
+            screenSaveWm.addView(b, lp);
+            screenSaveButton = b;
+        } catch (Exception e) {
+            Log.w("OVERLAY", "save button failed: " + e);
+            endScreenDrag(true);
+        }
+    }
+
+    private void endScreenDrag(boolean reopenSettings) {
+        if (screenSaveButton != null) {
+            try { screenSaveWm.removeViewImmediate(screenSaveButton); } catch (Exception ignored) {}
+            screenSaveButton = null;
+        }
+        if (!screenDragMode) return;
+        screenDragMode = false;
+        if (reopenSettings) {
+            refreshScreenText();
+            if (iconSettingsView != null) iconSettingsView.setVisibility(View.VISIBLE);
+        }
+    }
+
+    // เพิ่มใหม่ = เริ่มที่กลางจอ
+    private void centerScreenItem(String key) {
+        getSharedPreferences("MynovoCore", MODE_PRIVATE).edit()
+                .remove(key + "_x").remove(key + "_y").apply();
     }
 
     // ใช้ตำแหน่งที่ลากไว้ และเปิดให้ลากได้ตอนอยู่ในโหมดลากย้าย
@@ -7875,11 +7947,14 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     startY = at[1];
                     downX = e.getRawX();
                     downY = e.getRawY();
+                    if (screenSaveButton != null) screenSaveButton.setVisibility(View.GONE);
                 }
                 lp.x = startX + Math.round(e.getRawX() - downX);
                 lp.y = startY + Math.round(e.getRawY() - downY);
                 try { wm.updateViewLayout(v, lp); } catch (Exception ignored) {}
-                if (e.getAction() == MotionEvent.ACTION_UP) {
+                if (e.getAction() == MotionEvent.ACTION_UP
+                        || e.getAction() == MotionEvent.ACTION_CANCEL) {
+                    showScreenSaveButton();
                     sp.edit().putInt(key + "_x", lp.x).putInt(key + "_y", lp.y).apply();
                 }
                 return true;
@@ -7895,7 +7970,19 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void showScreenImage(SharedPreferences sp) {
         String path = sp.getString("screen_image", "");
-        if (!isTargetInForeground || path.isEmpty() || !new java.io.File(path).exists()) return;
+        if (!isTargetInForeground || path.isEmpty() || !new java.io.File(path).exists()) {
+            removeScreenImage();
+            return;
+        }
+        float alpha = sp.getInt("screen_image_alpha", 100) / 100f;
+        String state = path + new java.io.File(path).lastModified() + "|" + sp.getInt("screen_image_size", 100)
+                + "|" + sp.getInt("screen_image_x", -1) + "," + sp.getInt("screen_image_y", -1)
+                + "|" + screenDragMode + "|" + System.identityHashCode(windowManager);
+        if (screenImageView != null && screenImageView.getParent() != null && state.equals(screenImageKey)) {
+            screenImageView.setAlpha(alpha);
+            return;
+        }
+        removeScreenImage();
         try {
             ImageView iv = new ImageView(ui());
             if (Build.VERSION.SDK_INT >= 28) {
@@ -7921,16 +8008,14 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                             | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
                     PixelFormat.TRANSLUCENT);
-            int pos = sp.getInt("screen_image_pos", 0);
-            lp.gravity = (pos < 2 ? android.view.Gravity.TOP : android.view.Gravity.BOTTOM)
-                    | (pos == 1 || pos == 2 ? android.view.Gravity.RIGHT : android.view.Gravity.LEFT);
-            lp.x = dpToPx(24);
-            lp.y = dpToPx(24);
+            lp.gravity = android.view.Gravity.CENTER;
             lp.alpha = 0.8f;
+            iv.setAlpha(alpha);
             placeScreenItem(iv, lp, sp, "screen_image");
             screenImageWm = windowManager;
             screenImageWm.addView(iv, lp);
             screenImageView = iv;
+            screenImageKey = state;
         } catch (Exception e) {
             Log.w("OVERLAY", "screen image failed: " + e);
         }
@@ -7957,22 +8042,42 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     public void onImagePicked() {
-        handler.post(() -> { if (!destroyed) refreshScreenText(); });
+        handler.post(() -> {
+            if (destroyed) return;
+            centerScreenItem("screen_image");
+            refreshScreenText();
+        });
     }
 
     private void removeScreenText() {
         removeScreenImage();
+        removeScreenTextOnly();
+    }
+
+    private void removeScreenTextOnly() {
         if (screenTextView == null) return;
         try { screenTextWm.removeViewImmediate(screenTextView); } catch (Exception ignored) {}
         screenTextView = null;
     }
 
     private void refreshScreenText() {
-        removeScreenText();
+        if (!isTargetInForeground) endScreenDrag(false);
         SharedPreferences sp = getSharedPreferences("MynovoCore", MODE_PRIVATE);
         showScreenImage(sp);
         String text = sp.getString("screen_text", "");
-        if (!isTargetInForeground || !sp.getBoolean("screen_text_on", false) || text.isEmpty()) return;
+        if (!isTargetInForeground || !sp.getBoolean("screen_text_on", false) || text.isEmpty()) {
+            removeScreenTextOnly();
+            return;
+        }
+        float alpha = sp.getInt("screen_text_alpha", 100) / 100f;
+        String state = text + "|" + sp.getInt("screen_text_size", 18)
+                + "|" + sp.getInt("screen_text_x", -1) + "," + sp.getInt("screen_text_y", -1)
+                + "|" + screenDragMode + "|" + System.identityHashCode(windowManager);
+        if (screenTextView != null && screenTextView.getParent() != null && state.equals(screenTextKey)) {
+            screenTextView.setAlpha(alpha);
+            return;
+        }
+        removeScreenTextOnly();
         try {
             TextView tv = new TextView(ui());
             tv.setText(text);
@@ -7986,16 +8091,14 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                             | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, // ไม่บังการแตะในเกม
                     PixelFormat.TRANSLUCENT);
-            int pos = sp.getInt("screen_text_pos", 0);
-            lp.gravity = android.view.Gravity.CENTER_HORIZONTAL
-                    | (pos == 0 ? android.view.Gravity.TOP
-                    : pos == 1 ? android.view.Gravity.CENTER_VERTICAL : android.view.Gravity.BOTTOM);
-            lp.y = pos == 1 ? 0 : dpToPx(24);
+            lp.gravity = android.view.Gravity.CENTER;
             lp.alpha = 0.8f; // Android 12+ ถ้าทึบเกินนี้จะบล็อกการแตะ
+            tv.setAlpha(alpha);
             placeScreenItem(tv, lp, sp, "screen_text");
             screenTextWm = windowManager;
             screenTextWm.addView(tv, lp);
             screenTextView = tv;
+            screenTextKey = state;
         } catch (Exception e) {
             Log.w("OVERLAY", "screen text failed: " + e);
         }
@@ -8028,6 +8131,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         LinearLayout row1 = cloudRow();
         row1.addView(textButton("แสดง", v -> {
             sp.edit().putBoolean("screen_text_on", true).apply();
+            centerScreenItem("screen_text");
             apply.run();
         }));
         row1.addView(textButton("ซ่อน", v -> {
@@ -8045,11 +8149,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
             sp.edit().putInt("screen_text_size", Math.min(48, sp.getInt("screen_text_size", 18) + 2)).apply();
             apply.run();
         }));
-        row2.addView(textButton("ลากย้าย", v -> {
-            setScreenDragMode(!screenDragMode);
-        }));
-        screenDragButtons.add((Button) row2.getChildAt(row2.getChildCount() - 1));
+        row2.addView(textButton("ลากย้าย", v -> startScreenDrag()));
         layout.addView(row2);
+        addScreenAlphaBar(layout, sp, "screen_text_alpha", "ความทึบข้อความ");
 
         layout.addView(createCompactLabel("รูปบนจอ"));
         LinearLayout row3 = cloudRow();
@@ -8067,10 +8169,15 @@ public class FloatingService extends Service implements MouseController.MouseEve
             }
             sp.edit().putString("screen_image",
                     next < files.length ? files[next].getAbsolutePath() : "").apply();
-            ((Button) v).setText(next < files.length ? "รูปที่ " + (next + 1) : "ปิดรูป");
+            ((Button) v).setText(next < files.length ? "รูปที่ " + (next + 1) : "เลือกรูป");
+            centerScreenItem("screen_image");
             refreshScreenText();
         }));
         row3.addView(textButton("รูปในเครื่อง", v -> pickScreenImage()));
+        row3.addView(textButton("ปิดรูป", v -> {
+            sp.edit().putString("screen_image", "").apply();
+            refreshScreenText();
+        }));
         layout.addView(row3);
 
         LinearLayout row4 = cloudRow();
@@ -8082,11 +8189,30 @@ public class FloatingService extends Service implements MouseController.MouseEve
             sp.edit().putInt("screen_image_size", Math.min(300, sp.getInt("screen_image_size", 100) + 20)).apply();
             refreshScreenText();
         }));
-        row4.addView(textButton("ลากย้าย", v -> {
-            setScreenDragMode(!screenDragMode);
-        }));
-        screenDragButtons.add((Button) row4.getChildAt(row4.getChildCount() - 1));
+        row4.addView(textButton("ลากย้าย", v -> startScreenDrag()));
         layout.addView(row4);
+        addScreenAlphaBar(layout, sp, "screen_image_alpha", "ความทึบรูป");
+    }
+
+    private void addScreenAlphaBar(LinearLayout layout, final SharedPreferences sp,
+                                   final String key, final String label) {
+        int pct = Math.max(10, Math.min(100, sp.getInt(key, 100)));
+        final TextView tv = createCompactLabel(label + ": " + pct + "%");
+        layout.addView(tv);
+        SeekBar bar = new SeekBar(ui());
+        bar.setMax(90);
+        bar.setProgress(pct - 10);
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                int value = 10 + progress;
+                tv.setText(label + ": " + value + "%");
+                sp.edit().putInt(key, value).apply();
+                refreshScreenText();
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {}
+        });
+        addTightSeekBar(layout, bar);
     }
 
     private Button textButton(String label, View.OnClickListener l) {
@@ -8157,7 +8283,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (isWaitingToggleKey) cancelToggleKeyWait();
                 if (isWaitingForKey) cancelKeyWait();
                 setConfigFocusable(false);
-                if (screenDragMode) setScreenDragMode(false);
+                endScreenDrag(false);
                 iconSettingsView.setVisibility(View.GONE);
                 menuView.setVisibility(View.VISIBLE);
                 updateEditModeUI();
@@ -9108,7 +9234,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (isWaitingForKey) cancelKeyWait();
             closeButtonSettings();
             setConfigFocusable(false); // [LINKS]
-            if (screenDragMode) setScreenDragMode(false);
+            endScreenDrag(false);
             removeViewSafely(menuView);
             removeViewSafely(addMenuView);
             removeViewSafely(iconSettingsView);
@@ -9273,7 +9399,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         closeRecWindow();
         closeButtonSettings();
         setConfigFocusable(false); // [LINKS]
-            if (screenDragMode) setScreenDragMode(false);
+            endScreenDrag(false);
         if (addMenuView != null) addMenuView.setVisibility(View.GONE);
         if (iconSettingsView != null) iconSettingsView.setVisibility(View.GONE);
         if (cloudView != null) cloudView.setVisibility(View.GONE);
@@ -10496,7 +10622,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         removeTapDots();
         removeWebFloat(); // [WEB FLOAT]
         hideRestScreen(); // [REST]
-        removeScreenText(); // [TEXT]
+        endScreenDrag(false); removeScreenText(); // [TEXT]
         removeTouchWatcher();
         destroyed = true;
         blockMetaKey = false;
