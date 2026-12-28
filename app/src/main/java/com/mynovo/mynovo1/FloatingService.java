@@ -5567,6 +5567,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (isViewTouched(restView, x, y)) targetUiView = restView;
             else if (isViewTouched(warningDialogView, x, y)) targetUiView = warningDialogView;
             else if (isViewTouched(floatingView, x, y)) targetUiView = floatingView;
+            // [TEXT] ให้เมาส์กดบันทึก และลากรูป/ข้อความได้
+            else if (isViewTouched(screenSaveButton, x, y)) targetUiView = screenSaveButton;
+            else if (screenDragMode && isViewTouched(screenTextView, x, y)) targetUiView = screenTextView;
+            else if (screenDragMode && isViewTouched(screenImageView, x, y)) targetUiView = screenImageView;
             else if (!isEditModeActive() && !webLocked() && isViewTouched(webFloat, x, y)) targetUiView = webFloat; // [WEB FLOAT]
             else if (isViewTouched(gifChooseView, x, y)) targetUiView = gifChooseView;
             else if (isViewTouched(restSetView, x, y)) targetUiView = restSetView;

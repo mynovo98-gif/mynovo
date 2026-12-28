@@ -158,11 +158,18 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        installCrashLog();
 
         // [SECURITY] เช็กว่า APK นี้เซ็นด้วยคีย์ release ของเราจริง ถ้าไม่ตรงให้ปิดแอปทันที
         if (!SignatureVerifier.isSignatureValid(this)) {
-            finishAffinity();
-            System.exit(0);
+            new android.app.AlertDialog.Builder(this)
+                    .setMessage("ลายเซ็นแอปไม่ถูกต้อง กรุณาติดตั้งจากไฟล์ของผู้พัฒนา")
+                    .setPositiveButton("ปิด", null)
+                    .setOnDismissListener(d -> {
+                        finishAffinity();
+                        System.exit(0);
+                    })
+                    .show();
             return;
         }
 
@@ -323,9 +330,39 @@ public class MainActivity extends AppCompatActivity {
         } catch (Exception ignored) {}
     }
 
+    // ===== [ทดสอบ] เก็บข้อความแครชไว้ แล้วโชว์ให้ก๊อปตอนเปิดแอปครั้งถัดไป =====
+    private static boolean crashLogInstalled = false;
+
+    private void installCrashLog() {
+        final android.content.SharedPreferences sp =
+                getApplicationContext().getSharedPreferences("crash_log", MODE_PRIVATE);
+        if (!crashLogInstalled) {
+            crashLogInstalled = true;
+            final Thread.UncaughtExceptionHandler old = Thread.getDefaultUncaughtExceptionHandler();
+            Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
+                sp.edit().putString("last", Build.MODEL + " API " + Build.VERSION.SDK_INT + "\n"
+                        + android.util.Log.getStackTraceString(e)).commit();
+                if (old != null) old.uncaughtException(t, e);
+            });
+        }
+        final String last = sp.getString("last", null);
+        if (last == null) return;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Crash log")
+                .setMessage(last)
+                .setPositiveButton("Copy", (d, w) -> {
+                    ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                            .setPrimaryClip(android.content.ClipData.newPlainText("crash", last));
+                    sp.edit().remove("last").apply();
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        if (!SignatureVerifier.isSignatureValid(this)) return;
         // [lag fix] เล่น animation เครดิตต่อ
         try {
             if (creditsAnim != null && creditsAnim.isPaused()) creditsAnim.resume();
