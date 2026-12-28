@@ -1677,6 +1677,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
 
         final int rightId = makeKeyId(60002, 0);
+        Boolean tapBlocked = null;
         for (Map.Entry<View, Integer> e : new ArrayList<>(buttonKeyMap.entrySet())) {
             Integer v = e.getValue();
             View b = e.getKey();
@@ -1691,7 +1692,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
             } else if ("MOUSE_LOCK".equals(tag)) {
                 toggleMouseLock();
             } else {
-                if (tapDebounced(60002)) continue;
+                if (tapBlocked == null) tapBlocked = tapDebounced(60002);
+                if (tapBlocked) continue;
                 int[] loc = new int[2];
                 b.getLocationOnScreen(loc);
                 // [FIX] use a pooled pointer id (like every other path) instead of pointer 0
@@ -1719,13 +1721,15 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private void assignMouseRightToPending() {
         if (pendingMappingButton == null) return;
         final int id = makeKeyId(60002, 0);
+        int used = 0;
         for (Map.Entry<View, Integer> entry : buttonKeyMap.entrySet()) {
             if (entry.getKey() != pendingMappingButton && entry.getValue() != null
-                    && entry.getValue() == id) {
-                Toast.makeText(this, Lang.tr("Cannot assign a duplicate button!"), Toast.LENGTH_SHORT).show();
-                cancelKeyWait();
-                return;
-            }
+                    && entry.getValue() == id) used++;
+        }
+        if (used >= 2) {
+            Toast.makeText(this, "คลิกขวาตั้งได้สูงสุด 2 ปุ่ม", Toast.LENGTH_SHORT).show();
+            cancelKeyWait();
+            return;
         }
         finishAssign(id, "");
     }
