@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.widget.ArrayAdapter;
+import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -18,7 +19,11 @@ import java.io.InputStreamReader;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import rikka.shizuku.Shizuku;
 
@@ -31,6 +36,7 @@ public final class GraphicsDialog {
             {"forceTextureLodOffset2"},
             {"forceNearestMipFiltering", "forceTextureLodOffset3"},
             {"forceNearestMipFiltering", "forceTextureLodOffset4"}};
+    private static final String[] PIXEL_FEATURES = {"forceNearestFiltering", "forceNearestMipFiltering"};
     private static final String[] RES_LABELS = {"ปกติ", "90%", "80%", "70%", "60%", "50%", "40%", "30%", "20%"};
     private static final String[] RES_VALUES = {"disable", "0.9", "0.8", "0.7", "0.6", "0.5", "0.4", "0.3", "0.2"};
 
@@ -53,11 +59,15 @@ public final class GraphicsDialog {
         box.addView(game);
         final SeekBar tex = addSlider(a, box, "เท็กซ์เจอร์: ", TEX_LABELS);
         final SeekBar res = addSlider(a, box, "ความละเอียด: ", RES_LABELS);
+        final CheckBox pixel = new CheckBox(a);
+        pixel.setText("ภาพพิกเซล");
+        box.addView(pixel);
 
         game.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> p, android.view.View v, int i, long id) {
                 tex.setProgress(prefs.getInt(packages.get(i) + "_texture", 0));
                 res.setProgress(prefs.getInt(packages.get(i) + "_resolution", 0));
+                pixel.setChecked(prefs.getBoolean(packages.get(i) + "_pixel", false));
             }
             @Override public void onNothingSelected(android.widget.AdapterView<?> p) {}
         });
@@ -68,14 +78,26 @@ public final class GraphicsDialog {
                 .setTitle("คุณภาพภาพ")
                 .setView(scroll)
                 .setNegativeButton("ปิด", null)
+                .setNeutralButton("คืนขนาดจอ", (d, w) -> new Thread(() -> {
+                    String msg;
+                    try {
+                        resetScreen();
+                        msg = "คืนขนาดจอแล้ว";
+                    } catch (Throwable e) {
+                        msg = "คืนค่าไม่สำเร็จ: " + e.getMessage();
+                    }
+                    final String m = msg;
+                    a.runOnUiThread(() -> toast(a, m));
+                }).start())
                 .setPositiveButton("ใช้ค่านี้", (d, w) -> {
                     final String pkg = packages.get(game.getSelectedItemPosition());
                     final int t = tex.getProgress(), r = res.getProgress();
+                    final boolean px = pixel.isChecked();
                     new Thread(() -> {
                         String msg;
                         try {
-                            apply(pkg, t, r);
-                            prefs.edit().putInt(pkg + "_texture", t).putInt(pkg + "_resolution", r).apply();
+                            apply(pkg, t, r, px);
+                            prefs.edit().putInt(pkg + "_texture", t).putInt(pkg + "_resolution", r).putBoolean(pkg + "_pixel", px).apply();
                             msg = "ตั้งค่าแล้ว เปิดเกมใหม่ได้เลย";
                         } catch (Throwable e) {
                             msg = "ตั้งค่าไม่สำเร็จ: " + e.getMessage();
@@ -103,10 +125,14 @@ public final class GraphicsDialog {
         return bar;
     }
 
-    private static void apply(String pkg, int tex, int res) throws Exception {
+    private static void apply(String pkg, int tex, int res, boolean pixel) throws Exception {
         if (!pkg.matches("[A-Za-z0-9_.]+")) throw new IllegalArgumentException("ชื่อแพ็กเกจไม่ถูกต้อง");
         if (!Shizuku.pingBinder() || Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
             throw new IllegalStateException("ต้องเปิดและอนุญาต Shizuku ก่อน");
+        }
+        // ต่ำกว่า Android 13 ต้องย่อทั้งจอ จำกัดไว้ไม่ต่ำกว่า 50% กันใช้งานจอไม่ได้
+        if (android.os.Build.VERSION.SDK_INT < 33 && res > 0 && Float.parseFloat(RES_VALUES[res]) < 0.5f) {
+            throw new IllegalArgumentException("Android เครื่องนี้ลดได้ต่ำสุด 50%");
         }
         exec("am force-stop " + pkg);
 
@@ -124,18 +150,20 @@ public final class GraphicsDialog {
             newFeatures.add(features.get(i));
         }
 
-        String camel = String.join(":", TEX_FEATURES[tex]);
-        if (tex > 0) {
-            StringBuilder snake = new StringBuilder();
-            for (int i = 0; i < camel.length(); i++) {
-                char ch = camel.charAt(i);
-                boolean firstDigit = Character.isDigit(ch) && i > 0 && !Character.isDigit(camel.charAt(i - 1));
-                if ((Character.isUpperCase(ch) || firstDigit) && i > 0 && camel.charAt(i - 1) != ':') snake.append('_');
-                snake.append(Character.toLowerCase(ch));
+        LinkedHashSet<String> wanted = new LinkedHashSet<>();
+        Collections.addAll(wanted, TEX_FEATURES[tex]);
+        if (pixel) Collections.addAll(wanted, PIXEL_FEATURES);
+        String camel = String.join(":", wanted);
+        if (!wanted.isEmpty()) {
+            // ใส่ทั้งชื่อแบบ camelCase และ snake_case เพราะ ANGLE แต่ละรุ่นอาจใช้ไม่เหมือนกัน
+            LinkedHashSet<String> both = new LinkedHashSet<>();
+            for (String name : wanted) {
+                both.add(name);
+                both.add(name.replaceAll("(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Za-z])(?=[0-9])", "_").toLowerCase(java.util.Locale.ROOT));
             }
             newPkgs.add(pkg);
             newValues.add("angle");
-            newFeatures.add(snake.toString());
+            newFeatures.add(String.join(":", both));
         }
 
         writeList("angle_gl_driver_selection_pkgs", newPkgs);
@@ -147,9 +175,28 @@ public final class GraphicsDialog {
 
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             exec("cmd game set --downscale " + RES_VALUES[res] + " " + pkg);
-        } else if (res > 0) {
-            throw new IllegalStateException("ลดความละเอียดได้เฉพาะ Android 13 ขึ้นไป");
+        } else if (res == 0) {
+            resetScreen();
+        } else {
+            scaleScreen(Float.parseFloat(RES_VALUES[res]));
         }
+    }
+
+    /** ย่อทั้งจอ (มีผลทุกแอป จนกว่าจะคืนค่า) คิดจากค่าจริงของเครื่องทุกครั้ง จึงไม่ย่อซ้อนกัน */
+    private static void scaleScreen(float scale) throws Exception {
+        Matcher size = Pattern.compile("Physical size: (\\d+)x(\\d+)").matcher(exec("wm size"));
+        Matcher dpi = Pattern.compile("Physical density: (\\d+)").matcher(exec("wm density"));
+        if (!size.find() || !dpi.find()) throw new IllegalStateException("อ่านขนาดจอไม่ได้");
+        int w = Math.round(Integer.parseInt(size.group(1)) * scale);
+        int h = Math.round(Integer.parseInt(size.group(2)) * scale);
+        int d = Math.round(Integer.parseInt(dpi.group(1)) * scale);
+        exec("wm size " + w + "x" + h);
+        exec("wm density " + d);
+    }
+
+    private static void resetScreen() throws Exception {
+        exec("wm size reset");
+        exec("wm density reset");
     }
 
     private static List<String> readList(String key) throws Exception {
