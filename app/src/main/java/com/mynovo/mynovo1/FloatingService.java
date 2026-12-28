@@ -3787,27 +3787,44 @@ public class FloatingService extends Service implements MouseController.MouseEve
         // [LAG FIX] raise only when a window was newly opened or a button was added (removing never covers a window)
         final int count = mappingButtons.size();
         final boolean need = sig != 0 && ((sig & ~lastRaiseMask) != 0 || count > lastRaiseCount);
+        final int opened = sig & ~lastRaiseMask;
+        final boolean buttonAdded = sig != 0 && count > lastRaiseCount;
         lastRaiseMask = sig;
         lastRaiseCount = count;
         if (!need) return;
+        // [NO-BLINK MENU] a window that was just opened has not drawn its first frame yet, so re-attach it
+        // right now. Doing it later (posted) removed an already visible window and made it blink.
+        if (opened != 0 && !buttonAdded) {
+            int b = 1;
+            for (View v : order) {
+                if ((opened & b) != 0) reattachWindow(v, true);
+                b <<= 1;
+            }
+            bringCursorToFront();
+            return;
+        }
         if (raisePosted) return;
         raisePosted = true;
         handler.post(() -> {
             raisePosted = false;
             if (destroyed || windowManager == null) return;
             for (View v : order) {
-                if (!winOpen(v)) continue;
-                android.view.ViewGroup.LayoutParams lp = v.getLayoutParams();
-                if (!(lp instanceof WindowManager.LayoutParams)) continue;
-                try {
-                    windowManager.removeView(v);
-                    windowManager.addView(v, (WindowManager.LayoutParams) lp);
-                } catch (Exception e) {
-                    Log.w("OVERLAY", "raise window failed: " + e);
-                }
+                if (winOpen(v)) reattachWindow(v, false);
             }
             bringCursorToFront();
         });
+    }
+
+    private void reattachWindow(View v, boolean immediate) {
+        android.view.ViewGroup.LayoutParams lp = v.getLayoutParams();
+        if (!(lp instanceof WindowManager.LayoutParams)) return;
+        try {
+            if (immediate) windowManager.removeViewImmediate(v);
+            else windowManager.removeView(v);
+            windowManager.addView(v, (WindowManager.LayoutParams) lp);
+        } catch (Exception e) {
+            Log.w("OVERLAY", "raise window failed: " + e);
+        }
     }
 
     private void updateEditModeUI() {
@@ -3931,7 +3948,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // eventually disappear). If it is already attached we only make sure it is visible; it is added again ONLY
     // when it is really detached, and a failed addView is retried a few times instead of being given up on.
     private int logoAddRetry = 0;
-    private static final boolean LOGO_HALF_HIDDEN = true;
+    private static final boolean LOGO_HALF_HIDDEN = false;
     private void bringLogoToFront() {
         if (destroyed || floatingView == null || floatingParams == null || windowManager == null) return;
         if (logoTouching) return;
@@ -9487,11 +9504,41 @@ public class FloatingService extends Service implements MouseController.MouseEve
             isMenuShown = false;
             if (floatingView != null) floatingView.setVisibility(View.VISIBLE);
         } else {
+            // [ICON GUARD] never hide the icon unless the menu window really exists on screen
+            if (menuView == null || menuView.getParent() == null) {
+                if (menuView == null) createMenuWindow();
+                else reattachMenu();
+            }
+            if (menuView == null || menuView.getParent() == null) {
+                Toast.makeText(this, "เมนูเปิดไม่ได้บนเครื่องนี้ ลองปิดแล้วเปิดแอปใหม่", Toast.LENGTH_LONG).show();
+                return;
+            }
             menuView.setVisibility(View.VISIBLE);
             isMenuShown = true;
             if (floatingView != null) floatingView.setVisibility(View.GONE);
         }
         updateEditModeUI();
+        // [ICON GUARD] if the menu still is not on screen shortly after, bring the icon back
+        if (isMenuShown) handler.postDelayed(() -> {
+            if (destroyed || !isMenuShown || menuView == null || floatingView == null) return;
+            if (menuView.getVisibility() != View.VISIBLE) return; // another page replaced the menu
+            if (menuView.getParent() != null && menuView.getWindowVisibility() == View.VISIBLE
+                    && menuView.getWidth() > 0) return;
+            Log.w("OVERLAY", "menu did not appear, restoring icon");
+            menuView.setVisibility(View.GONE);
+            isMenuShown = false;
+            floatingView.setVisibility(View.VISIBLE);
+            updateEditModeUI();
+        }, 600);
+    }
+
+    private void reattachMenu() {
+        if (windowManager == null || menuParams == null) return;
+        try {
+            windowManager.addView(menuView, menuParams);
+        } catch (Exception e) {
+            Log.w("OVERLAY", "menu re-add failed: " + e);
+        }
     }
 
     private void addNewMappingButton(String type, int posX, int posY, boolean askKey, int savedKey, boolean useStagger) {
