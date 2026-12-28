@@ -204,8 +204,33 @@ public class MouseController {
     // สูตร Panda Mouse: ตัวคูณตามระยะจากจุดวางนิ้ว ใช้ความกว้างจอเป็นหน่วยทั้งสองแกน
     // (ระยะพิกเซลเท่ากัน = ตัวคูณเท่ากัน)
     private float pandaDistFactor(double distPx) {
+        if (!ffSensitivity) return 1f;
         final float d = (float) Math.abs(distPx) / Math.max(1f, maxScreenWidth);
-        return 0.98f / (6f * d * d + 1f) + 0.02f;
+        return 0.98f / (ffCounterAccel * d * d + 1f) + 0.02f;
+    }
+
+    // ===== Free Fire: Premium Sensitivity / Counter Acceleration / กันมุมมองค้าง (ระบบคงที่) =====
+    private volatile boolean ffSensitivity = true;
+    private volatile float ffCounterAccel = 6f;      // สูง = หนืด, ต่ำ = เร่งมาก (1-12)
+    private volatile boolean ffAntiFreeze = true;
+    // นิ้วเสมือนห่างจุดวางเกินกี่เท่าของความกว้างจอ ถึงจะยกแล้ววางใหม่
+    private static final float FF_FREEZE_LIMIT_SCREENS = 1.5f;
+
+    public void setFreefireSensitivity(boolean on) { ffSensitivity = on; }
+
+    public void setFreefireCounterAccel(float value) {
+        ffCounterAccel = Math.max(1f, Math.min(12f, value));
+    }
+
+    public void setFreefireAntiViewFreezing(boolean on) { ffAntiFreeze = on; }
+
+    private void preventViewFreeze() {
+        if (!ffAntiFreeze || mouseMoveToken == 0) return;
+        final double limit = maxScreenWidth * FF_FREEZE_LIMIT_SCREENS;
+        if (Math.abs(viewX - anchorX) < limit && Math.abs(viewY - anchorY) < limit) return;
+        final float homeX = hasCustomTarget ? targetBtnX : maxScreenWidth * 0.75f;
+        final float homeY = hasCustomTarget ? targetBtnY : maxScreenHeight * 0.5f;
+        recenterTo(homeX, homeY);
     }
 
     // ===== แก้ไขค่าชดเชย (ระบบบิต): ลดความเร็วตามระยะจากจุดวางนิ้ว =====
@@ -1140,7 +1165,7 @@ public class MouseController {
                 float speed = (float) Math.hypot(sumDx, sumDy);
                 // โหมดมุมมอง: ความเร็วคงที่ไม่มีความเร่ง / โหมดเคอร์เซอร์ปกติ: มีความเร่งเหมือนเดิม
                 float gain = isMouseMode
-                        ? mouseSensitivity
+                        ? 2.0f // หันในเกมคงที่ ไม่ขึ้นกับแถบความเร็วเมาส์
                         : mouseSensitivity * (0.5f + Math.min(speed, 1f) * 0.0625f);
 
                 if (isMouseMode) {
@@ -1199,6 +1224,7 @@ public class MouseController {
                     armIdleRecenter();
 
                     // ===== ระบบคงที่ =====
+                    preventViewFreeze();
                     // สูตรแบบ Panda: ขยับเมาส์ x ความไว x 2^(-5 x 0.25)
                     float mvX = dx * gain * (viewSensX / VIEW_SPEED_SCALE_X) * CONST_PANDA_BASE * CONST_X_TRIM;
                     float mvY = dy * gain * ((dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE * CONST_X_TRIM;

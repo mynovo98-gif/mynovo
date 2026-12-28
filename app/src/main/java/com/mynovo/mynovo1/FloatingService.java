@@ -209,6 +209,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // otherwise the game loses focus while starting and the screen stays black
     private static final long ENTRY_DELAY_MS = 600;
     private long kbGrabNotBefore = 0;
+    private static final long BUILD_DELAY_MS = 150; // [FAST OPEN] overlay build delay
 
     private volatile boolean isTargetInForeground = true;
 
@@ -248,7 +249,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // X axis straight line: [6]=on/off [7]=max angle (deg) [8]=strength (0-1)
     // Y axis straight line: [9]=on/off [10]=max angle (deg) [11]=strength (0-1)
     // bit mode damping: [12]=X [13]=Y (0-20, shown to the user as bit 2-16500), bit mode sensitivity: [14]=X [15]=Y
-    private static final float[] FLICK_DEFAULTS = {1f, 0.8f, 0.8f, 0f, 4f, 9f, 0f, 10f, 0.8f, 0f, 10f, 0.8f, 20f, 20f, 1f, 1f, 0f, 0f, 10.7f, 1.55f};
+    private static final float[] FLICK_DEFAULTS = {1f, 0.8f, 0.8f, 0f, 4f, 9f, 0f, 10f, 0.8f, 0f, 10f, 0.8f, 20f, 20f, 1f, 1f, 0f, 0f, 10.7f, 1.55f, 1f, 6f, 1f};
+    // Free Fire: [20]=premium sensitivity [21]=counter acceleration (1-12, VIP) [22]=prevent view freezing
 
     private float[] flickCfg(View c) {
         float[] f = buttonFlickMap.get(c);
@@ -522,11 +524,15 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     // ===== [16:9 PAGE] เลือกสัดส่วน / ปรับกว้างสูงเอง (กว้าง = ด้านยาว, สูง = ด้านสั้น) =====
     private View ratioPageView = null;
+    private volatile String wmSizeCache = null; // [FAST OPEN]
 
     private void openRatioPage() {
         if (destroyed || windowManager == null) return;
+        final String cached = wmSizeCache;
+        if (cached != null) { buildRatioPage(cached); return; }
         new Thread(() -> {
             final String out = runShizukuShell("wm size");
+            if (out != null && out.contains("Physical size")) wmSizeCache = out;
             handler.post(() -> buildRatioPage(out));
         }).start();
     }
@@ -2292,6 +2298,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private String runShizukuShell(String cmd) {
+        if (cmd.startsWith("wm size ")) wmSizeCache = null; // size is changing
         Process proc = null;
         java.util.concurrent.ScheduledFuture<?> killer = null;
         try {
@@ -2311,6 +2318,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             while ((l = r.readLine()) != null) sb.append(l).append('\n');
             try { r.close(); } catch (Exception ignored) {}
             try { proc.waitFor(); } catch (Exception ignored) {}
+            if (cmd.startsWith("wm size ")) wmSizeCache = null;
             return sb.toString();
         } catch (Throwable t) {
             return null;
@@ -2401,7 +2409,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     else { last = q; same = 1; }
                     if (same >= 2) { id = q; break; }
                 }
-                try { Thread.sleep(250); } catch (InterruptedException ignored) {}
+                try { Thread.sleep(100); } catch (InterruptedException ignored) {}
             }
 
             if (id >= 0) { lastObservedReal = id; id = mapDisplay(id); }
@@ -2416,7 +2424,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (destroyed) return;
                 displayConfirmed = finalId >= 0;
                 gameDisplayId = (finalId > 0) ? finalId : -1;
-                handler.postDelayed(() -> tryBuild(0), ENTRY_DELAY_MS);
+                handler.postDelayed(() -> tryBuild(0), BUILD_DELAY_MS);
             });
         }).start();
     }
@@ -2459,7 +2467,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     // instead of waiting up to 4 s for dumpsys polling
                     gameDisplayId = -1;
                     displayConfirmed = true;
-                    handler.postDelayed(() -> tryBuild(0), ENTRY_DELAY_MS);
+                    handler.postDelayed(() -> tryBuild(0), BUILD_DELAY_MS);
                 } else {
                     waitForGameDisplayThenBuild(targetPackage);
                 }
@@ -3760,9 +3768,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void showRecPage(boolean normal) {
         handler.post(() -> {
+            final View old = recView;
+            recView = null; // keep the old page on screen while the new one draws
             closeRecWindow();
             recNormalPage = normal;
             openRecWindow();
+            handler.postDelayed(() -> removeViewSafely(old), 80);
         });
     }
 
@@ -3772,6 +3783,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // Whenever the set of open windows changes (or a button is added) we re-add the open ones, back to front.
     private int lastRaiseMask = 0, lastRaiseCount = 0;
     private boolean raisePosted = false;
+    private int buttonGen = 0; // [NO-BLINK] +1 every time a button window is added
+    private final java.util.WeakHashMap<View, Integer> raisedGen = new java.util.WeakHashMap<>();
 
     private boolean winOpen(View v) {
         return v != null && v.getParent() != null && v.getVisibility() == View.VISIBLE;
@@ -3797,7 +3810,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (opened != 0 && !buttonAdded) {
             int b = 1;
             for (View v : order) {
-                if ((opened & b) != 0) reattachWindow(v, true);
+                boolean permanent = v == menuView || v == iconSettingsView || v == cloudView;
+                Integer g = raisedGen.get(v);
+                // other windows were just added, so they are already on top
+                if ((opened & b) != 0 && permanent && (g == null || g != buttonGen)) reattachWindow(v, true);
                 b <<= 1;
             }
             bringCursorToFront();
@@ -3822,6 +3838,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (immediate) windowManager.removeViewImmediate(v);
             else windowManager.removeView(v);
             windowManager.addView(v, (WindowManager.LayoutParams) lp);
+            raisedGen.put(v, buttonGen);
         } catch (Exception e) {
             Log.w("OVERLAY", "raise window failed: " + e);
         }
@@ -6544,6 +6561,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 mouseController.setStraightCorrectionXY(
                         fc[6] > 0.5f, fc[7], fc[8],
                         fc[9] > 0.5f, fc[10], fc[11]);
+                mouseController.setFreefireSensitivity(fc[20] > 0.5f);
+                mouseController.setFreefireCounterAccel(vipOk() ? fc[21] : 6f); // [VIP]
+                mouseController.setFreefireAntiViewFreezing(fc[22] > 0.5f);
                 return;
             }
         }
@@ -6901,6 +6921,50 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // Straight line correction (View button): X axis and Y axis are configured separately.
     // X axis = nearly horizontal drags, Y axis = nearly vertical drags (each has its own on/off, angle, strength)
     // [VIP] non-VIP users cannot turn it On.
+    // Free Fire: กันมุมมองค้าง / Premium Sensitivity / Counter acceleration
+    private void addFreefireSettings(LinearLayout layout, final View container) {
+        final float[] cfg = flickCfg(container);
+        addFreefireSwitch(layout, cfg, "Freefire prevent view freezing", 22, null);
+
+        final LinearLayout group = new LinearLayout(ui());
+        group.setOrientation(LinearLayout.VERTICAL);
+        addFreefireSwitch(layout, cfg, "Freefire Premium Sensitivity", 20, group);
+        if (vipOk()) {
+            addNumberRow(group, "Counter acceleration (high = heavy)", 1f, 12f, cfg[21], 0.5f,
+                    v -> { cfg[21] = v; applyViewSettingsFromButton(); });
+        } else {
+            group.addView(createSettingsLabel("Counter acceleration  VIP"));
+        }
+        layout.addView(group);
+    }
+
+    private void addFreefireSwitch(LinearLayout layout, final float[] cfg, String title,
+                                   final int index, final View dependent) {
+        layout.addView(createSettingsLabel(title));
+        LinearLayout row = new LinearLayout(ui());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER);
+        final Button btnOff = createSubMenuOption(Lang.tr("Off"), "#2E3447", null);
+        final Button btnOn = createSubMenuOption(Lang.tr("On"), "#2E3447", null);
+        row.addView(btnOff);
+        row.addView(btnOn);
+        layout.addView(row);
+
+        final Runnable refresh = () -> {
+            boolean on = cfg[index] > 0.5f;
+            styleModeButton(btnOff, !on);
+            styleModeButton(btnOn, on);
+            if (dependent != null) dependent.setVisibility(on ? View.VISIBLE : View.GONE);
+        };
+        btnOff.setOnClickListener(v -> {
+            cfg[index] = 0f; refresh.run(); applyViewSettingsFromButton(); savePresetToCloud();
+        });
+        btnOn.setOnClickListener(v -> {
+            cfg[index] = 1f; refresh.run(); applyViewSettingsFromButton(); savePresetToCloud();
+        });
+        refresh.run();
+    }
+
     private void addStraightLineSettings(LinearLayout layout, final View container) {
         final float[] cfg = flickCfg(container);
         layout.addView(createSettingsLabel(Lang.tr("Straight line correction")
@@ -9794,6 +9858,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             windowManager.addView(mapBtnContainer, btnParams);
             bringCursorToFront();
             mappingButtons.add(mapBtnContainer);
+            buttonGen++;
             // [fix: buttons not appearing together] while a whole preset is loading, keep each new button hidden;
             // loadPresetFromCloud() reveals all of them in a single pass afterwards.
             if (batchLoading) mapBtnContainer.setAlpha(0f);
@@ -9971,6 +10036,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 addFlickSettings(layout, container, constExtra);
                 addCorrectionSettings(layout, container);
                 addStraightLineSettings(layout, container);
+                addFreefireSettings(layout, container);
             }
 
             if (isDpad) {
@@ -10153,6 +10219,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         obj.put("cs", (double) fc[18]);
                         obj.put("ci", (double) fc[19]);
                     }
+                    if (fc.length > 22) {
+                        obj.put("fp", (double) fc[20]);
+                        obj.put("fa", (double) fc[21]);
+                        obj.put("fz", (double) fc[22]);
+                    }
                 }
                 Integer rr = buttonIntervalMap.get(btn);
                 if (rr != null) obj.put("ims", (int) rr);
@@ -10248,6 +10319,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
                                         (float) obj.optDouble("bx", 1.0),
                                         (float) obj.optDouble("by", 1.0)});
                                 final float[] cc = flickCfg(added);
+                                cc[20] = (float) obj.optDouble("fp", 1.0);
+                                cc[21] = (float) obj.optDouble("fa", 6.0);
+                                cc[22] = (float) obj.optDouble("fz", 1.0);
                                 cc[16] = (float) obj.optDouble("ce", 0.0);
                                 cc[17] = (float) obj.optDouble("cm", 0.0);
                                 cc[18] = (float) obj.optDouble("cs", 10.7);
@@ -10272,7 +10346,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             }
             // [fix: buttons not appearing together] reveal every loaded button at once, after all windows have drawn
             // their first frame (they are added asynchronously by the system, so showing them earlier makes them pop in one by one)
-            handler.postDelayed(revealButtonsRunnable, 450);
+            handler.postDelayed(revealButtonsRunnable, 200);
             // [LOGO FIX] the buttons that were just added sit above the logo in the window stack:
             // put the logo back on top (the cursor is raised again inside bringLogoToFront)
             bringLogoToFront();

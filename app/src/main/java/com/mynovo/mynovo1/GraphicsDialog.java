@@ -130,10 +130,6 @@ public final class GraphicsDialog {
         if (!Shizuku.pingBinder() || Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
             throw new IllegalStateException("ต้องเปิดและอนุญาต Shizuku ก่อน");
         }
-        // ต่ำกว่า Android 13 ต้องย่อทั้งจอ จำกัดไว้ไม่ต่ำกว่า 50% กันใช้งานจอไม่ได้
-        if (android.os.Build.VERSION.SDK_INT < 33 && res > 0 && Float.parseFloat(RES_VALUES[res]) < 0.5f) {
-            throw new IllegalArgumentException("Android เครื่องนี้ลดได้ต่ำสุด 50%");
-        }
         exec("am force-stop " + pkg);
 
         // รายการของ Android เป็นค่ารวมทุกแอป: แก้เฉพาะช่องของเกมนี้ ของแอปอื่นเก็บไว้
