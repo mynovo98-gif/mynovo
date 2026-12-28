@@ -532,6 +532,7 @@ public class MouseController {
         void onMouseMoved(float dx, float dy); // [URUME]
         boolean onMouseClickUI(float x, float y, int action);
         void onRightClick();
+        default void onRightReleased() {} // ปล่อยคลิกขวา (ไว้หยุดแตะรัว)
         boolean onKeyEvent(KeyEvent event);
         // แจ้งเมื่อ window เสียโฟกัส เพื่อปล่อย D-Pad ไม่ให้ค้าง
         void onWindowFocusLost();
@@ -1082,7 +1083,10 @@ public class MouseController {
             rightDown = true;
             eventListener.onRightClick();
         }
-        if (!secNow) rightDown = false;
+        if (!secNow && rightDown) {
+            rightDown = false;
+            eventListener.onRightReleased();
+        }
         prevSecondary = secNow;
 
         // [เพิ่ม] ปุ่มเสริม: กลาง / ข้างหลัง / ข้างหน้า แยกออกจากคลิกซ้าย

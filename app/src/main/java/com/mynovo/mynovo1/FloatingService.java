@@ -1703,6 +1703,15 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
 
         final int rightId = makeKeyId(60002, 0);
+        // [RAPID] คลิกขวาถูกเลือกเป็นปุ่มแตะรัว: กดค้าง = แตะรัว ไม่ทำพฤติกรรมคลิกขวาปกติ
+        if (fireRapidKeyId == rightId) {
+            View fire = findFireButton();
+            if (fire != null && Boolean.TRUE.equals(buttonFireRapidMap.get(fire))
+                    && !isEditModeActive() && isTargetInForeground) {
+                rapidStart(fire);
+                return;
+            }
+        }
         Boolean tapBlocked = null;
         for (Map.Entry<View, Integer> e : new ArrayList<>(buttonKeyMap.entrySet())) {
             Integer v = e.getValue();
@@ -1763,6 +1772,15 @@ public class FloatingService extends Service implements MouseController.MouseEve
     @Override
     public boolean onKeyEvent(KeyEvent event) {
         return handleKey(event);
+    }
+
+    @Override
+    public void onRightReleased() {
+        final int rightId = makeKeyId(60002, 0);
+        if (fireRapidKeyId == rightId) {
+            View fire = findFireButton();
+            if (fire != null) rapidStop(fire);
+        }
     }
 
     @Override
@@ -10013,6 +10031,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
         keyRow.addView(createSubMenuOption("ใช้คลิกซ้าย", "#2E3447", v -> {
             cancelHkWait();
             saveFireRapidKey(-1);
+            refreshFireRapidKeyUi();
+        }));
+        keyRow.addView(createSubMenuOption("ใช้คลิกขวา", "#2E3447", v -> {
+            cancelHkWait();
+            saveFireRapidKey(makeKeyId(60002, 0));
             refreshFireRapidKeyUi();
         }));
         layout.addView(keyRow);
