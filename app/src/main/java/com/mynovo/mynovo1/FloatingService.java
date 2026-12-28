@@ -4096,7 +4096,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             imgOverlayIcon.setBackground(circleDrawable);
             imgOverlayIcon.setClipToOutline(true);
 
-            final int iconSize = dpToPx(42);
+            final int iconSize = dpToPx(21); // [LOGO] half size (was 42)
 
             floatingParams = new WindowManager.LayoutParams(
                     iconSize, iconSize, overlayType(),
