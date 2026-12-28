@@ -2754,16 +2754,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (!destroyed && mouseController != null) mouseController.onGrabMouseButton(code, value != 0);
             });
         }
-        @Override public void onMouseMove(final int dx, final int dy) {
-            handler.post(() -> {
-                if (!destroyed && mouseController != null) mouseController.onGrabMouseMove(dx, dy);
-            });
-        }
-        @Override public void onMouseButton(final int code, final int value) {
-            handler.post(() -> {
-                if (!destroyed && mouseController != null) mouseController.onGrabMouseButton(code, value != 0);
-            });
-        }
         @Override public void onMouseWheel(final int amount) {
             handler.post(() -> {
                 if (!destroyed && mouseController != null) onMouseScroll(amount);
