@@ -10492,12 +10492,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (nowForeground != isTargetInForeground) {
                     // [NO-BLINK] only switch after the new state was seen several times in a row
                     fgFlipCount++;
-                    // [FAST LEAVE] a fresh pause event and no other game screen resumed = leave at once
-                    boolean leftNow = !openActivities.containsValue(targetPackage)
-                            && System.currentTimeMillis() - targetPausedStamp < 1500;
+                    // [NO-BLINK] leaving also needs FG_LEAVE_SAMPLES in a row (a pause during an activity switch must not hide the overlay)
                     long flipAt = android.os.SystemClock.uptimeMillis();
                     int enterNeed = flipAt - lastLeftAt < REENTER_GUARD_MS ? REENTER_SAMPLES : FG_ENTER_SAMPLES;
-                    if (fgFlipCount >= (nowForeground ? enterNeed : leftNow ? 1 : FG_LEAVE_SAMPLES)) {
+                    if (fgFlipCount >= (nowForeground ? enterNeed : FG_LEAVE_SAMPLES)) {
                         fgFlipCount = 0;
                         if (!nowForeground) lastLeftAt = flipAt;
                         handler.post(() -> {
