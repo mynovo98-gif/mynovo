@@ -207,7 +207,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     // [ENTRY DELAY] wait a moment after entering the game before grabbing keyboard/mouse input,
     // otherwise the game loses focus while starting and the screen stays black
-    private static final long ENTRY_DELAY_MS = 600;
+    private static final long ENTRY_DELAY_MS = 250;
     private long kbGrabNotBefore = 0;
     private static final long BUILD_DELAY_MS = 150; // [FAST OPEN] overlay build delay
 
@@ -233,7 +233,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // [EXIT BLINK] right after leaving, a stale "game is on top" answer must not show the overlay again
     private long lastLeftAt = 0;
     private static final long REENTER_GUARD_MS = 3000;
-    private static final int REENTER_SAMPLES = 5; // ~1.25 s
+    private static final int REENTER_SAMPLES = 2; // ~0.5 s
 
     private List<View> mappingButtons = new ArrayList<>();
     private Map<View, Integer> buttonKeyMap = new HashMap<>();
@@ -2442,6 +2442,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
 
         if (intent.hasExtra("GAME_PACKAGE")) {
+            safely("DiscordPresence.start", () -> DiscordPresence.start(this)); // [DISCORD]
             targetPackage = intent.getStringExtra("GAME_PACKAGE");
             if (targetPackage == null) targetPackage = "";
 
@@ -10879,6 +10880,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     @Override
     public void onDestroy() {
+        safely("DiscordPresence.stop", DiscordPresence::stop); // [DISCORD]
         removeTapDots();
         removeWebFloat(); // [WEB FLOAT]
         hideRestScreen(); // [REST]

@@ -23,6 +23,8 @@ public class RealFpsMonitor {
     // วัดเฟรมรวมของเครื่อง: ตัวนับ totalFrames ส่วนรวมของ SurfaceFlinger timestats
     private volatile boolean running = false;
     private Thread thread;
+    // ตัวล่าสุดที่เริ่มทำงาน: กันเธรดเก่าสั่งปิด timestats ทับตัวใหม่
+    private static volatile RealFpsMonitor owner;
     private String lastShellError = null;
 
     public RealFpsMonitor(String pkg, Handler uiHandler, Listener listener) {
@@ -34,6 +36,7 @@ public class RealFpsMonitor {
     public void start() {
         if (running) return;
         running = true;
+        owner = this;
         thread = new Thread(this::loop, "RealFpsMonitor");
         thread.setDaemon(true);
         thread.start();
@@ -71,7 +74,7 @@ public class RealFpsMonitor {
                     prevFrames = frames;
                     prevNanos = now;
                 }
-                Thread.sleep(1000);
+                Thread.sleep(500); // อัปเดตถี่ขึ้น
             } catch (InterruptedException e) {
                 break;
             } catch (Exception e) {
@@ -79,7 +82,7 @@ public class RealFpsMonitor {
                 try { Thread.sleep(1000); } catch (InterruptedException ignored) { break; }
             }
         }
-        if (enabled) {
+        if (enabled && owner == this) {
             Thread.interrupted();
             runShell("dumpsys SurfaceFlinger --timestats -disable -clear");
         }
