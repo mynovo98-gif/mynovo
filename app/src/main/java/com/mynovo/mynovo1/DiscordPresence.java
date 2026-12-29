@@ -4,7 +4,6 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
-import android.widget.Toast;
 
 /** แสดง "กำลังเล่น Blue Mouse Pro" บน Discord (ต้องลงแอป Discord และล็อกอินไว้) เรียกจาก main thread เท่านั้น */
 public final class DiscordPresence {
@@ -15,29 +14,22 @@ public final class DiscordPresence {
     private static final boolean loaded = load();
     private static boolean running;
     private static Context ctx;
-    private static final StringBuilder sdkLog = new StringBuilder();
-    private static int ticks;
+    private static int waitTicks; // นับรอคำตอบจาก Discord (1 ครั้ง = 500 ms, -1 = ได้คำตอบแล้ว)
 
     private static final Runnable pump = new Runnable() {
         @Override public void run() {
             if (!running) return;
             String s = nativeRunCallbacks();
             if (s != null) {
-                sdkLog.append(s);
-                if (s.contains("update: ")) Toast.makeText(ctx, s.substring(s.indexOf("update: ")), Toast.LENGTH_LONG).show();
+                waitTicks = -1;
+                log(s);
+            } else if (waitTicks >= 0 && ++waitTicks == 20) {
+                waitTicks = -1;
+                log("Discord ไม่ตอบกลับใน 10 วินาที");
             }
-            if (++ticks == 40) copyLog(); // ครบประมาณ 20 วินาที
             handler.postDelayed(this, 500);
         }
     };
-
-    private static void copyLog() {
-        android.content.ClipboardManager cm =
-                (android.content.ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
-        String text = sdkLog.length() == 0 ? "Discord: no log, no reply" : sdkLog.toString();
-        cm.setPrimaryClip(android.content.ClipData.newPlainText("discord", text));
-        Toast.makeText(ctx, "คัดลอก log Discord แล้ว", Toast.LENGTH_LONG).show();
-    }
 
     private static boolean load() {
         try {
@@ -52,11 +44,10 @@ public final class DiscordPresence {
 
     public static void start(Context context) {
         ctx = context.getApplicationContext();
-        Toast.makeText(ctx, "Discord loaded=" + loaded, Toast.LENGTH_LONG).show();
+        log("Discord loaded=" + loaded + " id=" + APPLICATION_ID);
         if (!loaded || running || APPLICATION_ID == 0L) return;
         running = true;
-        ticks = 0;
-        sdkLog.setLength(0);
+        waitTicks = 0;
         nativeStart(APPLICATION_ID, System.currentTimeMillis());
         handler.post(pump);
     }
@@ -66,6 +57,10 @@ public final class DiscordPresence {
         running = false;
         handler.removeCallbacks(pump);
         nativeStop();
+    }
+
+    private static void log(String text) {
+        Log.i("DiscordPresence", text);
     }
 
     private static native void nativeStart(long appId, long startMillis);
