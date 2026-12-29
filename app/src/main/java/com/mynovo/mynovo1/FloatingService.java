@@ -1010,7 +1010,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     @Override
     public void onCreate() {
         super.onCreate();
-        DiscordPresence.start();
+        DiscordPresence.start(this);
         if (!SignatureVerifier.isAppIntact(getApplicationContext())) {
             stopSelf();
             return;

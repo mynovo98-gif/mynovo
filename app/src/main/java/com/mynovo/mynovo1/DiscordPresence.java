@@ -1,8 +1,10 @@
 package com.mynovo.mynovo1;
 
+import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import android.widget.Toast;
 
 /** แสดง "กำลังเล่น Blue Mouse Pro" บน Discord (ต้องลงแอป Discord และล็อกอินไว้) เรียกจาก main thread เท่านั้น */
 public final class DiscordPresence {
@@ -12,11 +14,13 @@ public final class DiscordPresence {
     private static final Handler handler = new Handler(Looper.getMainLooper());
     private static final boolean loaded = load();
     private static boolean running;
+    private static Context ctx;
 
     private static final Runnable pump = new Runnable() {
         @Override public void run() {
             if (!running) return;
-            nativeRunCallbacks();
+            String s = nativeRunCallbacks();
+            if (s != null) Toast.makeText(ctx, s, Toast.LENGTH_LONG).show();
             handler.postDelayed(this, 500);
         }
     };
@@ -32,7 +36,9 @@ public final class DiscordPresence {
         }
     }
 
-    public static void start() {
+    public static void start(Context context) {
+        ctx = context.getApplicationContext();
+        Toast.makeText(ctx, "Discord loaded=" + loaded, Toast.LENGTH_LONG).show();
         if (!loaded || running || APPLICATION_ID == 0L) return;
         running = true;
         nativeStart(APPLICATION_ID, System.currentTimeMillis());
@@ -47,6 +53,6 @@ public final class DiscordPresence {
     }
 
     private static native void nativeStart(long appId, long startMillis);
-    private static native void nativeRunCallbacks();
+    private static native String nativeRunCallbacks();
     private static native void nativeStop();
 }
