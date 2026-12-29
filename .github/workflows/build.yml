@@ -7,6 +7,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Fetch Discord SDK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download sdk -p discord_partner_sdk.7z -D "$RUNNER_TEMP"
+          mkdir -p app/libs
+          7z e -y "$RUNNER_TEMP/discord_partner_sdk.7z" -oapp/libs discord_partner_sdk.aar -r
+          test -s app/libs/discord_partner_sdk.aar
+          ls -lh app/libs
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -49,6 +59,7 @@ jobs:
           path: app/build/outputs/apk/release/*.apk
 
       - uses: softprops/action-gh-release@v2
+        if: github.ref == 'refs/heads/main'
         with:
           tag_name: release-latest
           target_commitish: ${{ github.sha }}

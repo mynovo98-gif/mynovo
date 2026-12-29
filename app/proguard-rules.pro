@@ -70,3 +70,8 @@
 
 # AdbManager ถูกอ้างจากโค้ดตรง ๆ ไม่ต้อง keep แล้ว R8 จะสับชื่อให้
 # AppCompat/Material: ลบ keep ออก ใช้ consumer rules ของไลบรารีเอง
+
+
+# สถานะ Discord
+-keep class com.discord.** { *; }
+-keep class com.mynovo.mynovo1.DiscordPresence { *; }

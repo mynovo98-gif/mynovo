@@ -23,3 +23,11 @@ set_target_properties(kbgrab PROPERTIES
         POSITION_INDEPENDENT_CODE ON)
 
 target_link_options(kbgrab PRIVATE -pie)
+
+# ===== สถานะ Discord =====
+find_package(discord_partner_sdk REQUIRED CONFIG)
+add_library(discord_presence SHARED discord_presence.cpp)
+target_compile_features(discord_presence PRIVATE cxx_std_17)
+target_link_libraries(discord_presence
+        discord_partner_sdk::discord_partner_sdk
+        ${log-lib})

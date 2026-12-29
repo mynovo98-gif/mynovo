@@ -159,6 +159,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         installCrashLog();
+        com.discord.socialsdk.DiscordSocialSdkInit.setEngineActivity(this); // สถานะ Discord
 
         // [SECURITY] เช็กว่า APK นี้เซ็นด้วยคีย์ release ของเราจริง ถ้าไม่ตรงให้ปิดแอปทันที
         if (!SignatureVerifier.isAppIntact(this)) {

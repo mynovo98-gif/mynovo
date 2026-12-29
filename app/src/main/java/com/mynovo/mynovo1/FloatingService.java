@@ -1010,6 +1010,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     @Override
     public void onCreate() {
         super.onCreate();
+        DiscordPresence.start();
         if (!SignatureVerifier.isAppIntact(getApplicationContext())) {
             stopSelf();
             return;
@@ -10869,6 +10870,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     @Override
     public void onDestroy() {
+        DiscordPresence.stop();
         removeTapDots();
         removeWebFloat(); // [WEB FLOAT]
         hideRestScreen(); // [REST]
