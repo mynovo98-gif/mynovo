@@ -230,6 +230,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private int fgFlipCount = 0;
     private static final int FG_ENTER_SAMPLES = 1; // next check (~0.25 s)
     private static final int FG_LEAVE_SAMPLES = 3; // ~0.75 s
+    // [EXIT BLINK] right after leaving, a stale "game is on top" answer must not show the overlay again
+    private long lastLeftAt = 0;
+    private static final long REENTER_GUARD_MS = 3000;
+    private static final int REENTER_SAMPLES = 5; // ~1.25 s
 
     private List<View> mappingButtons = new ArrayList<>();
     private Map<View, Integer> buttonKeyMap = new HashMap<>();
@@ -1010,7 +1014,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
     @Override
     public void onCreate() {
         super.onCreate();
-        DiscordPresence.start(this);
         if (!SignatureVerifier.isAppIntact(getApplicationContext())) {
             stopSelf();
             return;
@@ -9834,6 +9837,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                                 btnParams.x = initialX + deltaX;
                                 btnParams.y = initialY + deltaY;
                                 windowManager.updateViewLayout(mapBtnContainer, btnParams);
+                                // [EDIT XY PAD] keep the X/Y arrows next to the View button while dragging
+                                if ("HIDE_MOUSE".equals(String.valueOf(mapBtnContainer.getTag()))) syncEditXyPad();
                             }
                             return true;
                         }
@@ -10018,6 +10023,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 layout.addView(holdClearRow);
                 refreshHoldCursorKeyUi();
 
+                addFreefireSettings(layout, container);
+
                 addSensRow(layout, container, 0); // X speed
                 addSensRow(layout, container, 1); // Y speed
                 addYDownSettings(layout, container); // [Y-DOWN]
@@ -10037,7 +10044,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 addFlickSettings(layout, container, constExtra);
                 addCorrectionSettings(layout, container);
                 addStraightLineSettings(layout, container);
-                addFreefireSettings(layout, container);
             }
 
             if (isDpad) {
@@ -10494,8 +10500,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     // [FAST LEAVE] a fresh pause event and no other game screen resumed = leave at once
                     boolean leftNow = !openActivities.containsValue(targetPackage)
                             && System.currentTimeMillis() - targetPausedStamp < 1500;
-                    if (fgFlipCount >= (nowForeground ? FG_ENTER_SAMPLES : leftNow ? 1 : FG_LEAVE_SAMPLES)) {
+                    long flipAt = android.os.SystemClock.uptimeMillis();
+                    int enterNeed = flipAt - lastLeftAt < REENTER_GUARD_MS ? REENTER_SAMPLES : FG_ENTER_SAMPLES;
+                    if (fgFlipCount >= (nowForeground ? enterNeed : leftNow ? 1 : FG_LEAVE_SAMPLES)) {
                         fgFlipCount = 0;
+                        if (!nowForeground) lastLeftAt = flipAt;
                         handler.post(() -> {
                             if (!destroyed) applyForegroundChange(nowForeground);
                         });
@@ -10870,7 +10879,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     @Override
     public void onDestroy() {
-        DiscordPresence.stop();
         removeTapDots();
         removeWebFloat(); // [WEB FLOAT]
         hideRestScreen(); // [REST]
