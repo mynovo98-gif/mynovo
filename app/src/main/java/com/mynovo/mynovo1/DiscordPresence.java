@@ -15,15 +15,29 @@ public final class DiscordPresence {
     private static final boolean loaded = load();
     private static boolean running;
     private static Context ctx;
+    private static final StringBuilder sdkLog = new StringBuilder();
+    private static int ticks;
 
     private static final Runnable pump = new Runnable() {
         @Override public void run() {
             if (!running) return;
             String s = nativeRunCallbacks();
-            if (s != null) Toast.makeText(ctx, s, Toast.LENGTH_LONG).show();
+            if (s != null) {
+                sdkLog.append(s);
+                if (s.contains("update: ")) Toast.makeText(ctx, s.substring(s.indexOf("update: ")), Toast.LENGTH_LONG).show();
+            }
+            if (++ticks == 40) copyLog(); // ครบประมาณ 20 วินาที
             handler.postDelayed(this, 500);
         }
     };
+
+    private static void copyLog() {
+        android.content.ClipboardManager cm =
+                (android.content.ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+        String text = sdkLog.length() == 0 ? "Discord: no log, no reply" : sdkLog.toString();
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("discord", text));
+        Toast.makeText(ctx, "คัดลอก log Discord แล้ว", Toast.LENGTH_LONG).show();
+    }
 
     private static boolean load() {
         try {
@@ -41,6 +55,8 @@ public final class DiscordPresence {
         Toast.makeText(ctx, "Discord loaded=" + loaded, Toast.LENGTH_LONG).show();
         if (!loaded || running || APPLICATION_ID == 0L) return;
         running = true;
+        ticks = 0;
+        sdkLog.setLength(0);
         nativeStart(APPLICATION_ID, System.currentTimeMillis());
         handler.post(pump);
     }

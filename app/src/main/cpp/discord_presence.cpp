@@ -12,9 +12,13 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_mynovo_mynovo1_DiscordPresence_nativeStart(JNIEnv*, jclass, jlong appId, jlong startMillis) {
     client = std::make_shared<discordpp::Client>();
     client->SetApplicationId(static_cast<uint64_t>(appId));
+    client->AddLogCallback([](std::string message, discordpp::LoggingSeverity) {
+        status += message + "\n";
+    }, discordpp::LoggingSeverity::Info);
 
     discordpp::Activity activity;
     activity.SetType(discordpp::ActivityTypes::Playing);
+    activity.SetName("Blue Mouse Pro");
     discordpp::ActivityTimestamps time;
     time.SetStart(static_cast<uint64_t>(startMillis / 1000));
     activity.SetTimestamps(time);
@@ -22,7 +26,7 @@ Java_com_mynovo_mynovo1_DiscordPresence_nativeStart(JNIEnv*, jclass, jlong appId
     client->UpdateRichPresence(activity, [](const discordpp::ClientResult& result) {
         __android_log_print(ANDROID_LOG_INFO, "DiscordPresence", "update: %s",
                             result.Successful() ? "ok" : "failed");
-        status = result.Successful() ? "update: ok" : "update: " + result.Error();
+        status += "update: " + (result.Successful() ? std::string("ok") : result.ToString()) + "\n";
     });
 }
 
