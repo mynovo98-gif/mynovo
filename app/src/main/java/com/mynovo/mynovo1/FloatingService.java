@@ -6553,9 +6553,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 boolean sepDown = sydOn != null && sydOn && syd != null; // ปิดสวิตช์ = ลงใช้ค่าเดียวกับขึ้น
                 mouseController.setViewSensitivity(sx != null ? sx : 1f, syUp, sepDown ? syd : syUp);
                 Integer hz = buttonHzMap.get(b);
-                mouseController.setViewHz(hz != null ? hz : 250);
-                Integer st = buttonSteadyMap.get(b);
-                applySteadiness(st != null ? st : 0);
+                mouseController.setViewHz(hz != null ? hz : 500);
+                applySteadiness(0); // ลบแถบความนิ่งแล้ว ปิดค่าที่เคยบันทึกไว้
                 float[] fc = flickCfg(b);
                 mouseController.setViewFlickAccel(vipOk() && fc[0] > 0.5f); // [VIP] บิต
                 mouseController.setLockMaxV(fc[1]);
@@ -6566,9 +6565,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 mouseController.setStraightCorrectionXY(
                         fc[6] > 0.5f, fc[7], fc[8],
                         fc[9] > 0.5f, fc[10], fc[11]);
-                mouseController.setFreefireSensitivity(fc[20] > 0.5f);
+                mouseController.setFreefireSensitivity(false); // [FF OFF]
                 mouseController.setFreefireCounterAccel(vipOk() ? fc[21] : 6f); // [VIP]
-                mouseController.setFreefireAntiViewFreezing(fc[22] > 0.5f);
+                mouseController.setFreefireAntiViewFreezing(false); // [FF OFF]
                 return;
             }
         }
@@ -10024,7 +10023,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 layout.addView(holdClearRow);
                 refreshHoldCursorKeyUi();
 
-                addFreefireSettings(layout, container);
+                // [FF OFF] addFreefireSettings(layout, container);
 
                 addSensRow(layout, container, 0); // X speed
                 addSensRow(layout, container, 1); // Y speed
@@ -10037,11 +10036,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 layout.addView(constExtra);
 
                 addHzRow(layout, container);
-                Integer stNow = buttonSteadyMap.get(container);
-                addIntRow(layout, "ความนิ่ง (0 = ปิด): ", 0, 10, stNow != null ? stNow : 0, v -> {
-                    buttonSteadyMap.put(container, v);
-                    applyViewSettingsFromButton();
-                });
                 addFlickSettings(layout, container, constExtra);
                 addCorrectionSettings(layout, container);
                 addStraightLineSettings(layout, container);
