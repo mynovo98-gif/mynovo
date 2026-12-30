@@ -387,6 +387,10 @@ public class MouseController {
     private double sentX, sentY;
     private static final long IDLE_STOP_MS = 50;
     private long pandaNextMs, pandaActiveMs, aimNextMs, aimActiveMs;
+    // [ทดลอง] ตัวเกลี่ย: 1.0 = ปิด, ยิ่งน้อยยิ่งนุ่มแต่ยิ่งหน่วง
+    private static final double SMOOTH = 2.0 / 3.0; // แบบ Panda: จุดกลาง 2/3
+    private double smX, smY;
+    private long smToken;
     private final Runnable pandaTick = new Runnable() {
         @Override
         public void run() {
@@ -396,8 +400,8 @@ public class MouseController {
             final long now = android.os.SystemClock.uptimeMillis();
             if (viewX != sentX || viewY != sentY) {
                 doViewInject();
-                sentX = viewX;
-                sentY = viewY;
+                sentX = smX;
+                sentY = smY;
                 pandaActiveMs = now;
             } else if (now - pandaActiveMs > IDLE_STOP_MS) return;
             injectScheduled = true;
@@ -613,7 +617,7 @@ public class MouseController {
     }
 
     private void applyViewHz(int hz) {
-        int newHz = hz; // [ทดลอง] เดิมล็อกไว้ 250
+        int newHz = 50; // [ทดลอง] แบบ Panda: ส่งทุก 20ms (ใช้แถบ Hz ให้เปลี่ยนเป็น = hz)
         if (newHz == this.viewInjectHz) return;
         // สลับโหมดส่ง (Hz <-> ซิงค์เฟรม) ต้องเคลียร์งานที่นัดไว้ของโหมดเก่าก่อน
         cancelViewInject();
@@ -1009,7 +1013,17 @@ public class MouseController {
                 : lastInjectNs + intervalNs;
 
         // ส่งพิกัดทศนิยม ไม่ปัดเป็นพิกเซลเต็ม
-        TouchSimulator.simulateMoveF(mouseMoveToken, 2, (float) viewX, (float) viewY);
+        if (smToken != mouseMoveToken || viewInjectHz <= 0 || viewInjectHz >= 1000) {
+            smToken = mouseMoveToken; // นิ้วใหม่ หรือโหมดที่ไม่มีจังหวะคงที่: ไม่เกลี่ย
+            smX = viewX;
+            smY = viewY;
+        } else {
+            smX += (viewX - smX) * SMOOTH;
+            smY += (viewY - smY) * SMOOTH;
+            if (Math.abs(viewX - smX) < 0.5) smX = viewX;
+            if (Math.abs(viewY - smY) < 0.5) smY = viewY;
+        }
+        TouchSimulator.simulateMoveF(mouseMoveToken, 2, (float) smX, (float) smY);
     }
 
     // ===== [ทดสอบ] ข้อความสถานะเมาส์ หาสาเหตุแล้วตั้ง MOUSE_DIAG = false =====
@@ -1139,8 +1153,8 @@ public class MouseController {
                 final long now = android.os.SystemClock.uptimeMillis();
                 if (viewX != aimSentX || viewY != aimSentY) {
                     doViewInject();
-                    aimSentX = viewX;
-                    aimSentY = viewY;
+                    aimSentX = smX;
+                    aimSentY = smY;
                     aimActiveMs = now;
                 } else if (now - aimActiveMs > IDLE_STOP_MS) return;
                 aimScheduled = true;
