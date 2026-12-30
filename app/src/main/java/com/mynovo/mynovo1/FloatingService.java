@@ -881,16 +881,19 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private boolean displayIdWarned = false;
 
+    // [DEX FIX] เรียกตรง ๆ แทน reflection: TouchSimulator อยู่ package เดียวกันในโปรเจกต์นี้อยู่แล้ว
+    // เดิมเรียกผ่าน reflection ซึ่งพังเงียบ ๆ ได้ถ้า build เก่า/ProGuard-R8 เปลี่ยนชื่อ-ตัดเมธอดทิ้ง
+    // (reflection มองไม่เห็นเพราะไม่มีการเรียกตรง ๆ ในโค้ดให้ R8 เก็บไว้ให้)
     private void pushDisplayIdToSimulator(int id) {
         try {
-            TouchSimulator.class.getMethod("setDisplayId", int.class).invoke(null, id);
+            TouchSimulator.setDisplayId(id);
         } catch (Throwable t) {
-            Log.w("DEX", "TouchSimulator.setDisplayId not available: " + t);
+            Log.w("DEX", "TouchSimulator.setDisplayId failed: " + t);
             if (id != android.view.Display.DEFAULT_DISPLAY && !displayIdWarned) {
                 displayIdWarned = true;
                 try {
                     Toast.makeText(this,
-                            "Warning: TouchSimulator has no setDisplayId: touches will not go to the DeX display",
+                            "Warning: TouchSimulator.setDisplayId failed: touches will not go to the DeX display",
                             Toast.LENGTH_LONG).show();
                 } catch (Exception ignored) {}
             }
