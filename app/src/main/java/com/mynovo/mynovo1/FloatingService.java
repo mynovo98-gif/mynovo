@@ -10798,6 +10798,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             targetJustPaused = false;
             usageChangedAt = now;
             lastShizukuCheck = 0;
+            shizukuTopApp = null; // [FIX กระพริบ] ทิ้งค่าแคชเก่าทันที กันไม่ให้ค่า "ยังอยู่ในเกม" ที่ค้างอยู่ถูกใช้ซ้ำระหว่างรอผลใหม่
         }
 
         // [lag fix] previously ran dumpsys via Shizuku every 1 second all the time (very heavy, made the game/system stutter)
@@ -10819,6 +10820,14 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 } finally { shizukuBusy = false; }
             }).start();
         }
+        // [FIX กระพริบ] ถ้า usage stats ยืนยันว่าออกจากเกมมาเกิน ~1.5 วิแล้ว ให้เชื่อ usage ก่อนเสมอ
+        // ไม่ปล่อยให้ค่าแคชของ Shizuku (ที่อาจค้าง/คลาดเคลื่อนจาก dumpsys) ดึงกลับเข้าสถานะ "อยู่ในเกม" อีก
+        // ซึ่งเป็นสาเหตุที่ทำให้ overlay โผล่-หาย เป็นจังหวะหลังออกจากเกม
+        if (!targetPackage.isEmpty() && !targetPackage.equals(usage) && now - usageChangedAt > 1500) {
+            fgSource = "usage-override";
+            return usage;
+        }
+
         String sz = shizukuTopApp;
         // [lag fix] extend the lifetime of the Shizuku result to match the longer check interval
         if (sz != null && shizukuAt > usageChangedAt && now - shizukuAt < 6000) {
