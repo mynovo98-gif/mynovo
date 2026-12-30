@@ -214,7 +214,7 @@ public class MouseController {
     private volatile float ffCounterAccel = 6f;      // สูง = หนืด, ต่ำ = เร่งมาก (1-12)
     private volatile boolean ffAntiFreeze = true;
     // นิ้วเสมือนห่างจุดวางเกินกี่เท่าของความกว้างจอ ถึงจะยกแล้ววางใหม่
-    private static final float FF_FREEZE_LIMIT_SCREENS = 1.5f;
+    private static final float FF_FREEZE_LIMIT_SCREENS = 0.5f; // [แก้] เดิม 1.5 กว้างไป ทำให้ยิ่งลากยิ่งหันเร็วสะสมนาน
 
     public void setFreefireSensitivity(boolean on) { ffSensitivity = on; }
 
@@ -1026,8 +1026,7 @@ public class MouseController {
     }
 
     // ===== [ทดสอบ] ข้อความสถานะเมาส์ หาสาเหตุแล้วตั้ง MOUSE_DIAG = false =====
-    // [S21 FE DEBUG] เปิดชั่วคราวเพื่อหาสาเหตุ "เคอร์เซอร์ค้างกลางจอ" — ปิดกลับเป็น false หลังหาสาเหตุเจอแล้ว
-    private static final boolean MOUSE_DIAG = true;
+    private static final boolean MOUSE_DIAG = false;
     private int diagEvents = 0;
     private String diagLast = "ยังไม่มี";
     private final android.os.Handler diagHandler = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -1039,11 +1038,10 @@ public class MouseController {
                 boolean capture = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && mouseLockView.hasPointerCapture();
                 boolean blocked = (mouseLockParams.flags & WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0;
                 // Android 12+ โชว์ toast ได้แค่ 2 บรรทัด จึงต้องสั้น
-                // [S21 FE DEBUG] เพิ่ม "ปัก" (cursorPinned) เข้ามาแทน "พิมพ์" เพื่อเช็คว่า HOLD CURSOR ค้างเปิดอยู่หรือเปล่า
                 android.widget.Toast.makeText(context, "จับ:" + (capture ? "Y" : "N")
                         + " โฟกัส:" + (mouseLockView.hasWindowFocus() ? "Y" : "N")
                         + " ห้ามโฟกัส:" + (blocked ? "Y" : "N")
-                        + "\nปัก:" + (cursorPinned ? "Y" : "N")
+                        + "\nพิมพ์:" + (typingMode ? "Y" : "N")
                         + " กว้าง:" + mouseLockView.getWidth() + " ev:" + diagEvents,
                         android.widget.Toast.LENGTH_SHORT).show();
                 diagEvents = 0;
@@ -1167,7 +1165,7 @@ public class MouseController {
                 float speed = (float) Math.hypot(sumDx, sumDy);
                 // โหมดมุมมอง: ความเร็วคงที่ไม่มีความเร่ง / โหมดเคอร์เซอร์ปกติ: มีความเร่งเหมือนเดิม
                 float gain = isMouseMode
-                        ? 2.0f // หันในเกมคงที่ ไม่ขึ้นกับแถบความเร็วเมาส์
+                        ? mouseSensitivity // [แก้] คืนให้ฟังสไลเดอร์ แต่ไม่เอา speed มาคูณซ้ำ (ไม่มีความเร่งตามความเร็วขยับ)
                         : mouseSensitivity * (0.5f + Math.min(speed, 1f) * 0.0625f);
 
                 if (isMouseMode) {
