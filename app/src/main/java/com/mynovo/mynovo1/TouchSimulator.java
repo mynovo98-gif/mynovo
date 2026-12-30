@@ -27,7 +27,7 @@ import rikka.shizuku.ShizukuBinderWrapper;
 public class TouchSimulator {
     private static final String TAG = "TouchSimulator";
     private static final boolean DEBUG_LOG = false;
-    private static final boolean LOG_INJECT_TIMING = false; // [lag fix] ปิด log จับเวลาทุก inject
+    private static final boolean LOG_INJECT_TIMING = true; // ชั่วคราว: จับเวลา inject (ทดสอบเสร็จให้ปิด)
     private static final long LOG_SLOW_INJECT_MS = 3L;
     private static final long LOG_SLOW_SUMMARY_MS = 2000L;
     private static int slowCount = 0;
