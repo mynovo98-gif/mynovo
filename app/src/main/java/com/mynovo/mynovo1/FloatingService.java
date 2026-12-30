@@ -1440,7 +1440,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     @Override
     public void onMouseMoved(float dx, float dy) {
-        if (urume != null) urume.onMouseMove(dx, dy); // [URUME]
+        if (urume != null && !isMouseMode) urume.onMouseMove(dx, dy); // [URUME] ไม่วาดตามเมาส์ตอนล็อกเมาส์ (ลดสั่น)
     }
 
     @Override
