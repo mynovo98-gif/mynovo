@@ -1119,7 +1119,8 @@ public class MouseController {
         float mvX = dx * gain * (viewSensX / VIEW_SPEED_SCALE_X) * CONST_PANDA_BASE * CONST_X_TRIM * MY_X;
         float mvY = dy * gain * ((dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE * CONST_X_TRIM * MY_Y;
 
-        // ระบบคงที่: ไม่ลดความเร็วตามระยะ ความไวในจอและนอกจอเท่ากัน
+        // ชดเชยเฉพาะแกน X ตามระยะจากจุดวางนิ้ว (แกน Y ไม่หน่วง)
+        mvX *= pandaDistFactor(viewX - anchorX);
 
         final double xLim = maxScreenWidth * CONST_X_LIMIT_SCREENS;
         final double yLim = maxScreenHeight * VIEW_Y_LIMIT_SCREENS;
