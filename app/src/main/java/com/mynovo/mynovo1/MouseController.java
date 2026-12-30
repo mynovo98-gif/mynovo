@@ -1026,7 +1026,8 @@ public class MouseController {
     }
 
     // ===== [ทดสอบ] ข้อความสถานะเมาส์ หาสาเหตุแล้วตั้ง MOUSE_DIAG = false =====
-    private static final boolean MOUSE_DIAG = false;
+    // [S21 FE DEBUG] เปิดชั่วคราวเพื่อหาสาเหตุ "เคอร์เซอร์ค้างกลางจอ" — ปิดกลับเป็น false หลังหาสาเหตุเจอแล้ว
+    private static final boolean MOUSE_DIAG = true;
     private int diagEvents = 0;
     private String diagLast = "ยังไม่มี";
     private final android.os.Handler diagHandler = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -1038,10 +1039,11 @@ public class MouseController {
                 boolean capture = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && mouseLockView.hasPointerCapture();
                 boolean blocked = (mouseLockParams.flags & WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0;
                 // Android 12+ โชว์ toast ได้แค่ 2 บรรทัด จึงต้องสั้น
+                // [S21 FE DEBUG] เพิ่ม "ปัก" (cursorPinned) เข้ามาแทน "พิมพ์" เพื่อเช็คว่า HOLD CURSOR ค้างเปิดอยู่หรือเปล่า
                 android.widget.Toast.makeText(context, "จับ:" + (capture ? "Y" : "N")
                         + " โฟกัส:" + (mouseLockView.hasWindowFocus() ? "Y" : "N")
                         + " ห้ามโฟกัส:" + (blocked ? "Y" : "N")
-                        + "\nพิมพ์:" + (typingMode ? "Y" : "N")
+                        + "\nปัก:" + (cursorPinned ? "Y" : "N")
                         + " กว้าง:" + mouseLockView.getWidth() + " ev:" + diagEvents,
                         android.widget.Toast.LENGTH_SHORT).show();
                 diagEvents = 0;
