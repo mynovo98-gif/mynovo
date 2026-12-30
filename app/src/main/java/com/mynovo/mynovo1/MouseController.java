@@ -74,7 +74,7 @@ public class MouseController {
     private static final float DOWN_SAFE_Y_MIN = 0.16f;
     private static final float DOWN_SAFE_Y_MAX = 0.88f;
     // ตัวคูณความเร็วแกน X ของระบบคงที่ (น้อยลง = ช้าลง, 1.0 = เท่าเดิม)
-    private static final float CONST_X_TRIM = 0.7f;
+    private static final float CONST_X_TRIM = 1.0f;
 
     // ความถี่ส่งตำแหน่งเริ่มต้น (Hz) ก่อนที่หน้าตั้งค่าจะเรียก setViewHz()
     // [แก้] เดิม 0 (ซิงค์เฟรมจอผ่าน Choreographer) -> เปลี่ยนเป็นความถี่คงที่ (ตอนนี้ตั้ง 240)
@@ -201,36 +201,10 @@ public class MouseController {
     private double anchorX = 0.0;
     private double anchorY = 0.0;
 
-    // สูตร Panda Mouse: ตัวคูณตามระยะจากจุดวางนิ้ว ใช้ความกว้างจอเป็นหน่วยทั้งสองแกน
-    // (ระยะพิกเซลเท่ากัน = ตัวคูณเท่ากัน)
+    // หน่วงแกน X แบบ Panda (ระบบคงที่): ยิ่งนิ้วห่างจุดวางยิ่งหน่วง โดยไม่ยกนิ้ววางใหม่
     private float pandaDistFactor(double distPx) {
-        if (!ffSensitivity) return 1f;
         final float d = (float) Math.abs(distPx) / Math.max(1f, maxScreenWidth);
-        return 0.98f / (ffCounterAccel * d * d + 1f) + 0.02f;
-    }
-
-    // ===== Free Fire: Premium Sensitivity / Counter Acceleration / กันมุมมองค้าง (ระบบคงที่) =====
-    private volatile boolean ffSensitivity = true;
-    private volatile float ffCounterAccel = 6f;      // สูง = หนืด, ต่ำ = เร่งมาก (1-12)
-    private volatile boolean ffAntiFreeze = true;
-    // นิ้วเสมือนห่างจุดวางเกินกี่เท่าของความกว้างจอ ถึงจะยกแล้ววางใหม่
-    private static final float FF_FREEZE_LIMIT_SCREENS = 0.5f; // [แก้] เดิม 1.5 กว้างไป ทำให้ยิ่งลากยิ่งหันเร็วสะสมนาน
-
-    public void setFreefireSensitivity(boolean on) { ffSensitivity = on; }
-
-    public void setFreefireCounterAccel(float value) {
-        ffCounterAccel = Math.max(1f, Math.min(12f, value));
-    }
-
-    public void setFreefireAntiViewFreezing(boolean on) { ffAntiFreeze = on; }
-
-    private void preventViewFreeze() {
-        if (!ffAntiFreeze || mouseMoveToken == 0) return;
-        final double limit = maxScreenWidth * FF_FREEZE_LIMIT_SCREENS;
-        if (Math.abs(viewX - anchorX) < limit && Math.abs(viewY - anchorY) < limit) return;
-        final float homeX = hasCustomTarget ? targetBtnX : maxScreenWidth * 0.75f;
-        final float homeY = hasCustomTarget ? targetBtnY : maxScreenHeight * 0.5f;
-        recenterTo(homeX, homeY);
+        return 0.98f / (6f * d * d + 1f) + 0.02f;
     }
 
     // ===== แก้ไขค่าชดเชย (ระบบบิต): ลดความเร็วตามระยะจากจุดวางนิ้ว =====
@@ -1224,13 +1198,12 @@ public class MouseController {
                     armIdleRecenter();
 
                     // ===== ระบบคงที่ =====
-                    preventViewFreeze();
                     // สูตรแบบ Panda: ขยับเมาส์ x ความไว x 2^(-5 x 0.25)
                     float mvX = dx * gain * (viewSensX / VIEW_SPEED_SCALE_X) * CONST_PANDA_BASE * CONST_X_TRIM;
                     float mvY = dy * gain * ((dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE * CONST_X_TRIM;
-                    // ชดเชยตามระยะจากจุดวางนิ้ว
+
+                    // ชดเชยเฉพาะแกน X ตามระยะจากจุดวางนิ้ว (แกน Y ไม่หน่วง)
                     mvX *= pandaDistFactor(viewX - anchorX);
-                    // แกน Y ไม่หน่วงตามระยะ: เร็วเท่ากันตลอด (ชดเชยระยะเหลือแค่แกน X)
 
                     final double xLim = maxScreenWidth * CONST_X_LIMIT_SCREENS;
                     final double yLim = maxScreenHeight * VIEW_Y_LIMIT_SCREENS;
