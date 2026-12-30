@@ -207,7 +207,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     // [ENTRY DELAY] wait a moment after entering the game before grabbing keyboard/mouse input,
     // otherwise the game loses focus while starting and the screen stays black
-    private static final long ENTRY_DELAY_MS = 250;
+    private static final long ENTRY_DELAY_MS = 600;
     private long kbGrabNotBefore = 0;
     private static final long BUILD_DELAY_MS = 150; // [FAST OPEN] overlay build delay
 
@@ -230,10 +230,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private int fgFlipCount = 0;
     private static final int FG_ENTER_SAMPLES = 1; // next check (~0.25 s)
     private static final int FG_LEAVE_SAMPLES = 3; // ~0.75 s
-    // [EXIT BLINK] right after leaving, a stale "game is on top" answer must not show the overlay again
-    private long lastLeftAt = 0;
-    private static final long REENTER_GUARD_MS = 3000;
-    private static final int REENTER_SAMPLES = 2; // ~0.5 s
 
     private List<View> mappingButtons = new ArrayList<>();
     private Map<View, Integer> buttonKeyMap = new HashMap<>();
@@ -253,8 +249,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // X axis straight line: [6]=on/off [7]=max angle (deg) [8]=strength (0-1)
     // Y axis straight line: [9]=on/off [10]=max angle (deg) [11]=strength (0-1)
     // bit mode damping: [12]=X [13]=Y (0-20, shown to the user as bit 2-16500), bit mode sensitivity: [14]=X [15]=Y
-    private static final float[] FLICK_DEFAULTS = {1f, 0.8f, 0.8f, 0f, 4f, 9f, 0f, 10f, 0.8f, 0f, 10f, 0.8f, 20f, 20f, 1f, 1f, 0f, 0f, 10.7f, 1.55f, 1f, 6f, 1f};
-    // Free Fire: [20]=premium sensitivity [21]=counter acceleration (1-12, VIP) [22]=prevent view freezing
+    private static final float[] FLICK_DEFAULTS = {1f, 0.8f, 0.8f, 0f, 4f, 9f, 0f, 10f, 0.8f, 0f, 10f, 0.8f, 20f, 20f, 1f, 1f, 0f, 0f, 10.7f, 1.55f};
 
     private float[] flickCfg(View c) {
         float[] f = buttonFlickMap.get(c);
@@ -881,19 +876,16 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private boolean displayIdWarned = false;
 
-    // [DEX FIX] เรียกตรง ๆ แทน reflection: TouchSimulator อยู่ package เดียวกันในโปรเจกต์นี้อยู่แล้ว
-    // เดิมเรียกผ่าน reflection ซึ่งพังเงียบ ๆ ได้ถ้า build เก่า/ProGuard-R8 เปลี่ยนชื่อ-ตัดเมธอดทิ้ง
-    // (reflection มองไม่เห็นเพราะไม่มีการเรียกตรง ๆ ในโค้ดให้ R8 เก็บไว้ให้)
     private void pushDisplayIdToSimulator(int id) {
         try {
-            TouchSimulator.setDisplayId(id);
+            TouchSimulator.class.getMethod("setDisplayId", int.class).invoke(null, id);
         } catch (Throwable t) {
-            Log.w("DEX", "TouchSimulator.setDisplayId failed: " + t);
+            Log.w("DEX", "TouchSimulator.setDisplayId not available: " + t);
             if (id != android.view.Display.DEFAULT_DISPLAY && !displayIdWarned) {
                 displayIdWarned = true;
                 try {
                     Toast.makeText(this,
-                            "Warning: TouchSimulator.setDisplayId failed: touches will not go to the DeX display",
+                            "Warning: TouchSimulator has no setDisplayId: touches will not go to the DeX display",
                             Toast.LENGTH_LONG).show();
                 } catch (Exception ignored) {}
             }
@@ -2445,7 +2437,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
 
         if (intent.hasExtra("GAME_PACKAGE")) {
-            safely("DiscordPresence.start", () -> DiscordPresence.start(this)); // [DISCORD]
             targetPackage = intent.getStringExtra("GAME_PACKAGE");
             if (targetPackage == null) targetPackage = "";
 
@@ -6556,8 +6547,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 boolean sepDown = sydOn != null && sydOn && syd != null; // ปิดสวิตช์ = ลงใช้ค่าเดียวกับขึ้น
                 mouseController.setViewSensitivity(sx != null ? sx : 1f, syUp, sepDown ? syd : syUp);
                 Integer hz = buttonHzMap.get(b);
-                mouseController.setViewHz(hz != null ? hz : 500);
-                applySteadiness(0); // ลบแถบความนิ่งแล้ว ปิดค่าที่เคยบันทึกไว้
+                mouseController.setViewHz(hz != null ? hz : 250);
+                Integer st = buttonSteadyMap.get(b);
+                applySteadiness(st != null ? st : 0);
                 float[] fc = flickCfg(b);
                 mouseController.setViewFlickAccel(vipOk() && fc[0] > 0.5f); // [VIP] บิต
                 mouseController.setLockMaxV(fc[1]);
@@ -6568,9 +6560,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 mouseController.setStraightCorrectionXY(
                         fc[6] > 0.5f, fc[7], fc[8],
                         fc[9] > 0.5f, fc[10], fc[11]);
-                mouseController.setFreefireSensitivity(false); // [FF OFF]
-                mouseController.setFreefireCounterAccel(vipOk() ? fc[21] : 6f); // [VIP]
-                mouseController.setFreefireAntiViewFreezing(false); // [FF OFF]
                 return;
             }
         }
@@ -6928,50 +6917,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // Straight line correction (View button): X axis and Y axis are configured separately.
     // X axis = nearly horizontal drags, Y axis = nearly vertical drags (each has its own on/off, angle, strength)
     // [VIP] non-VIP users cannot turn it On.
-    // Free Fire: กันมุมมองค้าง / Premium Sensitivity / Counter acceleration
-    private void addFreefireSettings(LinearLayout layout, final View container) {
-        final float[] cfg = flickCfg(container);
-        addFreefireSwitch(layout, cfg, "Freefire prevent view freezing", 22, null);
-
-        final LinearLayout group = new LinearLayout(ui());
-        group.setOrientation(LinearLayout.VERTICAL);
-        addFreefireSwitch(layout, cfg, "Freefire Premium Sensitivity", 20, group);
-        if (vipOk()) {
-            addNumberRow(group, "Counter acceleration (high = heavy)", 1f, 12f, cfg[21], 0.5f,
-                    v -> { cfg[21] = v; applyViewSettingsFromButton(); });
-        } else {
-            group.addView(createSettingsLabel("Counter acceleration  VIP"));
-        }
-        layout.addView(group);
-    }
-
-    private void addFreefireSwitch(LinearLayout layout, final float[] cfg, String title,
-                                   final int index, final View dependent) {
-        layout.addView(createSettingsLabel(title));
-        LinearLayout row = new LinearLayout(ui());
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER);
-        final Button btnOff = createSubMenuOption(Lang.tr("Off"), "#2E3447", null);
-        final Button btnOn = createSubMenuOption(Lang.tr("On"), "#2E3447", null);
-        row.addView(btnOff);
-        row.addView(btnOn);
-        layout.addView(row);
-
-        final Runnable refresh = () -> {
-            boolean on = cfg[index] > 0.5f;
-            styleModeButton(btnOff, !on);
-            styleModeButton(btnOn, on);
-            if (dependent != null) dependent.setVisibility(on ? View.VISIBLE : View.GONE);
-        };
-        btnOff.setOnClickListener(v -> {
-            cfg[index] = 0f; refresh.run(); applyViewSettingsFromButton(); savePresetToCloud();
-        });
-        btnOn.setOnClickListener(v -> {
-            cfg[index] = 1f; refresh.run(); applyViewSettingsFromButton(); savePresetToCloud();
-        });
-        refresh.run();
-    }
-
     private void addStraightLineSettings(LinearLayout layout, final View container) {
         final float[] cfg = flickCfg(container);
         layout.addView(createSettingsLabel(Lang.tr("Straight line correction")
@@ -9840,8 +9785,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                                 btnParams.x = initialX + deltaX;
                                 btnParams.y = initialY + deltaY;
                                 windowManager.updateViewLayout(mapBtnContainer, btnParams);
-                                // [EDIT XY PAD] keep the X/Y arrows next to the View button while dragging
-                                if ("HIDE_MOUSE".equals(String.valueOf(mapBtnContainer.getTag()))) syncEditXyPad();
                             }
                             return true;
                         }
@@ -10026,8 +9969,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 layout.addView(holdClearRow);
                 refreshHoldCursorKeyUi();
 
-                // [FF OFF] addFreefireSettings(layout, container);
-
                 addSensRow(layout, container, 0); // X speed
                 addSensRow(layout, container, 1); // Y speed
                 addYDownSettings(layout, container); // [Y-DOWN]
@@ -10039,6 +9980,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 layout.addView(constExtra);
 
                 addHzRow(layout, container);
+                Integer stNow = buttonSteadyMap.get(container);
+                addIntRow(layout, "ความนิ่ง (0 = ปิด): ", 0, 10, stNow != null ? stNow : 0, v -> {
+                    buttonSteadyMap.put(container, v);
+                    applyViewSettingsFromButton();
+                });
                 addFlickSettings(layout, container, constExtra);
                 addCorrectionSettings(layout, container);
                 addStraightLineSettings(layout, container);
@@ -10224,11 +10170,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         obj.put("cs", (double) fc[18]);
                         obj.put("ci", (double) fc[19]);
                     }
-                    if (fc.length > 22) {
-                        obj.put("fp", (double) fc[20]);
-                        obj.put("fa", (double) fc[21]);
-                        obj.put("fz", (double) fc[22]);
-                    }
                 }
                 Integer rr = buttonIntervalMap.get(btn);
                 if (rr != null) obj.put("ims", (int) rr);
@@ -10324,9 +10265,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                                         (float) obj.optDouble("bx", 1.0),
                                         (float) obj.optDouble("by", 1.0)});
                                 final float[] cc = flickCfg(added);
-                                cc[20] = (float) obj.optDouble("fp", 1.0);
-                                cc[21] = (float) obj.optDouble("fa", 6.0);
-                                cc[22] = (float) obj.optDouble("fz", 1.0);
                                 cc[16] = (float) obj.optDouble("ce", 0.0);
                                 cc[17] = (float) obj.optDouble("cm", 0.0);
                                 cc[18] = (float) obj.optDouble("cs", 10.7);
@@ -10495,12 +10433,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (nowForeground != isTargetInForeground) {
                     // [NO-BLINK] only switch after the new state was seen several times in a row
                     fgFlipCount++;
-                    // [NO-BLINK] leaving also needs FG_LEAVE_SAMPLES in a row (a pause during an activity switch must not hide the overlay)
-                    long flipAt = android.os.SystemClock.uptimeMillis();
-                    int enterNeed = flipAt - lastLeftAt < REENTER_GUARD_MS ? REENTER_SAMPLES : FG_ENTER_SAMPLES;
-                    if (fgFlipCount >= (nowForeground ? enterNeed : FG_LEAVE_SAMPLES)) {
+                    // [FAST LEAVE] a fresh pause event and no other game screen resumed = leave at once
+                    boolean leftNow = !openActivities.containsValue(targetPackage)
+                            && System.currentTimeMillis() - targetPausedStamp < 1500;
+                    if (fgFlipCount >= (nowForeground ? FG_ENTER_SAMPLES : leftNow ? 1 : FG_LEAVE_SAMPLES)) {
                         fgFlipCount = 0;
-                        if (!nowForeground) lastLeftAt = flipAt;
                         handler.post(() -> {
                             if (!destroyed) applyForegroundChange(nowForeground);
                         });
@@ -10801,7 +10738,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             targetJustPaused = false;
             usageChangedAt = now;
             lastShizukuCheck = 0;
-            shizukuTopApp = null; // [FIX กระพริบ] ทิ้งค่าแคชเก่าทันที กันไม่ให้ค่า "ยังอยู่ในเกม" ที่ค้างอยู่ถูกใช้ซ้ำระหว่างรอผลใหม่
         }
 
         // [lag fix] previously ran dumpsys via Shizuku every 1 second all the time (very heavy, made the game/system stutter)
@@ -10823,14 +10759,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 } finally { shizukuBusy = false; }
             }).start();
         }
-        // [FIX กระพริบ] ถ้า usage stats ยืนยันว่าออกจากเกมมาเกิน ~1.5 วิแล้ว ให้เชื่อ usage ก่อนเสมอ
-        // ไม่ปล่อยให้ค่าแคชของ Shizuku (ที่อาจค้าง/คลาดเคลื่อนจาก dumpsys) ดึงกลับเข้าสถานะ "อยู่ในเกม" อีก
-        // ซึ่งเป็นสาเหตุที่ทำให้ overlay โผล่-หาย เป็นจังหวะหลังออกจากเกม
-        if (!targetPackage.isEmpty() && !targetPackage.equals(usage) && now - usageChangedAt > 1500) {
-            fgSource = "usage-override";
-            return usage;
-        }
-
         String sz = shizukuTopApp;
         // [lag fix] extend the lifetime of the Shizuku result to match the longer check interval
         if (sz != null && shizukuAt > usageChangedAt && now - shizukuAt < 6000) {
@@ -10884,7 +10812,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     @Override
     public void onDestroy() {
-        safely("DiscordPresence.stop", DiscordPresence::stop); // [DISCORD]
         removeTapDots();
         removeWebFloat(); // [WEB FLOAT]
         hideRestScreen(); // [REST]
