@@ -122,10 +122,6 @@ public class MouseController {
         } catch (Exception ignored) {}
     }
 
-    // [ใหม่] นิ้วเสมือนถูกล้างโดย TouchSimulator นานแค่ไหน (จำนวน MOVE ติดกัน) ถึงจะวางกลับ
-    // วางกลับที่ "ตำแหน่งปัจจุบัน" ไม่ใช่จุดเริ่มต้น / ค่าสูง = ไม่ตื่นตูมกับการสะดุดชั่วคราว
-    private static final int LOST_POINTER_STREAK_LIMIT = 30;
-
     // [ใหม่] ตัวเฝ้า pointer capture: ตรวจทุกกี่ ms ตอน capture ปกติ / ตอนหลุดลองซ้ำเร็ว-ช้า
     private static final long CAPTURE_WATCH_MS = 250L;
     private static final long CAPTURE_RETRY_FAST_MS = 16L;
@@ -273,48 +269,8 @@ public class MouseController {
     // เมธอดด้านล่างไม่มีผลแล้ว เก็บไว้เพราะไฟล์อื่นอาจเรียกอยู่ (ลบแล้ว build อาจพัง)
     public void setViewOffscreenGain(float x, float y) {}
 
-    // ===== คืนนิ้วมุมมองกลับจุดเริ่มเมื่อเมาส์หยุด (ระบบคงที่) =====
-    // เกมเร่งความเร็วตามระยะจากจุดที่วางนิ้ว ถ้าไม่วางใหม่ การหันครั้งถัดไปจะเร็วกว่าครั้งแรก
-    private static final int DEFAULT_RECENTER_IDLE_MS = 0; // 0 = ปิด
-    private static final float RECENTER_MIN_DIST = 0.04f;   // ขยับไม่ถึง 4% ของจอ ไม่ต้องวางใหม่
-    private volatile int recenterIdleMs = DEFAULT_RECENTER_IDLE_MS;
-    private boolean recenterArmed = false;
-
-    public void setViewRecenterIdleMs(int ms) {
-        recenterIdleMs = Math.max(0, Math.min(1000, ms));
-    }
-
-    private final Runnable idleRecenter = new Runnable() {
-        @Override
-        public void run() {
-            recenterArmed = false;
-            final int wait = recenterIdleMs;
-            if (wait <= 0 || destroyed || isPaused || typingMode || !isMouseMode || bitMode
-                    || mouseMoveToken == 0) return;
-            final long idle = (System.nanoTime() - lastMoveNs) / 1_000_000L;
-            // ยังขยับอยู่ หรือกดยิงค้างอยู่ -> รอรอบหน้า
-            if (pressing || idle < wait) {
-                recenterArmed = true;
-                injectHandler.postDelayed(this, pressing ? wait : Math.max(1L, wait - idle));
-                return;
-            }
-            final float homeX = hasCustomTarget ? targetBtnX : maxScreenWidth * 0.75f;
-            final float homeY = Math.max(maxScreenHeight * DOWN_SAFE_Y_MIN, Math.min(maxScreenHeight * DOWN_SAFE_Y_MAX,
-                    hasCustomTarget ? targetBtnY : maxScreenHeight * 0.5f));
-            if (Math.abs(viewX - homeX) < maxScreenWidth * RECENTER_MIN_DIST
-                    && Math.abs(viewY - homeY) < maxScreenHeight * RECENTER_MIN_DIST) return;
-            cancelViewInject();
-            recenterTo(homeX, homeY); // UP ที่ตำแหน่งจริง แล้ว DOWN ที่จุดเริ่ม
-            sentX = viewX;
-            sentY = viewY;
-        }
-    };
-
-    private void armIdleRecenter() {
-        if (recenterArmed || recenterIdleMs <= 0) return;
-        recenterArmed = true;
-        injectHandler.postDelayed(idleRecenter, recenterIdleMs);
-    }
+    // ไม่มีการยกนิ้ววางใหม่แล้ว เก็บเมธอดไว้เพราะไฟล์อื่นอาจเรียกอยู่
+    public void setViewRecenterIdleMs(int ms) {}
 
     private final Context context;
     private final WindowManager windowManager;
@@ -353,8 +309,6 @@ public class MouseController {
     private boolean prevBack = false, prevFwd = false, prevMid = false;
     // [เพิ่ม] ระยะที่รีคอย์ลากไปสะสม (ตอนนี้ใช้แค่เป็นตัวนับ ไม่มีการดึงนิ้วกลับแล้ว)
     private double recoilOffX = 0, recoilOffY = 0;
-
-    private int lostPointerStreak = 0;
 
     // เก็บเป็น double กันค่าสะสมถูกปัดทิ้ง
     private double viewX = 0.0;
@@ -413,8 +367,6 @@ public class MouseController {
         injectHandler.removeCallbacks(pandaTick);
         aimHandler.removeCallbacks(aimTick); // [AIM THREAD]
         aimScheduled = false;
-        injectHandler.removeCallbacks(idleRecenter);
-        recenterArmed = false;
         injectScheduled = false;
         if (frameQueued) {
             frameQueued = false;
@@ -422,22 +374,6 @@ public class MouseController {
                 Choreographer.getInstance().removeFrameCallback(frameCb);
             } catch (Exception ignored) {}
         }
-    }
-
-    // UP ที่ตำแหน่งจริงของนิ้ว แล้ว DOWN ใหม่
-    private synchronized void recenterTo(float nx, float ny) {
-        if (mouseMoveToken != 0) {
-            final float ux = (float) viewX, uy = (float) viewY;
-            TouchSimulator.simulateUp(mouseMoveToken, 2, Math.round(ux), Math.round(uy));
-        }
-        final float safeTop = maxScreenHeight * DOWN_SAFE_Y_MIN;
-        final float safeBottom = maxScreenHeight * DOWN_SAFE_Y_MAX;
-        ny = Math.max(safeTop, Math.min(safeBottom, ny));
-        viewX = nx;
-        viewY = ny;
-        mouseMoveToken = TouchSimulator.simulateDown(2, Math.round((float) viewX), Math.round((float) viewY));
-        anchorX = viewX;
-        anchorY = viewY;
     }
 
     // [แก้] ตัวเฝ้า pointer capture ถาวร (ตราบที่ไม่ pause / ไม่พิมพ์ / ไม่ destroy)
@@ -643,11 +579,11 @@ public class MouseController {
 
     // [แก้] รีคอย์: ขยับนิ้วเสมือนของโหมดมุมมองแบบสัมพัทธ์ (เรียกจาก main thread)
     // - ไม่ยกนิ้ว และปล่อยให้ลอยเลยขอบจอได้ (จำกัดแค่ ±limit)
-    // - ถ้านิ้วเสมือนหลุดไปแล้ว (token = 0 หรือไม่ได้กดอยู่จริง) ให้วางกลับที่ตำแหน่งล่าสุดแทนที่จะทิ้ง MOVE เงียบๆ
+    // - วางนิ้วเฉพาะตอนยังไม่มีนิ้ว (token = 0)
     public synchronized void injectMove(float dx, float dy) {
         if (destroyed || isPaused || !isMouseMode) return;
 
-        if (mouseMoveToken == 0 || !TouchSimulator.isPointerDown(2)) {
+        if (mouseMoveToken == 0) {
             // วางกลับ "ตรงตำแหน่งเดิม" (บีบเข้าจอเฉพาะตอน DOWN) ไม่ใช่จุดสุ่ม
             // [EDGE FIX] วางนิ้วใหม่ในโซนปลอดภัย ไม่ใช่แถวพิกเซลขอบจอ (ขอบล่าง = ท่าทางกลับหน้าโฮม, ขอบบน = ลากแถบแจ้งเตือน)
             float sx = (float) Math.max(maxScreenWidth * DOWN_SAFE_X_MIN, Math.min(maxScreenWidth * DOWN_SAFE_X_MAX, viewX));
@@ -1119,8 +1055,7 @@ public class MouseController {
         float mvX = dx * gain * (viewSensX / VIEW_SPEED_SCALE_X) * CONST_PANDA_BASE * CONST_X_TRIM * MY_X;
         float mvY = dy * gain * ((dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE * CONST_X_TRIM * MY_Y;
 
-        // ชดเชยเฉพาะแกน X ตามระยะจากจุดวางนิ้ว (แกน Y ไม่หน่วง)
-        mvX *= pandaDistFactor(viewX - anchorX);
+        // ความไวคงที่ทั้งในจอและนอกจอ: ไม่หน่วงตามระยะจากจุดวางนิ้ว
 
         final double xLim = maxScreenWidth * CONST_X_LIMIT_SCREENS;
         final double yLim = maxScreenHeight * VIEW_Y_LIMIT_SCREENS;
@@ -1158,7 +1093,7 @@ public class MouseController {
 
     // Returns false when the main thread has to handle this movement (cursor mode, finger must be placed again, ...)
     public synchronized boolean onGrabAimMove(int dx, int dy) {
-        if (destroyed || isPaused || typingMode || !isMouseMode || recenterIdleMs > 0
+        if (destroyed || isPaused || typingMode || !isMouseMode
                 || mouseMoveToken == 0 || !TouchSimulator.isPointerDown(2)) return false;
         applyAim(dx, dy, mouseSensitivity);
         if (!aimScheduled) {
@@ -1241,25 +1176,9 @@ public class MouseController {
                         : mouseSensitivity * (0.5f + Math.min(speed, 1f) * 0.0625f);
 
                 if (isMouseMode) {
-                    // [แก้] ไม่วางนิ้วใหม่ระหว่างใช้งาน:
-                    // - วางใหม่เฉพาะตอนไม่มีนิ้วเลย (token = 0) หรือ TouchSimulator ล้างนิ้วทิ้งนานเกิน
-                    //   LOST_POINTER_STREAK_LIMIT MOVE ติดกัน (สะดุดชั่วคราวไม่นับ)
-                    // - วางที่ "ตำแหน่งปัจจุบัน" (บีบเข้าจอเฉพาะตอน DOWN) ทั้งระบบคงที่และระบบบิต ไม่เด้งกลับจุดเริ่มต้น
-                    boolean tokenGone = mouseMoveToken == 0;
-                    // [FIX] ตรวจนิ้วมุมมองเสมอ แม้ตอนกดยิงค้าง (เดิมข้ามตอน pressing ทำให้ลากไม่ขึ้นถ้านิ้วหลุด)
-                    // ตอน pressing ใช้ลิมิตต่ำ (3 MOVE) เพื่อวางกลับเร็ว
-                    boolean reportedUp = !tokenGone && !TouchSimulator.isPointerDown(2);
-                    if (reportedUp) {
-                        lostPointerStreak++;
-                    } else {
-                        lostPointerStreak = 0;
-                    }
-                    final int lostLimit = pressing ? 3 : LOST_POINTER_STREAK_LIMIT;
+                    // วางนิ้วเฉพาะตอนยังไม่มีนิ้ว (token = 0) เช่น หลังกลับเข้าแอปหรือหมุนจอ ไม่วางซ้ำระหว่างใช้งาน
                     synchronized (this) {
-                        if (tokenGone || lostPointerStreak >= lostLimit) {
-                            android.util.Log.d("MouseDbg", "re-down tokenGone=" + tokenGone + " " + dbg());
-                            lostPointerStreak = 0;
-                            // [EDGE FIX] วางนิ้วใหม่ในโซนปลอดภัย ไม่ใช่ขอบจอ (กันท่าทางกลับหน้าโฮม/ลากแถบแจ้งเตือน)
+                        if (mouseMoveToken == 0) {
                             viewX = Math.max(maxScreenWidth * DOWN_SAFE_X_MIN, Math.min(maxScreenWidth * DOWN_SAFE_X_MAX, viewX));
                             viewY = Math.max(maxScreenHeight * DOWN_SAFE_Y_MIN, Math.min(maxScreenHeight * DOWN_SAFE_Y_MAX, viewY));
                             mouseMoveToken = TouchSimulator.simulateDown(2, Math.round((float) viewX), Math.round((float) viewY));
@@ -1271,7 +1190,6 @@ public class MouseController {
                     // ขอให้ระบบส่ง event เมาส์มาทันที ไม่รอรวมตามเฟรม
                     requestUnbufferedForEvent(e);
                     applyAim(sumDx, sumDy, gain);
-                    if (!bitMode) armIdleRecenter();
                     scheduleViewInject();
                     break;
 
@@ -1548,7 +1466,6 @@ public class MouseController {
                 cancelViewInject();
                 lastInjectNs = 0;
                 recoilOffX = 0; recoilOffY = 0;
-                lostPointerStreak = 0;
 
                 if (mouseMoveToken != 0) {
                     TouchSimulator.simulateUp(mouseMoveToken, 2, (int) cursorX, (int) cursorY);
@@ -1656,7 +1573,6 @@ public class MouseController {
         // [เพิ่ม] กันปุ่มเสริมและรีคอย์ค้าง
         prevBack = prevFwd = prevMid = false;
         recoilOffX = 0; recoilOffY = 0;
-        lostPointerStreak = 0;
         // ปล่อยนิ้วคลิกซ้ายที่กดค้างอยู่ (ถ้ามี)
         if (pressing && isMouseMode) {
             pressing = false;
