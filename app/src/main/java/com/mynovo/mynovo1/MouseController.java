@@ -201,12 +201,6 @@ public class MouseController {
     private double anchorX = 0.0;
     private double anchorY = 0.0;
 
-    // หน่วงแกน X แบบ Panda (ระบบคงที่): ยิ่งนิ้วห่างจุดวางยิ่งหน่วง โดยไม่ยกนิ้ววางใหม่
-    private float pandaDistFactor(double distPx) {
-        final float d = (float) Math.abs(distPx) / Math.max(1f, maxScreenWidth);
-        return 0.98f / (6f * d * d + 1f) + 0.02f;
-    }
-
     // ===== แก้ไขค่าชดเชย (ระบบบิต): ลดความเร็วตามระยะจากจุดวางนิ้ว =====
     // ตัวคูณ = จุดตัด / (จุดตัด + ความชัน x ระยะ px x 0.1) -> ที่จุดวาง = 1.0
     private volatile boolean corrOn = false;
@@ -1201,9 +1195,6 @@ public class MouseController {
                     // สูตรแบบ Panda: ขยับเมาส์ x ความไว x 2^(-5 x 0.25)
                     float mvX = dx * gain * (viewSensX / VIEW_SPEED_SCALE_X) * CONST_PANDA_BASE * CONST_X_TRIM;
                     float mvY = dy * gain * ((dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE * CONST_X_TRIM;
-
-                    // ชดเชยเฉพาะแกน X ตามระยะจากจุดวางนิ้ว (แกน Y ไม่หน่วง)
-                    mvX *= pandaDistFactor(viewX - anchorX);
 
                     final double xLim = maxScreenWidth * CONST_X_LIMIT_SCREENS;
                     final double yLim = maxScreenHeight * VIEW_Y_LIMIT_SCREENS;
