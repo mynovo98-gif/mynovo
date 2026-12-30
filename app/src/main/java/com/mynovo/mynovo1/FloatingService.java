@@ -6543,7 +6543,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 boolean sepDown = sydOn != null && sydOn && syd != null; // ปิดสวิตช์ = ลงใช้ค่าเดียวกับขึ้น
                 mouseController.setViewSensitivity(sx != null ? sx : 1f, syUp, sepDown ? syd : syUp);
                 Integer hz = buttonHzMap.get(b);
-                mouseController.setViewHz(hz != null ? hz : 250);
+                mouseController.setViewHz(hz != null ? hz : 1000);
                 float[] fc = flickCfg(b);
                 mouseController.setViewFlickAccel(vipOk() && fc[0] > 0.5f); // [VIP] บิต
                 mouseController.setLockMaxV(fc[1]);
@@ -6760,8 +6760,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
         // 0 = frame sync: send once per display frame (Choreographer) instead of a fixed Hz
         final int[] STEPS = {0, 125, 250, 500, 1000};
         Integer saved = buttonHzMap.get(container);
-        int want = saved != null ? saved : 250;
-        int curIdx = 2;
+        int want = saved != null ? saved : 1000;
+        int curIdx = 4;
         for (int i = 0; i < STEPS.length; i++) {
             if (STEPS[i] == want) curIdx = i;
         }
