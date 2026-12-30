@@ -242,7 +242,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private Map<View, Boolean> buttonSensYDownOnMap = new HashMap<>(); // [Y-DOWN] สวิตช์เปิด/ปิด (ไม่มีค่า = ปิด)
     private Map<View, Integer> buttonHzMap = new HashMap<>();
     private Map<View, Integer> buttonDelayMap = new HashMap<>(); // [BUTTON DELAY] ms per button
-    private Map<View, Integer> buttonSteadyMap = new HashMap<>(); // ความนิ่ง 0-10
     private Map<View, float[]> buttonFlickMap = new HashMap<>();
 
     // [0]=flick mode (1=bit) [1]=lockMaxV [2..4]=bit params [5]=ty
@@ -339,7 +338,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         delayedPtrs.clear();
     }
 
-    private MouseController mouseController;
+    private volatile MouseController mouseController;
     private boolean isMouseMode = false;
 
     private float currentAlpha = 0.9f;
@@ -1009,6 +1008,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     @Override
     public void onCreate() {
         super.onCreate();
+        DiscordPresence.start(this); // [DISCORD]
         if (!SignatureVerifier.isAppIntact(getApplicationContext())) {
             stopSelf();
             return;
@@ -1321,7 +1321,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             buttonAlphaMap.clear();
             buttonSensXMap.clear();
             buttonSensYMap.clear(); buttonSensYDownMap.clear(); buttonSensYDownOnMap.clear();
-            buttonDelayMap.clear(); buttonHzMap.clear(); buttonSteadyMap.clear();
+            buttonDelayMap.clear(); buttonHzMap.clear();
             buttonFlickMap.clear();
             clearAllRapidData();
 
@@ -2800,6 +2800,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
             handler.post(() -> onKbKey(scanCode, value));
         }
         @Override public void onMouseMove(final int dx, final int dy) {
+            // [AIM THREAD] view mode: handle on this reader thread, not the main thread
+            final MouseController mc = mouseController;
+            if (!destroyed && mc != null && mc.onGrabAimMove(dx, dy)) {
+                if (urume != null) handler.post(() -> onMouseMoved(dx, dy)); // [URUME]
+                return;
+            }
             handler.post(() -> {
                 if (!destroyed && mouseController != null) mouseController.onGrabMouseMove(dx, dy);
             });
@@ -6518,16 +6524,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         return false;
     }
 
-    // [fix build error] MouseController may not have setSteadiness(int).
-    // Call it through reflection so this file compiles either way; if the method is missing it is skipped.
-    private void applySteadiness(int level) {
-        if (mouseController == null) return;
-        try {
-            mouseController.getClass().getMethod("setSteadiness", int.class)
-                    .invoke(mouseController, level);
-        } catch (Throwable ignored) {}
-    }
-
     private void applyViewSettingsFromButton() {
         if (mouseController == null) return;
         for (View b : mappingButtons) {
@@ -6548,8 +6544,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 mouseController.setViewSensitivity(sx != null ? sx : 1f, syUp, sepDown ? syd : syUp);
                 Integer hz = buttonHzMap.get(b);
                 mouseController.setViewHz(hz != null ? hz : 250);
-                Integer st = buttonSteadyMap.get(b);
-                applySteadiness(st != null ? st : 0);
                 float[] fc = flickCfg(b);
                 mouseController.setViewFlickAccel(vipOk() && fc[0] > 0.5f); // [VIP] บิต
                 mouseController.setLockMaxV(fc[1]);
@@ -8728,7 +8722,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         buttonAlphaMap.clear();
         buttonSensXMap.clear();
         buttonSensYMap.clear(); buttonSensYDownMap.clear(); buttonSensYDownOnMap.clear();
-        buttonDelayMap.clear(); buttonHzMap.clear(); buttonSteadyMap.clear();
+        buttonDelayMap.clear(); buttonHzMap.clear();
         buttonFlickMap.clear();
         clearAllRapidData();
 
@@ -9725,7 +9719,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     buttonSensYMap.remove(mapBtnContainer);
                     buttonSensYDownMap.remove(mapBtnContainer);
                     buttonSensYDownOnMap.remove(mapBtnContainer);
-                    buttonDelayMap.remove(mapBtnContainer); buttonHzMap.remove(mapBtnContainer); buttonSteadyMap.remove(mapBtnContainer);
+                    buttonDelayMap.remove(mapBtnContainer); buttonHzMap.remove(mapBtnContainer);
                     buttonFlickMap.remove(mapBtnContainer);
                     savePresetToCloud();
                     syncEditXyPad(); // [EDIT XY PAD]
@@ -9980,11 +9974,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 layout.addView(constExtra);
 
                 addHzRow(layout, container);
-                Integer stNow = buttonSteadyMap.get(container);
-                addIntRow(layout, "ความนิ่ง (0 = ปิด): ", 0, 10, stNow != null ? stNow : 0, v -> {
-                    buttonSteadyMap.put(container, v);
-                    applyViewSettingsFromButton();
-                });
                 addFlickSettings(layout, container, constExtra);
                 addCorrectionSettings(layout, container);
                 addStraightLineSettings(layout, container);
@@ -10144,8 +10133,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (dlv != null) obj.put("dl", (int) dlv);
                 Integer hzv = buttonHzMap.get(btn);
                 if (hzv != null) obj.put("hz", (int) hzv);
-                Integer stv = buttonSteadyMap.get(btn);
-                if (stv != null) obj.put("st", (int) stv);
                 float[] fc = buttonFlickMap.get(btn);
                 if (fc != null) {
                     obj.put("fm", (int) fc[0]);
@@ -10211,7 +10198,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 buttonAlphaMap.clear();
                 buttonSensXMap.clear();
                 buttonSensYMap.clear(); buttonSensYDownMap.clear(); buttonSensYDownOnMap.clear();
-                buttonDelayMap.clear(); buttonHzMap.clear(); buttonSteadyMap.clear();
+                buttonDelayMap.clear(); buttonHzMap.clear();
                 buttonFlickMap.clear();
                 clearAllRapidData();
                 if (dPadController != null) dPadController.release();
@@ -10244,7 +10231,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                             else if (obj.has("syd")) buttonSensYDownOnMap.put(added, true); // พรีเซ็ตที่เซฟค่าลงไว้ก่อนมีสวิตช์ = เปิด
                             if (obj.has("dl")) buttonDelayMap.put(added, obj.getInt("dl"));
                             if (obj.has("hz")) buttonHzMap.put(added, obj.getInt("hz"));
-                            if (obj.has("st")) buttonSteadyMap.put(added, obj.getInt("st"));
                             if (obj.has("fm")) {
                                 final float sl0 = (float) obj.optDouble("sl", 0.0);
                                 final float sa0 = (float) obj.optDouble("sa", 10.0);
@@ -10812,6 +10798,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     @Override
     public void onDestroy() {
+        DiscordPresence.stop(); // [DISCORD]
         removeTapDots();
         removeWebFloat(); // [WEB FLOAT]
         hideRestScreen(); // [REST]
@@ -10896,7 +10883,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         mappingButtons.clear();
         buttonKeyMap.clear();
         buttonTextViewMap.clear();
-        buttonDelayMap.clear(); buttonHzMap.clear(); buttonSteadyMap.clear();
+        buttonDelayMap.clear(); buttonHzMap.clear();
         buttonFlickMap.clear();
         try { clearAllRapidData(); } catch (Exception ignored) {}
         rapidFireRunnables.clear();
