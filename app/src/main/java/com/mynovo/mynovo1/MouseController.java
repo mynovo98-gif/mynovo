@@ -74,7 +74,10 @@ public class MouseController {
     private static final float DOWN_SAFE_Y_MIN = 0.16f;
     private static final float DOWN_SAFE_Y_MAX = 0.88f;
     // ตัวคูณความเร็วแกน X ของระบบคงที่ (น้อยลง = ช้าลง, 1.0 = เท่าเดิม)
-    private static final float CONST_X_TRIM = 1.0f;
+    private static final float CONST_X_TRIM = 0.7f;
+    // [ทดลอง] ความเร็วแยกแกน ระบบคงที่ (1.0 = เท่าเดิม)
+    private static final float MY_X = 0.5f;
+    private static final float MY_Y = 0.5f;
 
     // ความถี่ส่งตำแหน่งเริ่มต้น (Hz) ก่อนที่หน้าตั้งค่าจะเรียก setViewHz()
     // [แก้] เดิม 0 (ซิงค์เฟรมจอผ่าน Choreographer) -> เปลี่ยนเป็นความถี่คงที่ (ตอนนี้ตั้ง 240)
@@ -82,7 +85,7 @@ public class MouseController {
     // เหตุผล: การซิงค์กับเฟรมจอทำให้ถ้าเฟรมเรตจอ/เกมตกหรือไม่สม่ำเสมอ การส่งตำแหน่งเมาส์จะกระตุกตามไปด้วย
     // ความถี่คงที่จะเดินตามเวลาจริง ไม่ขึ้นกับเฟรมเรต ลดอาการกระตุกตอนเฟรมเรตต่ำ/ไม่คงที่
     // หมายเหตุ: ถ้าหน้าตั้งค่าเรียก setViewHz(...) ค่าที่ตั้งไว้ในนั้นจะทับค่านี้ ต้องไปแก้ที่หน้าตั้งค่าด้วย
-    private static final int DEFAULT_VIEW_HZ = 250; // [TEST] fixed 4 ms
+    private static final int DEFAULT_VIEW_HZ = 1000; // [TEST] fixed 4 ms
 
     // [ทดสอบ] true = ขอ unbuffered dispatch ทุก MOVE ของโหมดมุมมอง (พฤติกรรมเดิม)
     // false = ไม่ขอตอนกดยิงค้าง (pressing) -> ระบบส่ง event เป็นก้อนตามเฟรมจอเหมือนตอนไม่กดปุ่ม
@@ -1099,8 +1102,8 @@ public class MouseController {
 
         // ===== ระบบคงที่ =====
         // สูตรแบบ Panda: ขยับเมาส์ x ความไว x 2^(-5 x 0.25)
-        float mvX = dx * gain * (viewSensX / VIEW_SPEED_SCALE_X) * CONST_PANDA_BASE * CONST_X_TRIM;
-        float mvY = dy * gain * ((dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE * CONST_X_TRIM;
+        float mvX = dx * gain * (viewSensX / VIEW_SPEED_SCALE_X) * CONST_PANDA_BASE * CONST_X_TRIM * MY_X;
+        float mvY = dy * gain * ((dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE * CONST_X_TRIM * MY_Y;
 
         // ชดเชยเฉพาะแกน X ตามระยะจากจุดวางนิ้ว (แกน Y ไม่หน่วง)
         mvX *= pandaDistFactor(viewX - anchorX);
