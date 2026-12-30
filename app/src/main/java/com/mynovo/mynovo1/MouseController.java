@@ -74,10 +74,10 @@ public class MouseController {
     private static final float DOWN_SAFE_Y_MIN = 0.16f;
     private static final float DOWN_SAFE_Y_MAX = 0.88f;
     // ตัวคูณความเร็วแกน X ของระบบคงที่ (น้อยลง = ช้าลง, 1.0 = เท่าเดิม)
-    private static final float CONST_X_TRIM = 0.7f;
+    private static final float CONST_X_TRIM = 1.0f;
     // [ทดลอง] ความเร็วแยกแกน ระบบคงที่ (1.0 = เท่าเดิม)
-    private static final float MY_X = 0.5f;
-    private static final float MY_Y = 0.5f;
+    private static final float MY_X = 1.0f;
+    private static final float MY_Y = 1.0f;
 
     // ความถี่ส่งตำแหน่งเริ่มต้น (Hz) ก่อนที่หน้าตั้งค่าจะเรียก setViewHz()
     // [แก้] เดิม 0 (ซิงค์เฟรมจอผ่าน Choreographer) -> เปลี่ยนเป็นความถี่คงที่ (ตอนนี้ตั้ง 240)
@@ -85,7 +85,7 @@ public class MouseController {
     // เหตุผล: การซิงค์กับเฟรมจอทำให้ถ้าเฟรมเรตจอ/เกมตกหรือไม่สม่ำเสมอ การส่งตำแหน่งเมาส์จะกระตุกตามไปด้วย
     // ความถี่คงที่จะเดินตามเวลาจริง ไม่ขึ้นกับเฟรมเรต ลดอาการกระตุกตอนเฟรมเรตต่ำ/ไม่คงที่
     // หมายเหตุ: ถ้าหน้าตั้งค่าเรียก setViewHz(...) ค่าที่ตั้งไว้ในนั้นจะทับค่านี้ ต้องไปแก้ที่หน้าตั้งค่าด้วย
-    private static final int DEFAULT_VIEW_HZ = 1000; // [TEST] fixed 4 ms
+    private static final int DEFAULT_VIEW_HZ = 250; // [TEST] fixed 4 ms
 
     // [ทดสอบ] true = ขอ unbuffered dispatch ทุก MOVE ของโหมดมุมมอง (พฤติกรรมเดิม)
     // false = ไม่ขอตอนกดยิงค้าง (pressing) -> ระบบส่ง event เป็นก้อนตามเฟรมจอเหมือนตอนไม่กดปุ่ม
@@ -385,17 +385,25 @@ public class MouseController {
 
     // จังหวะ Hz แบบ Panda Mouse (ระบบคงที่): ส่งทันทีครั้งแรก แล้วส่งตำแหน่งสะสมทุกคาบคงที่ หยุดเมื่อเมาส์ไม่ขยับ
     private double sentX, sentY;
+    private static final long IDLE_STOP_MS = 50;
+    private long pandaNextMs, pandaActiveMs, aimNextMs, aimActiveMs;
     private final Runnable pandaTick = new Runnable() {
         @Override
         public void run() {
             injectScheduled = false;
             if (destroyed || isPaused || !isMouseMode || mouseMoveToken == 0 || viewInjectHz <= 0) return;
-            if (viewX == sentX && viewY == sentY) return;
-            doViewInject();
-            sentX = viewX;
-            sentY = viewY;
+            // [ทดลอง] เดินจังหวะคงที่ต่อแม้ไม่มีค่าใหม่ หยุดเมื่อเมาส์นิ่งครบ IDLE_STOP_MS
+            final long now = android.os.SystemClock.uptimeMillis();
+            if (viewX != sentX || viewY != sentY) {
+                doViewInject();
+                sentX = viewX;
+                sentY = viewY;
+                pandaActiveMs = now;
+            } else if (now - pandaActiveMs > IDLE_STOP_MS) return;
             injectScheduled = true;
-            injectHandler.postDelayed(this, Math.max(1L, 1000L / viewInjectHz)); // 125=8ms, 250=4ms, 500=2ms
+            pandaNextMs = Math.max(now + 1L, pandaNextMs + Math.max(1L, 1000L / viewInjectHz));
+            injectHandler.removeCallbacks(this);
+            injectHandler.postAtTime(this, pandaNextMs);
         }
     };
 
@@ -605,7 +613,7 @@ public class MouseController {
     }
 
     private void applyViewHz(int hz) {
-        int newHz = 250; // [TEST] ignore the Hz setting
+        int newHz = hz; // [ทดลอง] เดิมล็อกไว้ 250
         if (newHz == this.viewInjectHz) return;
         // สลับโหมดส่ง (Hz <-> ซิงค์เฟรม) ต้องเคลียร์งานที่นัดไว้ของโหมดเก่าก่อน
         cancelViewInject();
@@ -1128,12 +1136,16 @@ public class MouseController {
             synchronized (MouseController.this) {
                 aimScheduled = false;
                 if (destroyed || isPaused || !isMouseMode || mouseMoveToken == 0) return;
-                if (viewX == aimSentX && viewY == aimSentY) return;
-                doViewInject();
-                aimSentX = viewX;
-                aimSentY = viewY;
+                final long now = android.os.SystemClock.uptimeMillis();
+                if (viewX != aimSentX || viewY != aimSentY) {
+                    doViewInject();
+                    aimSentX = viewX;
+                    aimSentY = viewY;
+                    aimActiveMs = now;
+                } else if (now - aimActiveMs > IDLE_STOP_MS) return;
                 aimScheduled = true;
-                aimHandler.postDelayed(this, Math.max(1L, 1000L / (viewInjectHz > 0 ? viewInjectHz : 250)));
+                aimNextMs = Math.max(now + 1L, aimNextMs + Math.max(1L, 1000L / (viewInjectHz > 0 ? viewInjectHz : 250)));
+                aimHandler.postAtTime(this, aimNextMs);
             }
         }
     };
