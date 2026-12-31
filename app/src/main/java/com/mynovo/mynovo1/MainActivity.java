@@ -162,11 +162,13 @@ public class MainActivity extends AppCompatActivity {
         // [Discord] ส่ง Activity ให้ Social SDK ก่อนใช้งาน กันแครช Context เป็น null
         com.discord.socialsdk.DiscordSocialSdkInit.setEngineActivity(this);
 
+        Lang.init(this);
+
         // [SECURITY] เช็กว่า APK นี้เซ็นด้วยคีย์ release ของเราจริง ถ้าไม่ตรงให้ปิดแอปทันที
         if (!SignatureVerifier.isAppIntact(this)) {
             new android.app.AlertDialog.Builder(this)
-                    .setMessage("ลายเซ็นแอปไม่ถูกต้อง กรุณาติดตั้งจากไฟล์ของผู้พัฒนา")
-                    .setPositiveButton("ปิด", null)
+                    .setMessage(Lang.tr("ลายเซ็นแอปไม่ถูกต้อง กรุณาติดตั้งจากไฟล์ของผู้พัฒนา"))
+                    .setPositiveButton(Lang.tr("Close"), null)
                     .setOnDismissListener(d -> {
                         finishAffinity();
                         System.exit(0);
@@ -479,7 +481,7 @@ public class MainActivity extends AppCompatActivity {
         peripheralCard.addView(layoutPeripheralsContainer);
 
         tvActivatedNote = new TextView(this);
-        tvActivatedNote.setText("(แอคติเวทสำเร็จเปิดใช้งานแอป)");
+        tvActivatedNote.setText(Lang.tr("(แอคติเวทสำเร็จเปิดใช้งานแอป)"));
         tvActivatedNote.setTextColor(Color.parseColor("#4ADE80"));
         tvActivatedNote.setTextSize(12f);
         tvActivatedNote.setPadding(0, 10, 0, 0);
@@ -621,7 +623,7 @@ public class MainActivity extends AppCompatActivity {
         card.setPadding(dp(16), dp(8), dp(16), dp(8));
 
         TextView title = new TextView(this);
-        title.setText("ข้อมูลเครื่อง");
+        title.setText(Lang.tr("ข้อมูลเครื่อง"));
         title.setTextColor(Color.parseColor("#7DD3FC"));
         title.setTextSize(14f);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -636,9 +638,9 @@ public class MainActivity extends AppCompatActivity {
         ((android.app.ActivityManager) getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(mem);
 
         TextView info = new TextView(this);
-        info.setText("รุ่น: " + Build.MANUFACTURER + " " + Build.MODEL
+        info.setText(Lang.tr("รุ่น: ") + Build.MANUFACTURER + " " + Build.MODEL
                 + "  |  Android: " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")"
-                + "\nหน้าจอ: " + dm.widthPixels + "x" + dm.heightPixels
+                + Lang.tr("\nหน้าจอ: ") + dm.widthPixels + "x" + dm.heightPixels
                 + " @ " + Math.round(display.getRefreshRate()) + " Hz"
                 + "  |  RAM: " + String.format(java.util.Locale.US, "%.1f GB", mem.totalMem / 1073741824.0));
         info.setTextColor(Color.WHITE);
@@ -650,8 +652,8 @@ public class MainActivity extends AppCompatActivity {
         chip.setTextColor(Color.WHITE);
         chip.setTextSize(12f);
         final String cpuLine = "CPU: " + cpuName()
-                + " (" + Runtime.getRuntime().availableProcessors() + " คอร์)";
-        chip.setText(cpuLine + "\nGPU: " + (cachedGpuName != null ? cachedGpuName : "กำลังตรวจสอบ..."));
+                + " (" + Runtime.getRuntime().availableProcessors() + Lang.tr(" คอร์)");
+        chip.setText(cpuLine + "\nGPU: " + (cachedGpuName != null ? cachedGpuName : Lang.tr("กำลังตรวจสอบ...")));
         card.addView(chip);
 
         // อ่านชื่อ GPU ครั้งเดียวในเธรดพื้นหลัง แล้วเก็บไว้ใช้ครั้งต่อไป
@@ -659,7 +661,7 @@ public class MainActivity extends AppCompatActivity {
             new Thread(() -> {
                 final String gpu = readGpuName();
                 if (gpu != null) cachedGpuName = gpu;
-                runOnUiThread(() -> chip.setText(cpuLine + "\nGPU: " + (gpu != null ? gpu : "ไม่ทราบ")));
+                runOnUiThread(() -> chip.setText(cpuLine + "\nGPU: " + (gpu != null ? gpu : Lang.tr("ไม่ทราบ"))));
             }).start();
         }
         return card;
@@ -912,12 +914,12 @@ public class MainActivity extends AppCompatActivity {
                 if (isFinishing() || !tv.isAttachedToWindow()) return;
                 long left = exp.getTime() - System.currentTimeMillis();
                 if (left <= 0) {
-                    tv.setText("VIP หมดอายุแล้ว");
+                    tv.setText(Lang.tr("VIP หมดอายุแล้ว"));
                     tv.setTextColor(Color.parseColor("#F87171"));
                     return;
                 }
                 long s = left / 1000;
-                tv.setText(String.format(java.util.Locale.US, "⏳ เหลืออีก %d วัน %02d:%02d:%02d",
+                tv.setText(String.format(java.util.Locale.US, Lang.tr("⏳ เหลืออีก %d วัน %02d:%02d:%02d"),
                         s / 86400, (s % 86400) / 3600, (s % 3600) / 60, s % 60));
                 vipHandler.postDelayed(this, 1000);
             }
@@ -979,12 +981,12 @@ public class MainActivity extends AppCompatActivity {
         try { user = FirebaseAuth.getInstance().getCurrentUser(); } catch (Exception ignored) {}
 
         if (user == null) {
-            tvStatus.setText("กรุณาเข้าสู่ระบบก่อนใช้งาน VIP");
+            tvStatus.setText(Lang.tr("กรุณาเข้าสู่ระบบก่อนใช้งาน VIP"));
             tvStatus.setTextColor(Color.parseColor("#F87171"));
-            layout.addView(makeAccountButton("ไปหน้าเข้าสู่ระบบ", "#7463E8", v -> loadAccountView()));
+            layout.addView(makeAccountButton(Lang.tr("ไปหน้าเข้าสู่ระบบ"), "#7463E8", v -> loadAccountView()));
         } else {
             final FirebaseUser fUser = user;
-            tvStatus.setText("กำลังตรวจสอบสถานะ...");
+            tvStatus.setText(Lang.tr("กำลังตรวจสอบสถานะ..."));
             tvStatus.setTextColor(Color.WHITE);
 
             try {
@@ -1009,45 +1011,45 @@ public class MainActivity extends AppCompatActivity {
                                 }
                             }
                             if (lifetime) {
-                                tvStatus.setText("VIP ตลอดชีพ");
+                                tvStatus.setText(Lang.tr("VIP ตลอดชีพ"));
                                 tvStatus.setTextColor(Color.parseColor("#4ADE80"));
                                 tvCountdown.setVisibility(View.GONE);
                             } else if (vip) {
-                                tvStatus.setText("VIP ใช้งานได้ถึง " + exp);
+                                tvStatus.setText(Lang.tr("VIP ใช้งานได้ถึง ") + exp);
                                 tvStatus.setTextColor(Color.parseColor("#4ADE80"));
                                 tvCountdown.setVisibility(View.VISIBLE);
                                 startVipCountdown(tvCountdown, exp);
                             } else {
-                                tvStatus.setText("ยังไม่ได้เป็น VIP หรือหมดอายุแล้ว");
+                                tvStatus.setText(Lang.tr("ยังไม่ได้เป็น VIP หรือหมดอายุแล้ว"));
                                 tvStatus.setTextColor(Color.parseColor("#F87171"));
                             }
                         });
             } catch (Exception e) {
-                tvStatus.setText("ตรวจสอบสถานะไม่สำเร็จ");
+                tvStatus.setText(Lang.tr("ตรวจสอบสถานะไม่สำเร็จ"));
                 tvStatus.setTextColor(Color.parseColor("#F87171"));
             }
 
             // ===== ช่องกรอกโค้ด VIP (เดิม) =====
             TextView tvCodeLabel = new TextView(this);
-            tvCodeLabel.setText("กรอกโค้ด VIP");
+            tvCodeLabel.setText(Lang.tr("กรอกโค้ด VIP"));
             tvCodeLabel.setTextColor(Color.parseColor("#7DD3FC"));
             tvCodeLabel.setTextSize(14f);
             tvCodeLabel.setTypeface(null, android.graphics.Typeface.BOLD);
             tvCodeLabel.setGravity(Gravity.CENTER);
             layout.addView(tvCodeLabel);
 
-            final EditText etCode = makeAccountInput("เช่น VIP-ABC123", false);
+            final EditText etCode = makeAccountInput(Lang.tr("เช่น VIP-ABC123"), false);
             etCode.setInputType(InputType.TYPE_CLASS_TEXT
                     | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
                     | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
             layout.addView(etCode);
 
-            final View btnRedeem = makeAccountButton("ใช้โค้ด", "#4ADE80", null);
+            final View btnRedeem = makeAccountButton(Lang.tr("ใช้โค้ด"), "#4ADE80", null);
             ((TextView) btnRedeem).setTextColor(Color.parseColor("#0D0F15"));
             btnRedeem.setOnClickListener(v -> {
                 String raw = etCode.getText().toString().trim();
                 if (raw.isEmpty()) {
-                    Toast.makeText(this, "กรอกโค้ดก่อน", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, Lang.tr("กรอกโค้ดก่อน"), Toast.LENGTH_SHORT).show();
                     return;
                 }
                 btnRedeem.setEnabled(false);
@@ -1089,7 +1091,7 @@ public class MainActivity extends AppCompatActivity {
     private void redeemVipCode(final FirebaseUser user, String raw, final Runnable onDone) {
         final String code = raw.trim().toUpperCase(java.util.Locale.ROOT);
         if (!code.matches("[A-Z0-9_-]{3,40}")) {
-            Toast.makeText(this, "รูปแบบโค้ดไม่ถูกต้อง", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, Lang.tr("รูปแบบโค้ดไม่ถูกต้อง"), Toast.LENGTH_SHORT).show();
             onDone.run();
             return;
         }
@@ -1108,12 +1110,12 @@ public class MainActivity extends AppCompatActivity {
             // เดิมรวมเป็นข้อความ "ไม่พบโค้ดนี้" เหมือนกัน ทำให้หาสาเหตุไม่ได้
             if (!t1.isSuccessful()) {
                 String msg = t1.getException() != null ? t1.getException().getMessage() : "error";
-                Toast.makeText(this, "อ่านโค้ดไม่สำเร็จ: " + msg, Toast.LENGTH_LONG).show();
+                Toast.makeText(this, Lang.tr("อ่านโค้ดไม่สำเร็จ: ") + msg, Toast.LENGTH_LONG).show();
                 onDone.run();
                 return;
             }
             if (t1.getResult() == null || !t1.getResult().exists()) {
-                Toast.makeText(this, "ไม่พบโค้ดนี้", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, Lang.tr("ไม่พบโค้ดนี้"), Toast.LENGTH_LONG).show();
                 onDone.run();
                 return;
             }
@@ -1122,12 +1124,12 @@ public class MainActivity extends AppCompatActivity {
             Boolean used = cs.getBoolean("used");
             Long days = cs.getLong("days");
             if (used == null || used) {
-                Toast.makeText(this, "โค้ดนี้ถูกใช้ไปแล้ว", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, Lang.tr("โค้ดนี้ถูกใช้ไปแล้ว"), Toast.LENGTH_LONG).show();
                 onDone.run();
                 return;
             }
             if (days == null || (days <= 0 && days != -1)) {
-                Toast.makeText(this, "โค้ดไม่ถูกต้อง", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, Lang.tr("โค้ดไม่ถูกต้อง"), Toast.LENGTH_LONG).show();
                 onDone.run();
                 return;
             }
@@ -1168,13 +1170,13 @@ public class MainActivity extends AppCompatActivity {
                     if (isFinishing()) return;
                     onDone.run();
                     if (t3.isSuccessful()) {
-                        Toast.makeText(this, isLifetime ? "ใช้โค้ดสำเร็จ: VIP ตลอดชีพ"
-                                : "ใช้โค้ดสำเร็จ +" + addDays + " วัน", Toast.LENGTH_LONG).show();
+                        Toast.makeText(this, isLifetime ? Lang.tr("ใช้โค้ดสำเร็จ: VIP ตลอดชีพ")
+                                : Lang.tr("ใช้โค้ดสำเร็จ +") + addDays + Lang.tr(" วัน"), Toast.LENGTH_LONG).show();
                         loadVipView(); // โหลดหน้าใหม่เพื่อแสดงวันหมดอายุล่าสุด
                     } else {
                         // [แก้] แสดงสาเหตุจริง (เช่น PERMISSION_DENIED) แทนข้อความเดาเอง
                         String msg = t3.getException() != null ? t3.getException().getMessage() : "";
-                        Toast.makeText(this, "ใช้โค้ดไม่สำเร็จ" + (msg.isEmpty() ? "" : ": " + msg),
+                        Toast.makeText(this, Lang.tr("ใช้โค้ดไม่สำเร็จ") + (msg.isEmpty() ? "" : ": " + msg),
                                 Toast.LENGTH_LONG).show();
                     }
                 });
@@ -1418,7 +1420,7 @@ public class MainActivity extends AppCompatActivity {
             boolean had = f.exists();
             if (had) f.delete();
             Toast.makeText(MainActivity.this,
-                    had ? "คืนเคอร์เซอร์เดิมแล้ว" : "ยังไม่ได้อัปรูปเคอร์เซอร์",
+                    had ? Lang.tr("คืนเคอร์เซอร์เดิมแล้ว") : Lang.tr("ยังไม่ได้อัปรูปเคอร์เซอร์"),
                     Toast.LENGTH_SHORT).show();
             return true;
         });
@@ -1444,7 +1446,7 @@ public class MainActivity extends AppCompatActivity {
         btn3.addView(icon3);
 
         TextView label3 = new TextView(this);
-        label3.setText("อัปโหลด GIF");
+        label3.setText(Lang.tr("อัปโหลด GIF"));
         label3.setTextColor(Color.WHITE);
         label3.setTextSize(10f);
         label3.setGravity(Gravity.CENTER);
@@ -1506,7 +1508,7 @@ public class MainActivity extends AppCompatActivity {
             }
             final boolean done = ok;
             runOnUiThread(() -> Toast.makeText(this,
-                    done ? "อัปรูปเคอร์เซอร์สำเร็จ (กดปุ่มค้างเพื่อคืนค่าเดิม)" : "อัปรูปเคอร์เซอร์ไม่สำเร็จ",
+                    done ? Lang.tr("อัปรูปเคอร์เซอร์สำเร็จ (กดปุ่มค้างเพื่อคืนค่าเดิม)") : Lang.tr("อัปรูปเคอร์เซอร์ไม่สำเร็จ"),
                     done ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show());
         }).start();
     }
@@ -1552,7 +1554,7 @@ public class MainActivity extends AppCompatActivity {
             if (!ok) out.delete();
             final boolean done = ok;
             runOnUiThread(() -> Toast.makeText(this,
-                    done ? "อัปโหลด GIF สำเร็จ" : "อัปโหลดไม่สำเร็จ หรือไฟล์ใหญ่เกิน 20 MB",
+                    done ? Lang.tr("อัปโหลด GIF สำเร็จ") : Lang.tr("อัปโหลดไม่สำเร็จ หรือไฟล์ใหญ่เกิน 20 MB"),
                     done ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show());
         }).start();
     }
