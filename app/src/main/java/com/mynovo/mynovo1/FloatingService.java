@@ -1623,7 +1623,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     // ===== ลูกกลิ้งเลื่อนจอ: วางนิ้วเสมือนที่เคอร์เซอร์ ลากตามจังหวะลูกกลิ้ง แล้วยกเมื่อหยุดหมุน =====
-    private int wheelPtr = -1, wheelToken;
+    private int wheelPtr = -1;
+    private long wheelToken;
     private float wheelX, wheelY, wheelTargetY;
     private long wheelLastMs;
 
