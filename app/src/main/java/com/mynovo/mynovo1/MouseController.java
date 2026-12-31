@@ -74,9 +74,7 @@ public class MouseController {
     private static final float DOWN_SAFE_Y_MIN = 0.16f;
     private static final float DOWN_SAFE_Y_MAX = 0.88f;
     // ตัวคูณความเร็วแกน X ของระบบคงที่ (น้อยลง = ช้าลง, 1.0 = เท่าเดิม)
-    private static final float CONST_X_TRIM = 0.5f;
-    // ตัวคูณความเร็วแกน Y ของระบบคงที่ (แยกจากแกน X)
-    private static final float CONST_Y_TRIM = 0.5f;
+    private static final float CONST_X_TRIM = 0.7f;
 
     // ความถี่ส่งตำแหน่งเริ่มต้น (Hz) ก่อนที่หน้าตั้งค่าจะเรียก setViewHz()
     // [แก้] เดิม 0 (ซิงค์เฟรมจอผ่าน Choreographer) -> เปลี่ยนเป็นความถี่คงที่ (ตอนนี้ตั้ง 240)
@@ -1070,7 +1068,7 @@ public class MouseController {
         float sumDx = dx;
         float sumDy = dy;
 
-        eventListener.onMouseMoved(sumDx, sumDy); // [URUME] ส่งเฉพาะตอนล็อคเมาส์
+        eventListener.onMouseMoved(sumDx, sumDy); // [URUME]
         float gain = 2.0f; // หันในเกมคงที่ ไม่ขึ้นกับแถบความเร็วเมาส์
 
         boolean tokenGone = mouseMoveToken == 0;
@@ -1115,7 +1113,7 @@ public class MouseController {
         armIdleRecenter();
         preventViewFreeze();
         float mvX = fdx * gain * (viewSensX / VIEW_SPEED_SCALE_X) * CONST_PANDA_BASE * CONST_X_TRIM;
-        float mvY = fdy * gain * ((fdy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE * CONST_Y_TRIM;
+        float mvY = fdy * gain * ((fdy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE * CONST_X_TRIM;
         mvX *= pandaDistFactor(viewX - anchorX);
 
         final double xLim = maxScreenWidth * CONST_X_LIMIT_SCREENS;
@@ -1231,7 +1229,7 @@ public class MouseController {
                     sumDy += e.getHistoricalY(h);
                 }
 
-                if (isMouseMode) eventListener.onMouseMoved(sumDx, sumDy); // [URUME] ส่งเฉพาะตอนล็อคเมาส์
+                eventListener.onMouseMoved(sumDx, sumDy); // [URUME]
                 float speed = (float) Math.hypot(sumDx, sumDy);
                 // โหมดมุมมอง: ความเร็วคงที่ไม่มีความเร่ง / โหมดเคอร์เซอร์ปกติ: มีความเร่งเหมือนเดิม
                 float gain = isMouseMode
@@ -1297,7 +1295,7 @@ public class MouseController {
                     preventViewFreeze();
                     // สูตรแบบ Panda: ขยับเมาส์ x ความไว x 2^(-5 x 0.25)
                     float mvX = dx * gain * (viewSensX / VIEW_SPEED_SCALE_X) * CONST_PANDA_BASE * CONST_X_TRIM;
-                    float mvY = dy * gain * ((dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE * CONST_Y_TRIM;
+                    float mvY = dy * gain * ((dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE * CONST_X_TRIM;
                     // ชดเชยตามระยะจากจุดวางนิ้ว
                     mvX *= pandaDistFactor(viewX - anchorX);
                     // แกน Y ไม่หน่วงตามระยะ: เร็วเท่ากันตลอด (ชดเชยระยะเหลือแค่แกน X)
