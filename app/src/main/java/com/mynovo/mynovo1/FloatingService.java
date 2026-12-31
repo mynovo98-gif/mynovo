@@ -207,9 +207,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     // [ENTRY DELAY] wait a moment after entering the game before grabbing keyboard/mouse input,
     // otherwise the game loses focus while starting and the screen stays black
-    private static final long ENTRY_DELAY_MS = 250;
+    private static final long ENTRY_DELAY_MS = 600;
     private long kbGrabNotBefore = 0;
-    private static final long BUILD_DELAY_MS = 150; // [FAST OPEN] overlay build delay
+    private static final long BUILD_DELAY_MS = 500; // [FAST OPEN] overlay build delay
 
     private volatile boolean isTargetInForeground = true;
 
