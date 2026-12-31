@@ -423,12 +423,15 @@ public class FloatingService extends Service implements MouseController.MouseEve
         new Thread(this::enableGestureNavBlocking).start();
     }
 
-    // ===== FPS selection (lock screen refresh rate) 60/90/120 =====
+    // ===== FPS selection (lock screen refresh rate) 60/90/120/144/Unlimited =====
     private volatile int fpsTargetHz = 0; // 0 = not locked
     private boolean rateSwitched = false;
     private String prevPeakRate = null, prevMinRate = null;
-    private final Button[] btnRateOpt = new Button[3];
-    private static final int[] RATE_STEPS = {60, 90, 120};
+    private final Button[] btnRateOpt = new Button[5];
+    // [UNLIMITED] ค่าสูงเกินจริงที่จอไหนก็รองรับไม่ถึง: ระบบจะเลือก refresh rate สูงสุดที่จอรองรับจริงให้เอง
+    // (เทคนิคเดียวกับแอป force-refresh-rate ทั่วไป) ตั้งทั้ง peak/min เป็นค่านี้ = ล็อคเครื่องไว้ที่ค่าสูงสุดที่ทำได้จริง
+    private static final int UNLIMITED_HZ = 1000;
+    private static final int[] RATE_STEPS = {60, 90, 120, 144, UNLIMITED_HZ};
 
     private void applyRefreshRate(final int hz) {
         new Thread(() -> {
@@ -452,7 +455,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private void refreshRateButtons() {
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < RATE_STEPS.length; i++) {
             if (btnRateOpt[i] != null) styleModeButton(btnRateOpt[i], fpsTargetHz == RATE_STEPS[i]);
         }
     }
@@ -8621,14 +8624,15 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 btnFake.setText(fakeFpsText());
             });
 
-            // Choose FPS (lock screen refresh rate) 60 / 90 / 120
+            // Choose FPS (lock screen refresh rate) 60 / 90 / 120 / 144 / Unlimited
             layout.addView(createCompactLabel(Lang.tr("Choose FPS (lock screen refresh rate)")));
             LinearLayout rateRow = new LinearLayout(ui());
             rateRow.setOrientation(LinearLayout.HORIZONTAL);
             rateRow.setGravity(Gravity.CENTER);
-            for (int i = 0; i < 3; i++) {
+            for (int i = 0; i < RATE_STEPS.length; i++) {
                 final int hz = RATE_STEPS[i];
-                btnRateOpt[i] = createSubMenuOption(hz + "", "#2E3447", v -> onRateButtonClick(hz));
+                final String label = (hz == UNLIMITED_HZ) ? Lang.tr("Unlimited") : (hz + "");
+                btnRateOpt[i] = createSubMenuOption(label, "#2E3447", v -> onRateButtonClick(hz));
                 LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(0, dpToPx(38), 1f);
                 rp.setMargins(dpToPx(4), 0, dpToPx(4), 0);
                 btnRateOpt[i].setLayoutParams(rp);

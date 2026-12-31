@@ -102,15 +102,17 @@ public class RealFpsMonitor {
         }
     }
 
-    // เพดาน FPS ที่ให้แสดง (เช่น 60/90/120)
-    private volatile int maxFps = 240;
+    // [UNLIMITED] ไม่มีเพดานแล้ว โชว์ค่าที่วัดได้จริงเท่าที่เครื่องทำได้ (รวมถึง 144 และสูงกว่านั้น)
+    // เดิมถูกตัดไว้ที่ 240 (Math.min(fps, maxFps)) ซึ่งพอใช้ได้กับจอทั่วไป แต่ก็ยังเป็นเพดานที่ไม่จำเป็น
+    // เก็บ setMaxFps() ไว้เผื่อโค้ดส่วนอื่นเรียกอยู่ แต่ไม่มีเพดานบนให้ตั้งแล้ว (ตั้งได้แค่ขั้นต่ำ 1)
+    private volatile int maxFps = Integer.MAX_VALUE;
 
     public void setMaxFps(int max) {
-        maxFps = Math.max(1, Math.min(240, max));
+        maxFps = Math.max(1, max); // ไม่จำกัดเพดานบน
     }
 
     private void postFps(int fps, String source) {
-        final int shown = Math.min(fps, maxFps);
+        final int shown = Math.min(fps, maxFps); // maxFps ไม่ได้ตัดค่าจริงแล้ว เว้นแต่มีคนเรียก setMaxFps เอง
         if (running && uiHandler != null && listener != null) {
             uiHandler.post(() -> listener.onFps(shown, source));
         }
