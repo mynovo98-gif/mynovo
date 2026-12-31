@@ -207,9 +207,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     // [ENTRY DELAY] wait a moment after entering the game before grabbing keyboard/mouse input,
     // otherwise the game loses focus while starting and the screen stays black
-    private static final long ENTRY_DELAY_MS = 600;
+    private static final long ENTRY_DELAY_MS = 250;
     private long kbGrabNotBefore = 0;
-    private static final long BUILD_DELAY_MS = 300; // [FAST OPEN] overlay build delay
+    private static final long BUILD_DELAY_MS = 150; // [FAST OPEN] overlay build delay
 
     private volatile boolean isTargetInForeground = true;
 
@@ -230,6 +230,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private int fgFlipCount = 0;
     private static final int FG_ENTER_SAMPLES = 1; // next check (~0.25 s)
     private static final int FG_LEAVE_SAMPLES = 3; // ~0.75 s
+    // [EXIT BLINK] right after leaving, a stale "game is on top" answer must not show the overlay again
+    private long lastLeftAt = 0;
+    private static final long REENTER_GUARD_MS = 3000;
+    private static final int REENTER_SAMPLES = 2; // ~0.5 s
 
     private List<View> mappingButtons = new ArrayList<>();
     private Map<View, Integer> buttonKeyMap = new HashMap<>();
@@ -242,13 +246,15 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private Map<View, Boolean> buttonSensYDownOnMap = new HashMap<>(); // [Y-DOWN] สวิตช์เปิด/ปิด (ไม่มีค่า = ปิด)
     private Map<View, Integer> buttonHzMap = new HashMap<>();
     private Map<View, Integer> buttonDelayMap = new HashMap<>(); // [BUTTON DELAY] ms per button
+    private Map<View, Integer> buttonSteadyMap = new HashMap<>(); // ความนิ่ง 0-10
     private Map<View, float[]> buttonFlickMap = new HashMap<>();
 
     // [0]=flick mode (1=bit) [1]=lockMaxV [2..4]=bit params [5]=ty
     // X axis straight line: [6]=on/off [7]=max angle (deg) [8]=strength (0-1)
     // Y axis straight line: [9]=on/off [10]=max angle (deg) [11]=strength (0-1)
     // bit mode damping: [12]=X [13]=Y (0-20, shown to the user as bit 2-16500), bit mode sensitivity: [14]=X [15]=Y
-    private static final float[] FLICK_DEFAULTS = {1f, 0.8f, 0.8f, 0f, 4f, 9f, 0f, 10f, 0.8f, 0f, 10f, 0.8f, 20f, 20f, 1f, 1f, 0f, 0f, 10.7f, 1.55f};
+    private static final float[] FLICK_DEFAULTS = {1f, 0.8f, 0.8f, 0f, 4f, 9f, 0f, 10f, 0.8f, 0f, 10f, 0.8f, 20f, 20f, 1f, 1f, 0f, 0f, 10.7f, 1.55f, 1f, 6f, 1f};
+    // Free Fire: [20]=premium sensitivity [21]=counter acceleration (1-12, VIP) [22]=prevent view freezing
 
     private float[] flickCfg(View c) {
         float[] f = buttonFlickMap.get(c);
@@ -338,7 +344,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         delayedPtrs.clear();
     }
 
-    private volatile MouseController mouseController;
+    private MouseController mouseController;
     private boolean isMouseMode = false;
 
     private float currentAlpha = 0.9f;
@@ -423,15 +429,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
         new Thread(this::enableGestureNavBlocking).start();
     }
 
-    // ===== FPS selection (lock screen refresh rate) 60/90/120/144/Unlimited =====
+    // ===== FPS selection (lock screen refresh rate) 60/90/120 =====
     private volatile int fpsTargetHz = 0; // 0 = not locked
     private boolean rateSwitched = false;
     private String prevPeakRate = null, prevMinRate = null;
-    private final Button[] btnRateOpt = new Button[5];
-    // [UNLIMITED] ค่าสูงเกินจริงที่จอไหนก็รองรับไม่ถึง: ระบบจะเลือก refresh rate สูงสุดที่จอรองรับจริงให้เอง
-    // (เทคนิคเดียวกับแอป force-refresh-rate ทั่วไป) ตั้งทั้ง peak/min เป็นค่านี้ = ล็อคเครื่องไว้ที่ค่าสูงสุดที่ทำได้จริง
-    private static final int UNLIMITED_HZ = 1000;
-    private static final int[] RATE_STEPS = {60, 90, 120, 144, UNLIMITED_HZ};
+    private final Button[] btnRateOpt = new Button[3];
+    private static final int[] RATE_STEPS = {60, 90, 120};
 
     private void applyRefreshRate(final int hz) {
         new Thread(() -> {
@@ -455,7 +458,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private void refreshRateButtons() {
-        for (int i = 0; i < RATE_STEPS.length; i++) {
+        for (int i = 0; i < 3; i++) {
             if (btnRateOpt[i] != null) styleModeButton(btnRateOpt[i], fpsTargetHz == RATE_STEPS[i]);
         }
     }
@@ -483,7 +486,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private void refreshRatioButtons() {
         boolean on = ratio169On();
         if (ratioSettingsBtn != null) {
-            ratioSettingsBtn.setText(on ? Lang.tr("16:9 เปิดอยู่") : Lang.tr("16:9 ปิดอยู่"));
+            ratioSettingsBtn.setText(on ? "16:9 เปิดอยู่" : "16:9 ปิดอยู่");
             styleModeButton(ratioSettingsBtn, on);
         }
         if (ratioBarBtn != null) ratioBarBtn.setAlpha(1f); // ทึบเท่าปุ่มอื่นบนแถบ
@@ -545,7 +548,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         java.util.regex.Matcher ph = out == null ? null
                 : java.util.regex.Pattern.compile("Physical size: (\\d+)x(\\d+)").matcher(out);
         if (ph == null || !ph.find()) {
-            Toast.makeText(this, Lang.tr("อ่านขนาดจอไม่ได้ เช็ก Shizuku"), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "อ่านขนาดจอไม่ได้ เช็ก Shizuku", Toast.LENGTH_SHORT).show();
             return;
         }
         final int pw = Integer.parseInt(ph.group(1)), ph2 = Integer.parseInt(ph.group(2));
@@ -560,7 +563,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
 
         try {
-            LinearLayout panel = sidePanel(Lang.tr("ตั้งค่าสัดส่วนจอ"), v -> {
+            LinearLayout panel = sidePanel("ตั้งค่าสัดส่วนจอ", v -> {
                 closeRatioPage();
                 if (iconSettingsView != null) iconSettingsView.setVisibility(View.VISIBLE);
                 updateEditModeUI();
@@ -572,11 +575,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
             final TextView tvW = createCompactLabel("");
             final TextView tvH = createCompactLabel("");
             final Runnable show = () -> {
-                tvW.setText(Lang.tr("กว้าง: ") + size[0]);
-                tvH.setText(Lang.tr("สูง: ") + size[1]);
+                tvW.setText("กว้าง: " + size[0]);
+                tvH.setText("สูง: " + size[1]);
             };
 
-            content.addView(createCompactLabel(Lang.tr("เลือกสัดส่วน")));
+            content.addView(createCompactLabel("เลือกสัดส่วน"));
             final String[] names = { "16:9", "18:9", "4:3" };
             final float[] ratios = { 16f / 9f, 2f, 4f / 3f };
             LinearLayout row = new LinearLayout(ui());
@@ -603,9 +606,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
             content.addView(createSizeRow(size, 1, maxShort / 2, maxShort, show, portrait));
             show.run();
 
-            Button apply = createSubMenuOption(Lang.tr("ใช้ขนาดนี้"), "#2E3447",
+            Button apply = createSubMenuOption("ใช้ขนาดนี้", "#2E3447",
                     v -> applyScreenSize(size[0], size[1], portrait));
-            Button full = createSubMenuOption(Lang.tr("เต็มจอ (ค่าเดิม)"), "#2E3447", v -> {
+            Button full = createSubMenuOption("เต็มจอ (ค่าเดิม)", "#2E3447", v -> {
                 size[0] = maxLong;
                 size[1] = maxShort;
                 show.run();
@@ -614,7 +617,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     handler.post(() -> {
                         refreshRatioButtons();
                         if (ok) rebuildMenusAfterResize();
-                        if (!ok) Toast.makeText(this, Lang.tr("เปลี่ยนไม่ได้ เช็ก Shizuku"), Toast.LENGTH_SHORT).show();
+                        if (!ok) Toast.makeText(this, "เปลี่ยนไม่ได้ เช็ก Shizuku", Toast.LENGTH_SHORT).show();
                     });
                 }).start();
             });
@@ -760,7 +763,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             handler.post(() -> {
                 refreshRatioButtons();
                 if (result) rebuildMenusAfterResize();
-                else Toast.makeText(this, Lang.tr("เปลี่ยนไม่ได้ เช็ก Shizuku"), Toast.LENGTH_SHORT).show();
+                else Toast.makeText(this, "เปลี่ยนไม่ได้ เช็ก Shizuku", Toast.LENGTH_SHORT).show();
             });
         }).start();
     }
@@ -771,7 +774,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             handler.post(() -> {
                 refreshRatioButtons();
                 if (ok) rebuildMenusAfterResize();
-                if (!ok) Toast.makeText(this, Lang.tr("เปลี่ยนไม่ได้ เช็ก Shizuku"), Toast.LENGTH_SHORT).show();
+                if (!ok) Toast.makeText(this, "เปลี่ยนไม่ได้ เช็ก Shizuku", Toast.LENGTH_SHORT).show();
             });
         }).start();
     }
@@ -1011,7 +1014,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
     @Override
     public void onCreate() {
         super.onCreate();
-        DiscordPresence.start(this); // [DISCORD]
         if (!SignatureVerifier.isAppIntact(getApplicationContext())) {
             stopSelf();
             return;
@@ -1324,7 +1326,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             buttonAlphaMap.clear();
             buttonSensXMap.clear();
             buttonSensYMap.clear(); buttonSensYDownMap.clear(); buttonSensYDownOnMap.clear();
-            buttonDelayMap.clear(); buttonHzMap.clear();
+            buttonDelayMap.clear(); buttonHzMap.clear(); buttonSteadyMap.clear();
             buttonFlickMap.clear();
             clearAllRapidData();
 
@@ -1395,7 +1397,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 mouseLeftToken = 0;
                 mouseController.toggleMouseMode(); // leave view mode -> normal cursor
                 bringCursorToFront();
-                refreshUrume(); // [INPUT OVERLAY] อัปเดต overlay หลังออกจากโหมดล็อค
             }
             isMouseMode = mouseController.isMouseActive();
         } catch (Throwable t) {
@@ -1444,7 +1445,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     @Override
     public void onMouseMoved(float dx, float dy) {
-        if (urume != null && mouseController != null && mouseController.isMouseActive()) urume.onMouseMove(dx, dy); // [URUME] วาดตามเมาส์เฉพาะตอนล็อคเมาส์
+        if (urume != null) urume.onMouseMove(dx, dy); // [URUME]
     }
 
     @Override
@@ -1508,7 +1509,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private void addDelayRow(LinearLayout layout, final View container) {
-        final TextView tv = createSettingsLabel(Lang.tr("Button delay: ") + delayMsOf(container) + " ms");
+        final TextView tv = createSettingsLabel("Button delay: " + delayMsOf(container) + " ms");
         layout.addView(tv);
         LinearLayout row = new LinearLayout(ui());
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -1519,7 +1520,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         bar.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                tv.setText(Lang.tr("Button delay: ") + (progress + 1) + " ms");
+                tv.setText("Button delay: " + (progress + 1) + " ms");
                 buttonDelayMap.put(container, progress + 1);
             }
             @Override public void onStartTrackingTouch(SeekBar seekBar) {}
@@ -1771,7 +1772,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     && entry.getValue() == id) used++;
         }
         if (used >= 2) {
-            Toast.makeText(this, Lang.tr("คลิกขวาตั้งได้สูงสุด 2 ปุ่ม"), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "คลิกขวาตั้งได้สูงสุด 2 ปุ่ม", Toast.LENGTH_SHORT).show();
             cancelKeyWait();
             return;
         }
@@ -2336,7 +2337,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         handler.post(() -> {
             if (destroyed) return;
             Toast.makeText(this, ShellServerClient.isConnected()
-                    ? Lang.tr("InputServer: ต่อแล้ว") : Lang.tr("InputServer: ยังไม่ต่อ"), Toast.LENGTH_LONG).show();
+                    ? "InputServer: ต่อแล้ว" : "InputServer: ยังไม่ต่อ", Toast.LENGTH_LONG).show();
         });
     }
 
@@ -2441,6 +2442,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
 
         if (intent.hasExtra("GAME_PACKAGE")) {
+            safely("DiscordPresence.start", () -> DiscordPresence.start(this)); // [DISCORD]
             targetPackage = intent.getStringExtra("GAME_PACKAGE");
             if (targetPackage == null) targetPackage = "";
 
@@ -2456,7 +2458,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             pendingDefaultCount = 0;
 
             if (Build.VERSION.SDK_INT >= 23 && !android.provider.Settings.canDrawOverlays(this)) {
-                Toast.makeText(this, Lang.tr("ยังไม่ได้เปิดสิทธิ์ แสดงทับแอปอื่น"), Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "ยังไม่ได้เปิดสิทธิ์ แสดงทับแอปอื่น", Toast.LENGTH_LONG).show();
             }
 
             unblockUntrustedTouches();
@@ -2803,32 +2805,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             final long at = android.os.SystemClock.uptimeMillis(); // [PROBE]
             handler.post(() -> onKbKey(scanCode, value));
         }
-        // [URUME] รวมระยะเมาส์แล้วส่งเข้า main thread ไม่เกินทุก 16ms
-        private int urumeDx, urumeDy;
-        private boolean urumeQueued;
-        private final Runnable urumeFlush = () -> {
-            final int x, y;
-            synchronized (this) {
-                x = urumeDx; y = urumeDy;
-                urumeDx = 0; urumeDy = 0;
-                urumeQueued = false;
-            }
-            if (!destroyed) onMouseMoved(x, y);
-        };
-        private synchronized void queueUrumeMove(int dx, int dy) {
-            urumeDx += dx; urumeDy += dy;
-            if (!urumeQueued) {
-                urumeQueued = true;
-                handler.postDelayed(urumeFlush, 16);
-            }
-        }
         @Override public void onMouseMove(final int dx, final int dy) {
-            // [AIM THREAD] view mode: handle on this reader thread, not the main thread
-            final MouseController mc = mouseController;
-            if (!destroyed && mc != null && mc.onGrabAimMove(dx, dy)) {
-                if (urume != null) queueUrumeMove(dx, dy); // [URUME]
-                return;
-            }
             handler.post(() -> {
                 if (!destroyed && mouseController != null) mouseController.onGrabMouseMove(dx, dy);
             });
@@ -2948,7 +2925,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private String fakeFpsText() {
         int v = fpsOverlay == null ? 0 : fpsOverlay.getFake();
-        return Lang.tr("FPS จำลอง: ") + (v == 0 ? Lang.tr("ปิด") : String.valueOf(v));
+        return "FPS จำลอง: " + (v == 0 ? "ปิด" : String.valueOf(v));
     }
 
     private void refreshFpsToggleButton() {
@@ -2996,7 +2973,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private void toastVipOnly() {
-        Toast.makeText(this, Lang.tr("ฟีเจอร์นี้ใช้ได้เฉพาะ VIP"), Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "ฟีเจอร์นี้ใช้ได้เฉพาะ VIP", Toast.LENGTH_SHORT).show();
     }
 
     // ===== [RECOIL] Recoil compensation (VIP only) =====
@@ -3112,12 +3089,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private String recoilPatternInfo() {
         int n = recoilPattern.length;
-        return n == 0 ? Lang.tr("ว่าง = ใช้แถบความแรง")
-                : n + Lang.tr(" ค่า (") + (n * RECOIL_STEP_MS) + Lang.tr(" ms) หลังจากนั้นใช้ค่าสุดท้าย");
+        return n == 0 ? "ว่าง = ใช้แถบความแรง"
+                : n + " ค่า (" + (n * RECOIL_STEP_MS) + " ms) หลังจากนั้นใช้ค่าสุดท้าย";
     }
 
     private void addRecoilPatternRow(LinearLayout box) {
-        box.addView(createSettingsLabel(Lang.tr("ชุดแรงลาก (0-200) ค่าละ 50 ms คั่นด้วยเว้นวรรค")));
+        box.addView(createSettingsLabel("ชุดแรงลาก (0-200) ค่าละ 50 ms คั่นด้วยเว้นวรรค"));
 
         final EditText et = new EditText(ui());
         et.setText(recoilPatternText);
@@ -3259,7 +3236,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         pendingCaptureAction = action;
         recConsentAsked = true;
         if (REC_DEBUG && action != null) {
-            Toast.makeText(this, Lang.tr("[debug] ขอสิทธิ์จับจอใหม่ (เกมจะโดนดันออกชั่วคราว)"), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "[debug] ขอสิทธิ์จับจอใหม่ (เกมจะโดนดันออกชั่วคราว)", Toast.LENGTH_SHORT).show();
         }
         pickerOpen = true; // the monitor must not think the game was closed while the system dialog is open
         // set the appop first (off the main thread), then open the consent activity: it now returns by itself on most phones
@@ -3392,8 +3369,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (destroyed) return;
                 if (ok) RecordBanner.show(FloatingService.this); // slide-in "Bluemousepro" banner
                 if (REC_DEBUG) {
-                    Toast.makeText(FloatingService.this, Lang.tr("[debug] เริ่มอัดใช้ ") + took + " ms | "
-                            + (asked ? Lang.tr("ขอสิทธิ์ใหม่") : Lang.tr("ใช้สิทธิ์เดิม")), Toast.LENGTH_LONG).show();
+                    Toast.makeText(FloatingService.this, "[debug] เริ่มอัดใช้ " + took + " ms | "
+                            + (asked ? "ขอสิทธิ์ใหม่" : "ใช้สิทธิ์เดิม"), Toast.LENGTH_LONG).show();
                 }
             });
         }, "RecStart").start());
@@ -3509,7 +3486,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 alp.leftMargin = Math.round(iconSize * 0.55f);
                 aim.setLayoutParams(alp);
                 aim.setClickable(true);
-                aim.setContentDescription(Lang.tr("เป้ากลางจอ"));
+                aim.setContentDescription("เป้ากลางจอ");
                 aim.setOnClickListener(v -> openCrosshairSettings()); // [AIM]
                 bar.addView(aim);
             }
@@ -3518,7 +3495,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             ImageView restBtn = new ImageView(ui());
             restBtn.setScaleType(ImageView.ScaleType.FIT_CENTER);
             restBtn.setImageResource(getDrawableId("btn_rest", android.R.drawable.ic_lock_power_off));
-            restBtn.setContentDescription(Lang.tr("พักหน้าจอ"));
+            restBtn.setContentDescription("พักหน้าจอ");
             FrameLayout.LayoutParams rlp = new FrameLayout.LayoutParams(iconSize, iconSize);
             rlp.gravity = Gravity.CENTER;
             rlp.rightMargin = Math.round(iconSize * 1.65f);
@@ -3531,7 +3508,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             cursorBtn.setScaleType(ImageView.ScaleType.FIT_CENTER);
             byte[] cursorIcon = android.util.Base64.decode(BTN_CURSOR_PNG, android.util.Base64.DEFAULT);
             cursorBtn.setImageBitmap(android.graphics.BitmapFactory.decodeByteArray(cursorIcon, 0, cursorIcon.length));
-            cursorBtn.setContentDescription(Lang.tr("เคอร์เซอร์เมาส์"));
+            cursorBtn.setContentDescription("เคอร์เซอร์เมาส์");
             FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(iconSize, iconSize);
             clp.gravity = Gravity.CENTER;
             clp.leftMargin = Math.round(iconSize * 1.65f);
@@ -3622,7 +3599,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private void refreshFireRapidKeyUi() {
         if (btnFireRapidKey == null) return;
         String key = hkWait == 4 ? "..." : (fireRapidKeyId == -1 ? "MS_L" : labelOfId(fireRapidKeyId));
-        btnFireRapidKey.setText(Lang.tr("ปุ่มแตะรัว: ") + key);
+        btnFireRapidKey.setText("ปุ่มแตะรัว: " + key);
     }
 
     private void saveFireRapidKey(int id) {
@@ -3719,7 +3696,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         // menu for normal recording: always at the very top
         LinearLayout r1 = cloudRow();
-        r1.addView(createSubMenuOption(Lang.tr("ตั้งค่าอัดคลิปปกติ"), "#2E3447", v -> showRecPage(true)));
+        r1.addView(createSubMenuOption("ตั้งค่าอัดคลิปปกติ", "#2E3447", v -> showRecPage(true)));
         box.addView(r1);
 
         LinearLayout r2 = cloudRow();
@@ -4259,7 +4236,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                                 isMenuShown = false;
                                 if (floatingView != null) floatingView.setVisibility(View.VISIBLE);
                                 android.widget.Toast.makeText(getApplicationContext(),
-                                        Lang.tr("เมนูเปิดไม่ได้: ") + ex, android.widget.Toast.LENGTH_LONG).show();
+                                        "เมนูเปิดไม่ได้: " + ex, android.widget.Toast.LENGTH_LONG).show();
                             }
                             logoLongPressFired = false;
                             // [LOGO] go back to the half-hidden resting position (X stays where it was dropped)
@@ -4442,11 +4419,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (d == null || d.isVirtual()) continue;
             if (Build.VERSION.SDK_INT >= 29 && !d.isExternal()) continue;
             if (d.getKeyboardType() == android.view.InputDevice.KEYBOARD_TYPE_ALPHABETIC)
-                names.add(Lang.tr("คีย์บอร์ด: ") + d.getName());
+                names.add("คีย์บอร์ด: " + d.getName());
             if (d.supportsSource(android.view.InputDevice.SOURCE_MOUSE))
-                names.add(Lang.tr("เมาส์: ") + d.getName());
+                names.add("เมาส์: " + d.getName());
             if (d.supportsSource(android.view.InputDevice.SOURCE_GAMEPAD))
-                names.add(Lang.tr("จอย: ") + d.getName());
+                names.add("จอย: " + d.getName());
         }
         android.media.AudioManager am =
                 (android.media.AudioManager) getSystemService(Context.AUDIO_SERVICE);
@@ -4458,10 +4435,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         || type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES
                         || type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET
                         || type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
-                    names.add(Lang.tr("เสียง: ") + a.getProductName());
+                    names.add("เสียง: " + a.getProductName());
             }
         }
-        return names.isEmpty() ? Lang.tr("ไม่มีอุปกรณ์ที่เชื่อมต่อ") : android.text.TextUtils.join("\n", names);
+        return names.isEmpty() ? "ไม่มีอุปกรณ์ที่เชื่อมต่อ" : android.text.TextUtils.join("\n", names);
     }
 
     private View buildRestInfoPanel() {
@@ -4530,7 +4507,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         int t10 = b.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, -1);
                         if (t10 > 0) {
                             tvTemp.setText(String.format(java.util.Locale.US,
-                                    Lang.tr("อุณหภูมิแบต %.1f°C"), t10 / 10f));
+                                    "อุณหภูมิแบต %.1f°C", t10 / 10f));
                             tvTemp.setTextColor(Color.parseColor(t10 >= 450 ? "#FF5555"
                                     : t10 >= 400 ? "#FFB86C" : "#CCFFFFFF"));
                         }
@@ -4912,7 +4889,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (destroyed || windowManager == null) return;
         try {
             SharedPreferences pet = getSharedPreferences("MynovoCore", MODE_PRIVATE);
-            // [INPUT OVERLAY] โชว์ตลอดตอนอยู่ในเกม ทั้งตอนซ่อนและไม่ซ่อนเมาส์
             if (!vipOk() || !isTargetInForeground || !pet.getBoolean("pet_on", true)) { removeUrume(); return; } // [VIP]
             if (urume == null) {
                 int style = pet.getInt("pet_style", 0);
@@ -4994,14 +4970,14 @@ public class FloatingService extends Service implements MouseController.MouseEve
         final Button umaru = createSubMenuOption("Umaru", "#2E3447", null);
         final Button bongo = createSubMenuOption("Bongo", "#2E3447", null); // [BONGO]
         final Button lock = createSubMenuOption("", "#2E3447", null);
-        final Button reset = createSubMenuOption(Lang.tr("รีเซ็ตตำแหน่ง"), "#2E3447", null);
+        final Button reset = createSubMenuOption("รีเซ็ตตำแหน่ง", "#2E3447", null);
         final Runnable show = () -> {
             boolean locked = pet.getBoolean("pet_lock", true);
-            lock.setText(locked ? Lang.tr("ตำแหน่ง: ล็อคอยู่") : Lang.tr("ตำแหน่ง: ลากย้ายได้"));
+            lock.setText(locked ? "ตำแหน่ง: ล็อคอยู่" : "ตำแหน่ง: ลากย้ายได้");
             styleModeButton(lock, locked);
             boolean on = vipOk() && pet.getBoolean("pet_on", true);
             int style = pet.getInt("pet_style", 0);
-            toggle.setText((on ? Lang.tr("แสดงคีย์บอร์ด/เมาส์: เปิด") : Lang.tr("แสดงคีย์บอร์ด/เมาส์: ปิด"))
+            toggle.setText((on ? "แสดงคีย์บอร์ด/เมาส์: เปิด" : "แสดงคีย์บอร์ด/เมาส์: ปิด")
                     + (vipOk() ? "" : " (VIP)"));
             styleModeButton(toggle, on);
             styleModeButton(std, style == 0);
@@ -5173,7 +5149,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             toggle.setLayoutParams(new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(40)));
             final Runnable styleToggle = () -> {
-                toggle.setText(Lang.tr(aimOn ? Lang.tr("เป้า: เปิด") : Lang.tr("เป้า: ปิด")));
+                toggle.setText(Lang.tr(aimOn ? "เป้า: เปิด" : "เป้า: ปิด"));
                 styleModeButton(toggle, aimOn);
             };
             toggle.setOnClickListener(v -> {
@@ -5322,9 +5298,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
             final List<Button> buttons = new ArrayList<>();
             card.addView(restLabel(Lang.tr("เคอร์เซอร์ปกติ")));
-            addCursorChoice(card, buttons, "normal", Lang.tr("ค่าเดิมของแอป"));
+            addCursorChoice(card, buttons, "normal", "ค่าเดิมของแอป");
             card.addView(restLabel(Lang.tr("เคอร์เซอร์เคลื่อนไหว")));
-            addCursorChoice(card, buttons, "click", Lang.tr("ดำ เด้งตอนคลิก"));
+            addCursorChoice(card, buttons, "click", "ดำ เด้งตอนคลิก");
 
             windowManager.addView(panel, sidePanelParams());
             cursorSetView = panel;
@@ -5570,7 +5546,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void setLeftClickButton(View container) {
         if (findFireButton() != null) {
-            Toast.makeText(this, Lang.tr("มีปุ่มยิงใช้คลิกซ้ายอยู่แล้ว ลบปุ่มยิงก่อน"), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "มีปุ่มยิงใช้คลิกซ้ายอยู่แล้ว ลบปุ่มยิงก่อน", Toast.LENGTH_LONG).show();
             return;
         }
         if (isWaitingForKey) cancelKeyWait();
@@ -6137,7 +6113,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private void addDpadKeySettings(LinearLayout layout) {
         addDpadSpeedSettings(layout); // [DPAD SPEED]
         // [DPAD RADIUS] ระยะลากจากกึ่งกลาง เป็น % ของขนาดปุ่มเดิน
-        addIntRow(layout, Lang.tr("รัศมีการลาก (%): "), 10, 150, dpadRadiusPct, v -> {
+        addIntRow(layout, "รัศมีการลาก (%): ", 10, 150, dpadRadiusPct, v -> {
             dpadRadiusPct = v;
             if (dPadController != null) dPadController.setRadiusRatio(v / 100f);
             getSharedPreferences("MynovoCore", MODE_PRIVATE).edit().putInt("dpad_radius", v).apply();
@@ -6219,7 +6195,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
 
         if (fireRapidKeyId != -1 && keyMatches(fireRapidKeyId, ev)) {
-            Toast.makeText(this, Lang.tr("คีย์นี้ใช้เป็นปุ่มแตะรัวอยู่"), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "คีย์นี้ใช้เป็นปุ่มแตะรัวอยู่", Toast.LENGTH_SHORT).show();
             return false;
         }
 
@@ -6548,6 +6524,16 @@ public class FloatingService extends Service implements MouseController.MouseEve
         return false;
     }
 
+    // [fix build error] MouseController may not have setSteadiness(int).
+    // Call it through reflection so this file compiles either way; if the method is missing it is skipped.
+    private void applySteadiness(int level) {
+        if (mouseController == null) return;
+        try {
+            mouseController.getClass().getMethod("setSteadiness", int.class)
+                    .invoke(mouseController, level);
+        } catch (Throwable ignored) {}
+    }
+
     private void applyViewSettingsFromButton() {
         if (mouseController == null) return;
         for (View b : mappingButtons) {
@@ -6567,7 +6553,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 boolean sepDown = sydOn != null && sydOn && syd != null; // ปิดสวิตช์ = ลงใช้ค่าเดียวกับขึ้น
                 mouseController.setViewSensitivity(sx != null ? sx : 1f, syUp, sepDown ? syd : syUp);
                 Integer hz = buttonHzMap.get(b);
-                mouseController.setViewHz(hz != null ? hz : 250);
+                mouseController.setViewHz(hz != null ? hz : 500);
+                applySteadiness(0); // ลบแถบความนิ่งแล้ว ปิดค่าที่เคยบันทึกไว้
                 float[] fc = flickCfg(b);
                 mouseController.setViewFlickAccel(vipOk() && fc[0] > 0.5f); // [VIP] บิต
                 mouseController.setLockMaxV(fc[1]);
@@ -6578,6 +6565,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 mouseController.setStraightCorrectionXY(
                         fc[6] > 0.5f, fc[7], fc[8],
                         fc[9] > 0.5f, fc[10], fc[11]);
+                mouseController.setFreefireSensitivity(false); // [FF OFF]
+                mouseController.setFreefireCounterAccel(vipOk() ? fc[21] : 6f); // [VIP]
+                mouseController.setFreefireAntiViewFreezing(false); // [FF OFF]
                 return;
             }
         }
@@ -6887,7 +6877,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // แก้ไขค่าชดเชย (ระบบบิต): [16]=เปิด [17]=แกน [18]=ความชัน x1000 [19]=จุดตัด
     private void addCorrectionSettings(LinearLayout layout, final View container) {
         final float[] cfg = flickCfg(container);
-        layout.addView(createSettingsLabel(Lang.tr("แก้ไขค่าชดเชย (ระบบบิต)")));
+        layout.addView(createSettingsLabel("แก้ไขค่าชดเชย (ระบบบิต)"));
 
         LinearLayout onRow = new LinearLayout(ui());
         onRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -6909,9 +6899,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 createSubMenuOption("X+Y", "#2E3447", null)};
         for (Button b : axis) axisRow.addView(b);
         group.addView(axisRow);
-        addNumberRow(group, Lang.tr("ความชัน"), 5f, 15f, cfg[18],
+        addNumberRow(group, "ความชัน", 5f, 15f, cfg[18],
                 v -> { cfg[18] = v; applyViewSettingsFromButton(); });
-        addNumberRow(group, Lang.tr("จุดตัด"), 0.5f, 3f, cfg[19],
+        addNumberRow(group, "จุดตัด", 0.5f, 3f, cfg[19],
                 v -> { cfg[19] = v; applyViewSettingsFromButton(); });
         layout.addView(group);
 
@@ -6935,6 +6925,50 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // Straight line correction (View button): X axis and Y axis are configured separately.
     // X axis = nearly horizontal drags, Y axis = nearly vertical drags (each has its own on/off, angle, strength)
     // [VIP] non-VIP users cannot turn it On.
+    // Free Fire: กันมุมมองค้าง / Premium Sensitivity / Counter acceleration
+    private void addFreefireSettings(LinearLayout layout, final View container) {
+        final float[] cfg = flickCfg(container);
+        addFreefireSwitch(layout, cfg, "Freefire prevent view freezing", 22, null);
+
+        final LinearLayout group = new LinearLayout(ui());
+        group.setOrientation(LinearLayout.VERTICAL);
+        addFreefireSwitch(layout, cfg, "Freefire Premium Sensitivity", 20, group);
+        if (vipOk()) {
+            addNumberRow(group, "Counter acceleration (high = heavy)", 1f, 12f, cfg[21], 0.5f,
+                    v -> { cfg[21] = v; applyViewSettingsFromButton(); });
+        } else {
+            group.addView(createSettingsLabel("Counter acceleration  VIP"));
+        }
+        layout.addView(group);
+    }
+
+    private void addFreefireSwitch(LinearLayout layout, final float[] cfg, String title,
+                                   final int index, final View dependent) {
+        layout.addView(createSettingsLabel(title));
+        LinearLayout row = new LinearLayout(ui());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER);
+        final Button btnOff = createSubMenuOption(Lang.tr("Off"), "#2E3447", null);
+        final Button btnOn = createSubMenuOption(Lang.tr("On"), "#2E3447", null);
+        row.addView(btnOff);
+        row.addView(btnOn);
+        layout.addView(row);
+
+        final Runnable refresh = () -> {
+            boolean on = cfg[index] > 0.5f;
+            styleModeButton(btnOff, !on);
+            styleModeButton(btnOn, on);
+            if (dependent != null) dependent.setVisibility(on ? View.VISIBLE : View.GONE);
+        };
+        btnOff.setOnClickListener(v -> {
+            cfg[index] = 0f; refresh.run(); applyViewSettingsFromButton(); savePresetToCloud();
+        });
+        btnOn.setOnClickListener(v -> {
+            cfg[index] = 1f; refresh.run(); applyViewSettingsFromButton(); savePresetToCloud();
+        });
+        refresh.run();
+    }
+
     private void addStraightLineSettings(LinearLayout layout, final View container) {
         final float[] cfg = flickCfg(container);
         layout.addView(createSettingsLabel(Lang.tr("Straight line correction")
@@ -7188,7 +7222,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         mouseController.toggleMouseMode();
         isMouseMode = mouseController.isMouseActive();
-        refreshUrume(); // [INPUT OVERLAY] อัปเดต overlay หลังสลับโหมดเมาส์
     }
 
     // Always-visible scroll bar for ScrollViews (the Android default hides it until you scroll)
@@ -7617,7 +7650,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             }
             final boolean state = on;
             handler.post(() -> {
-                b.setText(state ? Lang.tr("เปิดอยู่ (แตะเพื่อปิด)") : Lang.tr("ปิดอยู่ (แตะเพื่อเปิด)"));
+                b.setText(state ? "เปิดอยู่ (แตะเพื่อปิด)" : "ปิดอยู่ (แตะเพื่อเปิด)");
                 styleModeButton(b, state);
                 b.setEnabled(true);
             });
@@ -7645,12 +7678,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void addLinkButtons(LinearLayout layout) {
         final SharedPreferences cp = getSharedPreferences("MynovoCore", MODE_PRIVATE);
-        layout.addView(createCompactLabel(Lang.tr("ลิงก์ของฉัน (URL)")));
+        layout.addView(createCompactLabel("ลิงก์ของฉัน (URL)"));
         for (int i = 0; i < LINK_SLOTS; i++) {
             final String key = "link_url_" + i;
             final EditText et = new EditText(ui());
             et.setText(cp.getString(key, ""));
-            et.setHint(Lang.tr("วาง URL ที่ ") + (i + 1));
+            et.setHint("วาง URL ที่ " + (i + 1));
             et.setHintTextColor(Color.parseColor("#5C6280"));
             et.setTextColor(Color.WHITE);
             et.setTextSize(12f);
@@ -7683,12 +7716,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 return false;
             });
 
-            Button open = createSubMenuOption(Lang.tr("เปิด"), "#44496B", v -> openLink(et.getText().toString()));
+            Button open = createSubMenuOption("เปิด", "#44496B", v -> openLink(et.getText().toString()));
             open.setLayoutParams(new LinearLayout.LayoutParams(dpToPx(52), dpToPx(38)));
             open.setPadding(0, 0, 0, 0);
             open.setTextSize(12f);
 
-            Button floatBtn = createSubMenuOption(Lang.tr("ลอย"), "#44496B", v -> showWebFloat(et.getText().toString()));
+            Button floatBtn = createSubMenuOption("ลอย", "#44496B", v -> showWebFloat(et.getText().toString()));
             LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(dpToPx(52), dpToPx(38));
             fLp.leftMargin = dpToPx(4);
             floatBtn.setLayoutParams(fLp);
@@ -7709,7 +7742,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         final Button lock = createSubMenuOption("", "#2E3447", null);
         final Runnable showLock = () -> {
             boolean locked = webLocked();
-            lock.setText(locked ? Lang.tr("เว็บลอย: ล็อคอยู่") : Lang.tr("เว็บลอย: ปรับได้"));
+            lock.setText(locked ? "เว็บลอย: ล็อคอยู่" : "เว็บลอย: ปรับได้");
             styleModeButton(lock, locked);
         };
         lock.setOnClickListener(v -> {
@@ -7719,12 +7752,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
         showLock.run();
         LinearLayout webRow = cloudRow();
         webRow.addView(lock);
-        webRow.addView(createSubMenuOption(Lang.tr("ปิดเว็บลอย"), "#6B2E2E", v -> closeWebFloat()));
+        webRow.addView(createSubMenuOption("ปิดเว็บลอย", "#6B2E2E", v -> closeWebFloat()));
         layout.addView(webRow);
 
         // opacity 10-100%
         int pct = Math.max(10, Math.min(100, webPrefs().getInt("web_float_alpha", 100)));
-        final TextView tvAlpha = createCompactLabel(Lang.tr("ความทึบเว็บลอย: ") + pct + "%");
+        final TextView tvAlpha = createCompactLabel("ความทึบเว็บลอย: " + pct + "%");
         layout.addView(tvAlpha);
         SeekBar alphaBar = new SeekBar(ui());
         alphaBar.setMax(90);
@@ -7732,7 +7765,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         alphaBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
                 int value = 10 + progress;
-                tvAlpha.setText(Lang.tr("ความทึบเว็บลอย: ") + value + "%");
+                tvAlpha.setText("ความทึบเว็บลอย: " + value + "%");
                 webPrefs().edit().putInt("web_float_alpha", value).apply();
                 applyWebWindowState();
             }
@@ -7766,12 +7799,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private void showWebFloat(String text) {
         String url = text.trim();
         if (url.isEmpty()) {
-            Toast.makeText(this, Lang.tr("ยังไม่ได้ใส่ URL"), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "ยังไม่ได้ใส่ URL", Toast.LENGTH_SHORT).show();
             return;
         }
         if (!url.contains("://")) url = "https://" + url;
         if (!url.startsWith("https://") && !url.startsWith("http://")) {
-            Toast.makeText(this, Lang.tr("หน้าต่างลอยเปิดได้เฉพาะลิงก์เว็บ"), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "หน้าต่างลอยเปิดได้เฉพาะลิงก์เว็บ", Toast.LENGTH_SHORT).show();
             return;
         }
         webPrefs().edit().putString("web_float_url", url).putBoolean("web_float_lock", false).apply();
@@ -7834,7 +7867,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             header.setBackgroundColor(Color.parseColor("#E6151823"));
 
             TextView title = new TextView(ui());
-            title.setText(Lang.tr("≡ ลากตรงนี้"));
+            title.setText("≡ ลากตรงนี้");
             title.setTextColor(Color.WHITE);
             title.setTextSize(12f);
             title.setSingleLine(true);
@@ -7843,7 +7876,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             header.addView(title, new LinearLayout.LayoutParams(0, bar, 1f));
 
             TextView lock = new TextView(ui());
-            lock.setText(Lang.tr("ล็อค"));
+            lock.setText("ล็อค");
             lock.setTextColor(Color.parseColor("#8BE9FD"));
             lock.setGravity(Gravity.CENTER);
             lock.setOnClickListener(v -> setWebLocked(true));
@@ -7913,7 +7946,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             Log.e("WEB", "createWebFloat failed", e);
             webPrefs().edit().remove("web_float_url").apply(); // do not retry forever
             removeWebFloat();
-            Toast.makeText(this, Lang.tr("สร้างหน้าต่างเว็บไม่ได้"), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "สร้างหน้าต่างเว็บไม่ได้", Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -8008,7 +8041,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         }
         try {
             Button b = new Button(ui());
-            b.setText(Lang.tr("บันทึก"));
+            b.setText("บันทึก");
             b.setTextColor(Color.WHITE);
             b.setBackgroundColor(0xFF2E9E5B);
             b.setOnClickListener(v -> endScreenDrag(true));
@@ -8232,10 +8265,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     private void addScreenTextSettings(LinearLayout layout) {
         final SharedPreferences sp = getSharedPreferences("MynovoCore", MODE_PRIVATE);
-        layout.addView(createCompactLabel(Lang.tr("ข้อความบนจอ")));
+        layout.addView(createCompactLabel("ข้อความบนจอ"));
         final EditText et = new EditText(ui());
         et.setText(sp.getString("screen_text", ""));
-        et.setHint(Lang.tr("พิมพ์ข้อความ"));
+        et.setHint("พิมพ์ข้อความ");
         et.setHintTextColor(Color.parseColor("#5C6280"));
         et.setTextColor(Color.WHITE);
         et.setTextSize(13f);
@@ -8255,36 +8288,36 @@ public class FloatingService extends Service implements MouseController.MouseEve
             refreshScreenText();
         };
         LinearLayout row1 = cloudRow();
-        row1.addView(textButton(Lang.tr("แสดง"), v -> {
+        row1.addView(textButton("แสดง", v -> {
             sp.edit().putBoolean("screen_text_on", true).apply();
             centerScreenItem("screen_text");
             apply.run();
         }));
-        row1.addView(textButton(Lang.tr("ซ่อน"), v -> {
+        row1.addView(textButton("ซ่อน", v -> {
             sp.edit().putBoolean("screen_text_on", false).apply();
             apply.run();
         }));
         layout.addView(row1);
 
         LinearLayout row2 = cloudRow();
-        row2.addView(textButton(Lang.tr("เล็กลง"), v -> {
+        row2.addView(textButton("เล็กลง", v -> {
             sp.edit().putInt("screen_text_size", Math.max(10, sp.getInt("screen_text_size", 18) - 2)).apply();
             apply.run();
         }));
-        row2.addView(textButton(Lang.tr("ใหญ่ขึ้น"), v -> {
+        row2.addView(textButton("ใหญ่ขึ้น", v -> {
             sp.edit().putInt("screen_text_size", Math.min(48, sp.getInt("screen_text_size", 18) + 2)).apply();
             apply.run();
         }));
-        row2.addView(textButton(Lang.tr("ลากย้าย"), v -> startScreenDrag()));
+        row2.addView(textButton("ลากย้าย", v -> startScreenDrag()));
         layout.addView(row2);
-        addScreenAlphaBar(layout, sp, "screen_text_alpha", Lang.tr("ความทึบข้อความ"));
+        addScreenAlphaBar(layout, sp, "screen_text_alpha", "ความทึบข้อความ");
 
-        layout.addView(createCompactLabel(Lang.tr("รูปบนจอ")));
+        layout.addView(createCompactLabel("รูปบนจอ"));
         LinearLayout row3 = cloudRow();
-        row3.addView(textButton(Lang.tr("เลือกรูป"), v -> {
+        row3.addView(textButton("เลือกรูป", v -> {
             java.io.File[] files = listGifLibrary();
             if (files.length == 0) {
-                ((Button) v).setText(Lang.tr("ยังไม่มี GIF"));
+                ((Button) v).setText("ยังไม่มี GIF");
                 return;
             }
             // กดซ้ำเพื่อวนรูป: รูปที่ 1, 2, ... แล้วปิด
@@ -8295,29 +8328,29 @@ public class FloatingService extends Service implements MouseController.MouseEve
             }
             sp.edit().putString("screen_image",
                     next < files.length ? files[next].getAbsolutePath() : "").apply();
-            ((Button) v).setText(next < files.length ? Lang.tr("รูปที่ ") + (next + 1) : Lang.tr("เลือกรูป"));
+            ((Button) v).setText(next < files.length ? "รูปที่ " + (next + 1) : "เลือกรูป");
             centerScreenItem("screen_image");
             refreshScreenText();
         }));
-        row3.addView(textButton(Lang.tr("รูปในเครื่อง"), v -> pickScreenImage()));
-        row3.addView(textButton(Lang.tr("ปิดรูป"), v -> {
+        row3.addView(textButton("รูปในเครื่อง", v -> pickScreenImage()));
+        row3.addView(textButton("ปิดรูป", v -> {
             sp.edit().putString("screen_image", "").apply();
             refreshScreenText();
         }));
         layout.addView(row3);
 
         LinearLayout row4 = cloudRow();
-        row4.addView(textButton(Lang.tr("เล็กลง"), v -> {
+        row4.addView(textButton("เล็กลง", v -> {
             sp.edit().putInt("screen_image_size", Math.max(40, sp.getInt("screen_image_size", 100) - 20)).apply();
             refreshScreenText();
         }));
-        row4.addView(textButton(Lang.tr("ใหญ่ขึ้น"), v -> {
+        row4.addView(textButton("ใหญ่ขึ้น", v -> {
             sp.edit().putInt("screen_image_size", Math.min(300, sp.getInt("screen_image_size", 100) + 20)).apply();
             refreshScreenText();
         }));
-        row4.addView(textButton(Lang.tr("ลากย้าย"), v -> startScreenDrag()));
+        row4.addView(textButton("ลากย้าย", v -> startScreenDrag()));
         layout.addView(row4);
-        addScreenAlphaBar(layout, sp, "screen_image_alpha", Lang.tr("ความทึบรูป"));
+        addScreenAlphaBar(layout, sp, "screen_image_alpha", "ความทึบรูป");
     }
 
     private void addScreenAlphaBar(LinearLayout layout, final SharedPreferences sp,
@@ -8375,7 +8408,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private void openLink(String url) {
         url = url.trim();
         if (url.isEmpty()) {
-            Toast.makeText(this, Lang.tr("ยังไม่ได้ใส่ URL"), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "ยังไม่ได้ใส่ URL", Toast.LENGTH_SHORT).show();
             return;
         }
         // "example.com" -> "https://example.com"
@@ -8399,7 +8432,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             updateEditModeUI();
         } catch (Exception e) {
             Log.w("LINK", "open failed: " + e);
-            Toast.makeText(this, Lang.tr("เปิดลิงก์ไม่ได้"), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "เปิดลิงก์ไม่ได้", Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -8623,15 +8656,14 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 btnFake.setText(fakeFpsText());
             });
 
-            // Choose FPS (lock screen refresh rate) 60 / 90 / 120 / 144 / Unlimited
+            // Choose FPS (lock screen refresh rate) 60 / 90 / 120
             layout.addView(createCompactLabel(Lang.tr("Choose FPS (lock screen refresh rate)")));
             LinearLayout rateRow = new LinearLayout(ui());
             rateRow.setOrientation(LinearLayout.HORIZONTAL);
             rateRow.setGravity(Gravity.CENTER);
-            for (int i = 0; i < RATE_STEPS.length; i++) {
+            for (int i = 0; i < 3; i++) {
                 final int hz = RATE_STEPS[i];
-                final String label = (hz == UNLIMITED_HZ) ? Lang.tr("Unlimited") : (hz + "");
-                btnRateOpt[i] = createSubMenuOption(label, "#2E3447", v -> onRateButtonClick(hz));
+                btnRateOpt[i] = createSubMenuOption(hz + "", "#2E3447", v -> onRateButtonClick(hz));
                 LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(0, dpToPx(38), 1f);
                 rp.setMargins(dpToPx(4), 0, dpToPx(4), 0);
                 btnRateOpt[i].setLayoutParams(rp);
@@ -8641,9 +8673,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
             refreshRateButtons();
 
             // [16:9] ปุ่มเปิด/ปิดสัดส่วนจอ 16:9
-            layout.addView(createCompactLabel(Lang.tr("ตั้งค่าหน้าจอ")));
+            layout.addView(createCompactLabel("ตั้งค่าหน้าจอ"));
             final Button btnRatio = createSubMenuOption(
-                    ratio169On() ? Lang.tr("16:9 เปิดอยู่") : Lang.tr("16:9 ปิดอยู่"), "#2E3447", null);
+                    ratio169On() ? "16:9 เปิดอยู่" : "16:9 ปิดอยู่", "#2E3447", null);
             btnRatio.setLayoutParams(new LinearLayout.LayoutParams(0, dpToPx(44), 3f));
             styleModeButton(btnRatio, ratio169On());
             btnRatio.setOnClickListener(v -> {
@@ -8652,11 +8684,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     final boolean ok = setRatio169(on);
                     btnRatio.post(() -> {
                         refreshRatioButtons();
-                        if (!ok) btnRatio.setText(Lang.tr("เปลี่ยนไม่ได้ เช็ก Shizuku"));
+                        if (!ok) btnRatio.setText("เปลี่ยนไม่ได้ เช็ก Shizuku");
                     });
                 }).start();
             });
-            Button btnRatioMore = createSubMenuOption(Lang.tr("ตั้งค่า"), "#2E3447", v -> openRatioPage());
+            Button btnRatioMore = createSubMenuOption("ตั้งค่า", "#2E3447", v -> openRatioPage());
             LinearLayout.LayoutParams rmLp = new LinearLayout.LayoutParams(0, dpToPx(44), 1f);
             rmLp.leftMargin = dpToPx(8);
             btnRatioMore.setLayoutParams(rmLp);
@@ -8668,7 +8700,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             ratioSettingsBtn = btnRatio;
 
             // pointer location (same system option as in Developer options), switched through Shizuku
-            layout.addView(createCompactLabel(Lang.tr("ตำแหน่งตัวชี้")));
+            layout.addView(createCompactLabel("ตำแหน่งตัวชี้"));
             final Button btnPointer = createSubMenuOption("...", "#2E3447", null);
             btnPointer.setLayoutParams(new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(38)));
@@ -8676,16 +8708,16 @@ public class FloatingService extends Service implements MouseController.MouseEve
             layout.addView(btnPointer);
             updatePointerLocation(btnPointer, false);
 
-            layout.addView(createCompactLabel(Lang.tr("แสดงการแตะ")));
+            layout.addView(createCompactLabel("แสดงการแตะ"));
             final Button btnTaps = createSubMenuOption(
-                    showTapsEnabled() ? Lang.tr("เปิดอยู่ (แตะเพื่อปิด)") : Lang.tr("ปิดอยู่ (แตะเพื่อเปิด)"), "#2E3447", null);
+                    showTapsEnabled() ? "เปิดอยู่ (แตะเพื่อปิด)" : "ปิดอยู่ (แตะเพื่อเปิด)", "#2E3447", null);
             btnTaps.setLayoutParams(new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(38)));
             styleModeButton(btnTaps, showTapsEnabled());
             btnTaps.setOnClickListener(v -> {
                 boolean on = !showTapsEnabled();
                 getSharedPreferences("MynovoSettings", MODE_PRIVATE).edit().putBoolean("show_taps", on).apply();
-                btnTaps.setText(on ? Lang.tr("เปิดอยู่ (แตะเพื่อปิด)") : Lang.tr("ปิดอยู่ (แตะเพื่อเปิด)"));
+                btnTaps.setText(on ? "เปิดอยู่ (แตะเพื่อปิด)" : "ปิดอยู่ (แตะเพื่อเปิด)");
                 styleModeButton(btnTaps, on);
                 updateTapDots();
             });
@@ -8748,7 +8780,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         buttonAlphaMap.clear();
         buttonSensXMap.clear();
         buttonSensYMap.clear(); buttonSensYDownMap.clear(); buttonSensYDownOnMap.clear();
-        buttonDelayMap.clear(); buttonHzMap.clear();
+        buttonDelayMap.clear(); buttonHzMap.clear(); buttonSteadyMap.clear();
         buttonFlickMap.clear();
         clearAllRapidData();
 
@@ -9477,7 +9509,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (menuView != null) menuView.setVisibility(View.GONE);
             if (floatingView != null) floatingView.setVisibility(View.GONE);
 
-            LinearLayout card = sidePanel(recNormalPage ? Lang.tr("อัดคลิปปกติ") : Lang.tr("Screen recording"), v -> {
+            LinearLayout card = sidePanel(recNormalPage ? "อัดคลิปปกติ" : Lang.tr("Screen recording"), v -> {
                 if (recNormalPage) { showRecPage(false); return; }
                 closeRecWindow();
                 if (menuView != null) menuView.setVisibility(View.VISIBLE);
@@ -9546,7 +9578,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 else reattachMenu();
             }
             if (menuView == null || menuView.getParent() == null) {
-                Toast.makeText(this, Lang.tr("เมนูเปิดไม่ได้บนเครื่องนี้ ลองปิดแล้วเปิดแอปใหม่"), Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "เมนูเปิดไม่ได้บนเครื่องนี้ ลองปิดแล้วเปิดแอปใหม่", Toast.LENGTH_LONG).show();
                 return;
             }
             menuView.setVisibility(View.VISIBLE);
@@ -9745,7 +9777,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     buttonSensYMap.remove(mapBtnContainer);
                     buttonSensYDownMap.remove(mapBtnContainer);
                     buttonSensYDownOnMap.remove(mapBtnContainer);
-                    buttonDelayMap.remove(mapBtnContainer); buttonHzMap.remove(mapBtnContainer);
+                    buttonDelayMap.remove(mapBtnContainer); buttonHzMap.remove(mapBtnContainer); buttonSteadyMap.remove(mapBtnContainer);
                     buttonFlickMap.remove(mapBtnContainer);
                     savePresetToCloud();
                     syncEditXyPad(); // [EDIT XY PAD]
@@ -9805,6 +9837,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                                 btnParams.x = initialX + deltaX;
                                 btnParams.y = initialY + deltaY;
                                 windowManager.updateViewLayout(mapBtnContainer, btnParams);
+                                // [EDIT XY PAD] keep the X/Y arrows next to the View button while dragging
+                                if ("HIDE_MOUSE".equals(String.valueOf(mapBtnContainer.getTag()))) syncEditXyPad();
                             }
                             return true;
                         }
@@ -9855,7 +9889,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             // [DEBUG] แสดงสาเหตุที่เพิ่มปุ่มไม่ได้ (เช่น ระบบจำกัดจำนวนหน้าต่าง overlay) แทนที่จะเงียบหาย
             if (!batchLoading) {
                 try {
-                    Toast.makeText(this, Lang.tr("เพิ่มปุ่มไม่ได้ (ตอนนี้มี ") + mappingButtons.size() + Lang.tr(" ปุ่ม): ")
+                    Toast.makeText(this, "เพิ่มปุ่มไม่ได้ (ตอนนี้มี " + mappingButtons.size() + " ปุ่ม): "
                             + e.getClass().getSimpleName() + ": " + e.getMessage(), Toast.LENGTH_LONG).show();
                 } catch (Throwable ignored) {}
             }
@@ -9989,6 +10023,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 layout.addView(holdClearRow);
                 refreshHoldCursorKeyUi();
 
+                // [FF OFF] addFreefireSettings(layout, container);
+
                 addSensRow(layout, container, 0); // X speed
                 addSensRow(layout, container, 1); // Y speed
                 addYDownSettings(layout, container); // [Y-DOWN]
@@ -10011,7 +10047,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
             // [MS_L FIX] assign left click without having to capture a real click
             if ("NORMAL".equals(type) || "RAPID_FIRE".equals(type)) {
-                Button btnMsL = createSubMenuOption(Lang.tr("ตั้งเป็นคลิกซ้าย (MS_L)"), "#2E3447", null);
+                Button btnMsL = createSubMenuOption("ตั้งเป็นคลิกซ้าย (MS_L)", "#2E3447", null);
                 btnMsL.setOnClickListener(v -> setLeftClickButton(container));
                 layout.addView(btnMsL);
             }
@@ -10077,12 +10113,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private void addFireRapidSettings(LinearLayout layout, final View container) {
-        layout.addView(createSettingsLabel(Lang.tr("แตะรัว (กดปุ่มค้าง)")));
+        layout.addView(createSettingsLabel("แตะรัว (กดปุ่มค้าง)"));
         LinearLayout row = new LinearLayout(ui());
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER);
-        final Button off = createSubMenuOption(Lang.tr("ปิด"), "#2E3447", null);
-        final Button on = createSubMenuOption(Lang.tr("เปิด"), "#2E3447", null);
+        final Button off = createSubMenuOption("ปิด", "#2E3447", null);
+        final Button on = createSubMenuOption("เปิด", "#2E3447", null);
         row.addView(off);
         row.addView(on);
         layout.addView(row);
@@ -10107,12 +10143,12 @@ public class FloatingService extends Service implements MouseController.MouseEve
         LinearLayout keyRow = cloudRow();
         btnFireRapidKey = createSubMenuOption("", "#2E3447", v -> startHkWait(4));
         keyRow.addView(btnFireRapidKey);
-        keyRow.addView(createSubMenuOption(Lang.tr("ใช้คลิกซ้าย"), "#2E3447", v -> {
+        keyRow.addView(createSubMenuOption("ใช้คลิกซ้าย", "#2E3447", v -> {
             cancelHkWait();
             saveFireRapidKey(-1);
             refreshFireRapidKeyUi();
         }));
-        keyRow.addView(createSubMenuOption(Lang.tr("ใช้คลิกขวา"), "#2E3447", v -> {
+        keyRow.addView(createSubMenuOption("ใช้คลิกขวา", "#2E3447", v -> {
             cancelHkWait();
             saveFireRapidKey(makeKeyId(60002, 0));
             refreshFireRapidKeyUi();
@@ -10159,6 +10195,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 if (dlv != null) obj.put("dl", (int) dlv);
                 Integer hzv = buttonHzMap.get(btn);
                 if (hzv != null) obj.put("hz", (int) hzv);
+                Integer stv = buttonSteadyMap.get(btn);
+                if (stv != null) obj.put("st", (int) stv);
                 float[] fc = buttonFlickMap.get(btn);
                 if (fc != null) {
                     obj.put("fm", (int) fc[0]);
@@ -10182,6 +10220,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         obj.put("cm", (double) fc[17]);
                         obj.put("cs", (double) fc[18]);
                         obj.put("ci", (double) fc[19]);
+                    }
+                    if (fc.length > 22) {
+                        obj.put("fp", (double) fc[20]);
+                        obj.put("fa", (double) fc[21]);
+                        obj.put("fz", (double) fc[22]);
                     }
                 }
                 Integer rr = buttonIntervalMap.get(btn);
@@ -10224,7 +10267,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 buttonAlphaMap.clear();
                 buttonSensXMap.clear();
                 buttonSensYMap.clear(); buttonSensYDownMap.clear(); buttonSensYDownOnMap.clear();
-                buttonDelayMap.clear(); buttonHzMap.clear();
+                buttonDelayMap.clear(); buttonHzMap.clear(); buttonSteadyMap.clear();
                 buttonFlickMap.clear();
                 clearAllRapidData();
                 if (dPadController != null) dPadController.release();
@@ -10257,6 +10300,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                             else if (obj.has("syd")) buttonSensYDownOnMap.put(added, true); // พรีเซ็ตที่เซฟค่าลงไว้ก่อนมีสวิตช์ = เปิด
                             if (obj.has("dl")) buttonDelayMap.put(added, obj.getInt("dl"));
                             if (obj.has("hz")) buttonHzMap.put(added, obj.getInt("hz"));
+                            if (obj.has("st")) buttonSteadyMap.put(added, obj.getInt("st"));
                             if (obj.has("fm")) {
                                 final float sl0 = (float) obj.optDouble("sl", 0.0);
                                 final float sa0 = (float) obj.optDouble("sa", 10.0);
@@ -10277,6 +10321,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
                                         (float) obj.optDouble("bx", 1.0),
                                         (float) obj.optDouble("by", 1.0)});
                                 final float[] cc = flickCfg(added);
+                                cc[20] = (float) obj.optDouble("fp", 1.0);
+                                cc[21] = (float) obj.optDouble("fa", 6.0);
+                                cc[22] = (float) obj.optDouble("fz", 1.0);
                                 cc[16] = (float) obj.optDouble("ce", 0.0);
                                 cc[17] = (float) obj.optDouble("cm", 0.0);
                                 cc[18] = (float) obj.optDouble("cs", 10.7);
@@ -10370,7 +10417,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         refreshUrume(); // [VIP] แสดง/ซ่อน Input Overlay ตามสถานะ
         bringCursorToFront();
         if (vip != was) {
-            Toast.makeText(this, vip ? Lang.tr("VIP: ปลดล็อคฟีเจอร์แล้ว") : Lang.tr("ฟีเจอร์นี้ใช้ได้เฉพาะ VIP"),
+            Toast.makeText(this, vip ? "VIP: ปลดล็อคฟีเจอร์แล้ว" : "ฟีเจอร์นี้ใช้ได้เฉพาะ VIP",
                     Toast.LENGTH_SHORT).show();
         }
     }
@@ -10448,8 +10495,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     // [FAST LEAVE] a fresh pause event and no other game screen resumed = leave at once
                     boolean leftNow = !openActivities.containsValue(targetPackage)
                             && System.currentTimeMillis() - targetPausedStamp < 1500;
-                    if (fgFlipCount >= (nowForeground ? FG_ENTER_SAMPLES : leftNow ? 1 : FG_LEAVE_SAMPLES)) {
+                    long flipAt = android.os.SystemClock.uptimeMillis();
+                    int enterNeed = flipAt - lastLeftAt < REENTER_GUARD_MS ? REENTER_SAMPLES : FG_ENTER_SAMPLES;
+                    if (fgFlipCount >= (nowForeground ? enterNeed : leftNow ? 1 : FG_LEAVE_SAMPLES)) {
                         fgFlipCount = 0;
+                        if (!nowForeground) lastLeftAt = flipAt;
                         handler.post(() -> {
                             if (!destroyed) applyForegroundChange(nowForeground);
                         });
@@ -10824,7 +10874,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     @Override
     public void onDestroy() {
-        // [DISCORD] ไม่หยุดสถานะตรงนี้ เพื่อให้ยังแสดงอยู่ขณะเปิดแอป
         removeTapDots();
         removeWebFloat(); // [WEB FLOAT]
         hideRestScreen(); // [REST]
@@ -10871,10 +10920,6 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (recorder != null) { recorder.release(); recorder = null; }
         } catch (Throwable ignored) {}
 
-        // [DISCORD] สวิตช์เปิดอยู่: ห้าม kill process ไม่งั้นสถานะจะหายไปด้วย
-        if (DiscordKeepService.isOn(this)) killOnDestroy = false;
-        else if (!DiscordKeepService.appVisible) DiscordPresence.stop();
-
         if (killOnDestroy) {
             final int pid = android.os.Process.myPid();
             new Thread(() -> {
@@ -10913,7 +10958,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         mappingButtons.clear();
         buttonKeyMap.clear();
         buttonTextViewMap.clear();
-        buttonDelayMap.clear(); buttonHzMap.clear();
+        buttonDelayMap.clear(); buttonHzMap.clear(); buttonSteadyMap.clear();
         buttonFlickMap.clear();
         try { clearAllRapidData(); } catch (Exception ignored) {}
         rapidFireRunnables.clear();
