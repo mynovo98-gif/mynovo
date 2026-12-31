@@ -75,6 +75,9 @@ public class MouseController {
     private static final float DOWN_SAFE_Y_MAX = 0.88f;
     // ตัวคูณความเร็วแกน X ของระบบคงที่ (น้อยลง = ช้าลง, 1.0 = เท่าเดิม)
     private static final float CONST_X_TRIM = 0.7f;
+    // ปรับความเร็วเฉพาะระบบคงที่ แยกแกน (น้อยลง = ช้าลง, 1.0 = เท่าเดิม)
+    private static final float X_ONLY = 0.714f;
+    private static final float Y_ONLY = 0.714f;
 
     // ความถี่ส่งตำแหน่งเริ่มต้น (Hz) ก่อนที่หน้าตั้งค่าจะเรียก setViewHz()
     // [แก้] เดิม 0 (ซิงค์เฟรมจอผ่าน Choreographer) -> เปลี่ยนเป็นความถี่คงที่ (ตอนนี้ตั้ง 240)
@@ -1112,9 +1115,9 @@ public class MouseController {
 
         armIdleRecenter();
         preventViewFreeze();
-        float mvX = fdx * gain * (viewSensX / VIEW_SPEED_SCALE_X) * CONST_PANDA_BASE * CONST_X_TRIM;
-        float mvY = fdy * gain * ((fdy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE * CONST_X_TRIM;
-        mvX *= pandaDistFactor(viewX - anchorX);
+        float mvX = fdx * gain * (viewSensX / VIEW_SPEED_SCALE_X) * CONST_PANDA_BASE * CONST_X_TRIM * X_ONLY;
+        float mvY = fdy * gain * ((fdy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE * CONST_X_TRIM * Y_ONLY;
+        mvX *= pandaDistFactor(viewX - anchorX); // ตัวหน่วง X แบบ Panda
 
         final double xLim = maxScreenWidth * CONST_X_LIMIT_SCREENS;
         final double yLim = maxScreenHeight * VIEW_Y_LIMIT_SCREENS;
@@ -1294,10 +1297,10 @@ public class MouseController {
                     // ===== ระบบคงที่ =====
                     preventViewFreeze();
                     // สูตรแบบ Panda: ขยับเมาส์ x ความไว x 2^(-5 x 0.25)
-                    float mvX = dx * gain * (viewSensX / VIEW_SPEED_SCALE_X) * CONST_PANDA_BASE * CONST_X_TRIM;
-                    float mvY = dy * gain * ((dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE * CONST_X_TRIM;
+                    float mvX = dx * gain * (viewSensX / VIEW_SPEED_SCALE_X) * CONST_PANDA_BASE * CONST_X_TRIM * X_ONLY;
+                    float mvY = dy * gain * ((dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE * CONST_X_TRIM * Y_ONLY;
                     // ชดเชยตามระยะจากจุดวางนิ้ว
-                    mvX *= pandaDistFactor(viewX - anchorX);
+                    mvX *= pandaDistFactor(viewX - anchorX); // ตัวหน่วง X แบบ Panda
                     // แกน Y ไม่หน่วงตามระยะ: เร็วเท่ากันตลอด (ชดเชยระยะเหลือแค่แกน X)
 
                     final double xLim = maxScreenWidth * CONST_X_LIMIT_SCREENS;

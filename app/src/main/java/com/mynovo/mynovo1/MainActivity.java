@@ -674,7 +674,78 @@ public class MainActivity extends AppCompatActivity {
         info.setTextColor(Color.WHITE);
         info.setTextSize(12f);
         card.addView(info);
+
+        // CPU / GPU
+        info.append("\nCPU: " + getCpuName() + " (" + Runtime.getRuntime().availableProcessors() + " คอร์)");
+        if (cachedGpuName != null) {
+            info.append("\nGPU: " + cachedGpuName);
+        } else {
+            // อ่านชื่อ GPU ในเธรดแยก จะได้ไม่หน่วงหน้าจอ
+            new Thread(() -> {
+                final String gpu = readGpuName();
+                runOnUiThread(() -> {
+                    if (gpu != null) cachedGpuName = gpu;
+                    info.append("\nGPU: " + (gpu != null ? gpu : "ไม่ทราบ"));
+                });
+            }).start();
+        }
         return card;
+    }
+
+    private static String cachedGpuName;
+
+    // ชื่อชิป: Android 12+ อ่านรหัสชิปได้จาก Build.SOC_MODEL แล้วแปลงเป็นชื่อการตลาด
+    private String getCpuName() {
+        String code = Build.HARDWARE;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !Build.UNKNOWN.equals(Build.SOC_MODEL)) {
+            code = Build.SOC_MODEL;
+        }
+        String name;
+        switch (code.toUpperCase(java.util.Locale.ROOT)) {
+            case "SM8250": name = "Snapdragon 865"; break;
+            case "SM8350": name = "Snapdragon 888"; break;
+            case "SM8450": name = "Snapdragon 8 Gen 1"; break;
+            case "SM8475": name = "Snapdragon 8+ Gen 1"; break;
+            case "SM8550": name = "Snapdragon 8 Gen 2"; break;
+            case "SM8650": name = "Snapdragon 8 Gen 3"; break;
+            case "SM8750": name = "Snapdragon 8 Elite"; break;
+            default: return code; // รุ่นที่ไม่อยู่ในรายการ แสดงรหัสชิปตรงๆ
+        }
+        return name + " (" + code + ")";
+    }
+
+    // ชื่อ GPU: ต้องสร้าง OpenGL context ชั่วคราวแบบไม่แสดงบนจอ แล้วถาม GL_RENDERER
+    private String readGpuName() {
+        android.opengl.EGLDisplay dpy = android.opengl.EGL14.eglGetDisplay(android.opengl.EGL14.EGL_DEFAULT_DISPLAY);
+        int[] version = new int[2];
+        if (!android.opengl.EGL14.eglInitialize(dpy, version, 0, version, 1)) return null;
+        android.opengl.EGLContext ctx = android.opengl.EGL14.EGL_NO_CONTEXT;
+        android.opengl.EGLSurface surface = android.opengl.EGL14.EGL_NO_SURFACE;
+        try {
+            android.opengl.EGLConfig[] configs = new android.opengl.EGLConfig[1];
+            int[] count = new int[1];
+            android.opengl.EGL14.eglChooseConfig(dpy, new int[]{
+                    android.opengl.EGL14.EGL_RENDERABLE_TYPE, android.opengl.EGL14.EGL_OPENGL_ES2_BIT,
+                    android.opengl.EGL14.EGL_SURFACE_TYPE, android.opengl.EGL14.EGL_PBUFFER_BIT,
+                    android.opengl.EGL14.EGL_NONE}, 0, configs, 0, 1, count, 0);
+            if (count[0] == 0) return null;
+            ctx = android.opengl.EGL14.eglCreateContext(dpy, configs[0], android.opengl.EGL14.EGL_NO_CONTEXT,
+                    new int[]{android.opengl.EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, android.opengl.EGL14.EGL_NONE}, 0);
+            surface = android.opengl.EGL14.eglCreatePbufferSurface(dpy, configs[0], new int[]{
+                    android.opengl.EGL14.EGL_WIDTH, 1, android.opengl.EGL14.EGL_HEIGHT, 1,
+                    android.opengl.EGL14.EGL_NONE}, 0);
+            if (!android.opengl.EGL14.eglMakeCurrent(dpy, surface, surface, ctx)) return null;
+            return android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_RENDERER);
+        } catch (Exception e) {
+            return null;
+        } finally {
+            android.opengl.EGL14.eglMakeCurrent(dpy, android.opengl.EGL14.EGL_NO_SURFACE,
+                    android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_CONTEXT);
+            if (surface != android.opengl.EGL14.EGL_NO_SURFACE) android.opengl.EGL14.eglDestroySurface(dpy, surface);
+            if (ctx != android.opengl.EGL14.EGL_NO_CONTEXT) android.opengl.EGL14.eglDestroyContext(dpy, ctx);
+            android.opengl.EGL14.eglReleaseThread();
+            android.opengl.EGL14.eglTerminate(dpy);
+        }
     }
 
     // ===================== ระบบ Account (Firebase Email/Password) =====================
