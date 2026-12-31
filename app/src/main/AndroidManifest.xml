@@ -119,6 +119,16 @@
                 android:value="Overlay tool for keymapping and touch simulation" />
         </service>
 
+        <!-- [DISCORD] คงสถานะ Discord ไว้หลังออกจากแอป (เปิด/ปิดได้ในหน้าตั้งค่า) -->
+        <service
+            android:name=".DiscordKeepService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="discord_rich_presence" />
+        </service>
+
         <!-- กันปุ่ม Windows ไม่ให้ออกหน้าหลักขณะเล่นเกม -->
         <service
             android:name=".KeyBlockService"

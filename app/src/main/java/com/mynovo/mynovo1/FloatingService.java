@@ -10824,7 +10824,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     @Override
     public void onDestroy() {
-        DiscordPresence.stop(); // [DISCORD]
+        // [DISCORD] ไม่หยุดสถานะตรงนี้ เพื่อให้ยังแสดงอยู่ขณะเปิดแอป
         removeTapDots();
         removeWebFloat(); // [WEB FLOAT]
         hideRestScreen(); // [REST]
@@ -10870,6 +10870,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
             removeReplayBar();
             if (recorder != null) { recorder.release(); recorder = null; }
         } catch (Throwable ignored) {}
+
+        // [DISCORD] สวิตช์เปิดอยู่: ห้าม kill process ไม่งั้นสถานะจะหายไปด้วย
+        if (DiscordKeepService.isOn(this)) killOnDestroy = false;
+        else if (!DiscordKeepService.appVisible) DiscordPresence.stop();
 
         if (killOnDestroy) {
             final int pid = android.os.Process.myPid();

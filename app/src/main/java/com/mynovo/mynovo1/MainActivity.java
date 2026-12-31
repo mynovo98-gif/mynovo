@@ -308,9 +308,23 @@ public class MainActivity extends AppCompatActivity {
         } catch (Exception ignored) {}
     }
 
+    // [DISCORD] เปิดหน้าแอป = แสดงสถานะ
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (fragmentContainer == null) return; // ไม่ผ่านการตรวจลายเซ็น
+        DiscordKeepService.appVisible = true;
+        DiscordPresence.start(this);
+        DiscordKeepService.apply(this);
+    }
+
     @Override
     protected void onStop() {
         super.onStop();
+        if (isChangingConfigurations()) return;
+        DiscordKeepService.appVisible = false;
+        // [DISCORD] สวิตช์ปิด + ไม่ได้เปิดปุ่มลอยอยู่ = ออกแอปแล้วปิดสถานะ
+        if (!DiscordKeepService.isOn(this) && FloatingService.instance == null) DiscordPresence.stop();
     }
 
     @Override
@@ -1239,6 +1253,21 @@ public class MainActivity extends AppCompatActivity {
         tvTitle.setGravity(Gravity.CENTER);
         tvTitle.setPadding(0, 0, 0, 24);
         layout.addView(tvTitle);
+
+        // [DISCORD] สวิตช์แสดงสถานะค้างไว้
+        android.widget.Switch swDiscord = new android.widget.Switch(this);
+        swDiscord.setText("🎮 " + Lang.tr("แสดงสถานะ Discord ค้างไว้หลังออกแอป"));
+        swDiscord.setTextColor(Color.WHITE);
+        swDiscord.setTextSize(14f);
+        swDiscord.setPadding(dp(16), dp(12), dp(16), dp(12));
+        styleBg(swDiscord, "#181C27");
+        LinearLayout.LayoutParams discordParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        discordParams.setMargins(0, 0, 0, dp(12));
+        swDiscord.setLayoutParams(discordParams);
+        swDiscord.setChecked(DiscordKeepService.isOn(this));
+        swDiscord.setOnCheckedChangeListener((v, on) -> DiscordKeepService.setOn(MainActivity.this, on));
+        layout.addView(swDiscord);
 
         // การ์ดภาษา
         LinearLayout langCard = new LinearLayout(this);
