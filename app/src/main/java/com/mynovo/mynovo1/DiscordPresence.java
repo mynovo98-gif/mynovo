@@ -61,6 +61,8 @@ public final class DiscordPresence {
 
     private static void log(String text) {
         Log.i("DiscordPresence", text);
+        // [DEBUG] โชว์บนจอชั่วคราว หาสาเหตุเสร็จแล้วลบบรรทัดนี้
+        android.widget.Toast.makeText(ctx, text, android.widget.Toast.LENGTH_LONG).show();
     }
 
     private static native void nativeStart(long appId, long startMillis);
