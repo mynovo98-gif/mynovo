@@ -178,10 +178,11 @@ public class MainActivity extends AppCompatActivity {
         Lang.init(this);
 
         setContentView(R.layout.activity_main);
-        DiscordPresence.start(this); // [DISCORD] ขึ้นตั้งแต่เปิดแอป
 
         // ให้ client ของ shell server (Quick Activation) รู้จัก context
         TouchSimulator.setContext(this);
+
+        DiscordService.sync(this); // [DISCORD] แสดงสถานะตั้งแต่เปิดแอป
 
         try {
             Shizuku.addBinderReceivedListenerSticky(BINDER_RECEIVED_LISTENER);
@@ -1238,6 +1239,23 @@ public class MainActivity extends AppCompatActivity {
         }
 
         layout.addView(langCard);
+
+        // [DISCORD] สวิตช์แสดงสถานะตลอด
+        android.widget.Switch swDiscord = new android.widget.Switch(this);
+        swDiscord.setText("แสดงสถานะ Discord ตลอด (แม้ปิดแอป)");
+        swDiscord.setTextColor(Color.WHITE);
+        swDiscord.setTextSize(14f);
+        swDiscord.setPadding(dp(16), dp(12), dp(16), dp(12));
+        styleBg(swDiscord, "#181C27");
+        swDiscord.setChecked(DiscordPresence.isAlways(this));
+        swDiscord.setOnCheckedChangeListener((v, on) -> {
+            DiscordPresence.setAlways(this, on);
+            DiscordService.sync(this);
+        });
+        LinearLayout.LayoutParams discordParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        discordParams.setMargins(0, dp(10), 0, 0);
+        layout.addView(swDiscord, discordParams);
 
         scroll.addView(layout);
         fragmentContainer.removeAllViews();

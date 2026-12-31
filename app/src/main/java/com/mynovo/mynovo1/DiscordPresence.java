@@ -13,6 +13,7 @@ public final class DiscordPresence {
     private static final Handler handler = new Handler(Looper.getMainLooper());
     private static final boolean loaded = load();
     private static boolean running;
+    private static long startMillis; // เวลาเริ่มเล่น ไม่รีเซ็ตตอนส่งสถานะซ้ำ
     private static Context ctx;
     private static int waitTicks; // นับรอคำตอบจาก Discord (1 ครั้ง = 500 ms, -1 = ได้คำตอบแล้ว)
 
@@ -42,29 +43,40 @@ public final class DiscordPresence {
         }
     }
 
+    /** สวิตช์ "แสดงสถานะตลอด" */
+    public static boolean isAlways(Context c) {
+        return c.getSharedPreferences("MynovoCore", Context.MODE_PRIVATE).getBoolean("discord_always", false);
+    }
+
+    public static void setAlways(Context c, boolean on) {
+        c.getSharedPreferences("MynovoCore", Context.MODE_PRIVATE).edit().putBoolean("discord_always", on).apply();
+    }
+
     public static void start(Context context) {
         ctx = context.getApplicationContext();
         log("Discord loaded=" + loaded + " id=" + APPLICATION_ID);
         if (!loaded || APPLICATION_ID == 0L) return;
-        if (running) stop(); // ส่งสถานะใหม่ทุกครั้งที่เข้าเกม
+        if (running) { // ส่งสถานะใหม่ทุกครั้ง
+            handler.removeCallbacks(pump);
+            nativeStop();
+        }
+        if (startMillis == 0L) startMillis = System.currentTimeMillis();
         running = true;
         waitTicks = 0;
-        nativeStart(APPLICATION_ID, System.currentTimeMillis());
+        nativeStart(APPLICATION_ID, startMillis);
         handler.post(pump);
     }
 
     public static void stop() {
         if (!running) return;
         running = false;
+        startMillis = 0L;
         handler.removeCallbacks(pump);
         nativeStop();
     }
 
     private static void log(String text) {
         Log.i("DiscordPresence", text);
-        // ไว้หาสาเหตุ เสร็จแล้วลบ 2 บรรทัดนี้ออก
-        if (ctx != null) android.widget.Toast.makeText(
-                ctx, text, android.widget.Toast.LENGTH_LONG).show();
     }
 
     private static native void nativeStart(long appId, long startMillis);

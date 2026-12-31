@@ -10874,6 +10874,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     @Override
     public void onDestroy() {
+        // [DISCORD] เอาสถานะออกเฉพาะตอนปิดแอป และไม่ได้เปิดสวิตช์แสดงตลอด
+        final boolean keepDiscord = DiscordPresence.isAlways(this);
+        if (killOnDestroy && !keepDiscord) safely("DiscordPresence.stop", DiscordPresence::stop);
         removeTapDots();
         removeWebFloat(); // [WEB FLOAT]
         hideRestScreen(); // [REST]
@@ -10920,7 +10923,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             if (recorder != null) { recorder.release(); recorder = null; }
         } catch (Throwable ignored) {}
 
-        if (killOnDestroy) {
+        if (killOnDestroy && !keepDiscord) {
             final int pid = android.os.Process.myPid();
             new Thread(() -> {
                 try { TouchSimulator.releaseTouch(); } catch (Exception ignored) {}
@@ -10977,7 +10980,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
         try { if (overlayBuilt) saveSettings(); } catch (Exception ignored) {}
         try { stopForeground(true); } catch (Exception ignored) {}
 
-        if (!killOnDestroy) {
+        if (!killOnDestroy || keepDiscord) {
             new Thread(() -> {
                 try { TouchSimulator.releaseTouch(); } catch (Exception ignored) {}
                 try { restoreNavBlocking(); } catch (Exception ignored) {}
