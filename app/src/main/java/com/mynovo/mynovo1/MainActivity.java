@@ -1269,6 +1269,15 @@ public class MainActivity extends AppCompatActivity {
         swDiscord.setOnCheckedChangeListener((v, on) -> DiscordKeepService.setOn(MainActivity.this, on));
         layout.addView(swDiscord);
 
+        // [DEBUG] ประวัติการเชื่อมต่อ Discord (กดแท็บตั้งค่าใหม่เพื่อรีเฟรช)
+        TextView tvDiscordLog = new TextView(this);
+        tvDiscordLog.setText(DiscordPresence.history.toString());
+        tvDiscordLog.setTextColor(Color.parseColor("#7DD3FC"));
+        tvDiscordLog.setTextSize(11f);
+        tvDiscordLog.setTextIsSelectable(true);
+        tvDiscordLog.setPadding(dp(16), 0, dp(16), dp(12));
+        layout.addView(tvDiscordLog);
+
         // การ์ดภาษา
         LinearLayout langCard = new LinearLayout(this);
         langCard.setOrientation(LinearLayout.VERTICAL);

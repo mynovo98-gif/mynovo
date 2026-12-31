@@ -13,6 +13,7 @@ public final class DiscordPresence {
     private static final Handler handler = new Handler(Looper.getMainLooper());
     private static final boolean loaded = load();
     private static boolean running;
+    static final StringBuilder history = new StringBuilder(); // [DEBUG]
     private static Context ctx;
     private static int waitTicks; // นับรอคำตอบจาก Discord (1 ครั้ง = 500 ms, -1 = ได้คำตอบแล้ว)
 
@@ -55,14 +56,16 @@ public final class DiscordPresence {
     public static void stop() {
         if (!running) return;
         running = false;
+        log("Discord stop");
         handler.removeCallbacks(pump);
         nativeStop();
     }
 
     private static void log(String text) {
         Log.i("DiscordPresence", text);
-        // [DEBUG] โชว์บนจอชั่วคราว หาสาเหตุเสร็จแล้วลบบรรทัดนี้
-        android.widget.Toast.makeText(ctx, text, android.widget.Toast.LENGTH_LONG).show();
+        // [DEBUG] เก็บประวัติไว้โชว์ในหน้าตั้งค่า
+        history.append(android.text.format.DateFormat.format("HH:mm:ss", System.currentTimeMillis()))
+                .append("  ").append(text).append('\n');
     }
 
     private static native void nativeStart(long appId, long startMillis);
