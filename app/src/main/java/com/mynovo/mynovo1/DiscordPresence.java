@@ -13,7 +13,6 @@ public final class DiscordPresence {
     private static final Handler handler = new Handler(Looper.getMainLooper());
     private static final boolean loaded = load();
     private static boolean running;
-    static final StringBuilder history = new StringBuilder(); // [DEBUG]
     private static Context ctx;
     private static int waitTicks; // นับรอคำตอบจาก Discord (1 ครั้ง = 500 ms, -1 = ได้คำตอบแล้ว)
 
@@ -46,7 +45,8 @@ public final class DiscordPresence {
     public static void start(Context context) {
         ctx = context.getApplicationContext();
         log("Discord loaded=" + loaded + " id=" + APPLICATION_ID);
-        if (!loaded || running || APPLICATION_ID == 0L) return;
+        if (!loaded || APPLICATION_ID == 0L) return;
+        if (running) stop(); // ส่งสถานะใหม่ทุกครั้งที่เข้าเกม
         running = true;
         waitTicks = 0;
         nativeStart(APPLICATION_ID, System.currentTimeMillis());
@@ -56,16 +56,15 @@ public final class DiscordPresence {
     public static void stop() {
         if (!running) return;
         running = false;
-        log("Discord stop");
         handler.removeCallbacks(pump);
         nativeStop();
     }
 
     private static void log(String text) {
         Log.i("DiscordPresence", text);
-        // [DEBUG] เก็บประวัติไว้โชว์ในหน้าตั้งค่า
-        history.append(android.text.format.DateFormat.format("HH:mm:ss", System.currentTimeMillis()))
-                .append("  ").append(text).append('\n');
+        // ไว้หาสาเหตุ เสร็จแล้วลบ 2 บรรทัดนี้ออก
+        if (ctx != null) android.widget.Toast.makeText(
+                ctx, text, android.widget.Toast.LENGTH_LONG).show();
     }
 
     private static native void nativeStart(long appId, long startMillis);
