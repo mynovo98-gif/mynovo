@@ -158,7 +158,6 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        installCrashLog();
 
         // [Discord] ส่ง Activity ให้ Social SDK ก่อนใช้งาน กันแครช Context เป็น null
         com.discord.socialsdk.DiscordSocialSdkInit.setEngineActivity(this);
@@ -331,35 +330,6 @@ public class MainActivity extends AppCompatActivity {
             Shizuku.removeBinderDeadListener(BINDER_DEAD_LISTENER);
             Shizuku.removeRequestPermissionResultListener(REQUEST_PERMISSION_RESULT_LISTENER);
         } catch (Exception ignored) {}
-    }
-
-    // ===== [ทดสอบ] เก็บข้อความแครชไว้ แล้วโชว์ให้ก๊อปตอนเปิดแอปครั้งถัดไป =====
-    private static boolean crashLogInstalled = false;
-
-    private void installCrashLog() {
-        final android.content.SharedPreferences sp =
-                getApplicationContext().getSharedPreferences("crash_log", MODE_PRIVATE);
-        if (!crashLogInstalled) {
-            crashLogInstalled = true;
-            final Thread.UncaughtExceptionHandler old = Thread.getDefaultUncaughtExceptionHandler();
-            Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
-                sp.edit().putString("last", Build.MODEL + " API " + Build.VERSION.SDK_INT + "\n"
-                        + android.util.Log.getStackTraceString(e)).commit();
-                if (old != null) old.uncaughtException(t, e);
-            });
-        }
-        final String last = sp.getString("last", null);
-        if (last == null) return;
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("Crash log")
-                .setMessage(last)
-                .setPositiveButton("Copy", (d, w) -> {
-                    ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
-                            .setPrimaryClip(android.content.ClipData.newPlainText("crash", last));
-                    sp.edit().remove("last").apply();
-                })
-                .setNegativeButton("Close", null)
-                .show();
     }
 
     @Override

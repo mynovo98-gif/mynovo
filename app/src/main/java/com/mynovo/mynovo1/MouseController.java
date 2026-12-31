@@ -74,10 +74,9 @@ public class MouseController {
     private static final float DOWN_SAFE_Y_MIN = 0.16f;
     private static final float DOWN_SAFE_Y_MAX = 0.88f;
     // ตัวคูณความเร็วแกน X ของระบบคงที่ (น้อยลง = ช้าลง, 1.0 = เท่าเดิม)
-    private static final float CONST_X_TRIM = 1.0f;
-    // [ทดลอง] ความเร็วแยกแกน ระบบคงที่ (1.0 = เท่าเดิม)
-    private static final float MY_X = 1.0f;
-    private static final float MY_Y = 1.0f;
+    private static final float CONST_X_TRIM = 0.5f;
+    // ตัวคูณความเร็วแกน Y ของระบบคงที่ (แยกจากแกน X)
+    private static final float CONST_Y_TRIM = 0.5f;
 
     // ความถี่ส่งตำแหน่งเริ่มต้น (Hz) ก่อนที่หน้าตั้งค่าจะเรียก setViewHz()
     // [แก้] เดิม 0 (ซิงค์เฟรมจอผ่าน Choreographer) -> เปลี่ยนเป็นความถี่คงที่ (ตอนนี้ตั้ง 240)
@@ -85,7 +84,7 @@ public class MouseController {
     // เหตุผล: การซิงค์กับเฟรมจอทำให้ถ้าเฟรมเรตจอ/เกมตกหรือไม่สม่ำเสมอ การส่งตำแหน่งเมาส์จะกระตุกตามไปด้วย
     // ความถี่คงที่จะเดินตามเวลาจริง ไม่ขึ้นกับเฟรมเรต ลดอาการกระตุกตอนเฟรมเรตต่ำ/ไม่คงที่
     // หมายเหตุ: ถ้าหน้าตั้งค่าเรียก setViewHz(...) ค่าที่ตั้งไว้ในนั้นจะทับค่านี้ ต้องไปแก้ที่หน้าตั้งค่าด้วย
-    private static final int DEFAULT_VIEW_HZ = 250; // [TEST] fixed 4 ms
+    private static final int DEFAULT_VIEW_HZ = 1000; // [PATCH A] was 1000
 
     // [ทดสอบ] true = ขอ unbuffered dispatch ทุก MOVE ของโหมดมุมมอง (พฤติกรรมเดิม)
     // false = ไม่ขอตอนกดยิงค้าง (pressing) -> ระบบส่ง event เป็นก้อนตามเฟรมจอเหมือนตอนไม่กดปุ่ม
@@ -204,10 +203,36 @@ public class MouseController {
     private double anchorX = 0.0;
     private double anchorY = 0.0;
 
-    // หน่วงแกน X แบบ Panda (ระบบคงที่): ยิ่งนิ้วห่างจุดวางยิ่งหน่วง โดยไม่ยกนิ้ววางใหม่
+    // สูตร Panda Mouse: ตัวคูณตามระยะจากจุดวางนิ้ว ใช้ความกว้างจอเป็นหน่วยทั้งสองแกน
+    // (ระยะพิกเซลเท่ากัน = ตัวคูณเท่ากัน)
     private float pandaDistFactor(double distPx) {
+        if (!ffSensitivity) return 1f;
         final float d = (float) Math.abs(distPx) / Math.max(1f, maxScreenWidth);
-        return 0.98f / (6f * d * d + 1f) + 0.02f;
+        return 0.98f / (ffCounterAccel * d * d + 1f) + 0.02f;
+    }
+
+    // ===== Free Fire: Premium Sensitivity / Counter Acceleration / กันมุมมองค้าง (ระบบคงที่) =====
+    private volatile boolean ffSensitivity = true;
+    private volatile float ffCounterAccel = 6f;      // สูง = หนืด, ต่ำ = เร่งมาก (1-12)
+    private volatile boolean ffAntiFreeze = true;
+    // นิ้วเสมือนห่างจุดวางเกินกี่เท่าของความกว้างจอ ถึงจะยกแล้ววางใหม่
+    private static final float FF_FREEZE_LIMIT_SCREENS = 1.5f;
+
+    public void setFreefireSensitivity(boolean on) { ffSensitivity = on; }
+
+    public void setFreefireCounterAccel(float value) {
+        ffCounterAccel = Math.max(1f, Math.min(12f, value));
+    }
+
+    public void setFreefireAntiViewFreezing(boolean on) { ffAntiFreeze = on; }
+
+    private void preventViewFreeze() {
+        if (!ffAntiFreeze || mouseMoveToken == 0) return;
+        final double limit = maxScreenWidth * FF_FREEZE_LIMIT_SCREENS;
+        if (Math.abs(viewX - anchorX) < limit && Math.abs(viewY - anchorY) < limit) return;
+        final float homeX = hasCustomTarget ? targetBtnX : maxScreenWidth * 0.75f;
+        final float homeY = hasCustomTarget ? targetBtnY : maxScreenHeight * 0.5f;
+        recenterTo(homeX, homeY);
     }
 
     // ===== แก้ไขค่าชดเชย (ระบบบิต): ลดความเร็วตามระยะจากจุดวางนิ้ว =====
@@ -328,12 +353,12 @@ public class MouseController {
     private FrameLayout cursorLayer;
     private WindowManager.LayoutParams cursorLayerParams;
 
-    private volatile boolean isMouseMode = false;
-    private volatile boolean isPaused = false;
-    private volatile boolean destroyed = false;
+    private boolean isMouseMode = false;
+    private boolean isPaused = false;
+    private boolean destroyed = false;
 
     // โหมดพิมพ์
-    private volatile boolean typingMode = false;
+    private boolean typingMode = false;
 
     private float cursorX = 0f;
     private float cursorY = 0f;
@@ -385,34 +410,24 @@ public class MouseController {
 
     // จังหวะ Hz แบบ Panda Mouse (ระบบคงที่): ส่งทันทีครั้งแรก แล้วส่งตำแหน่งสะสมทุกคาบคงที่ หยุดเมื่อเมาส์ไม่ขยับ
     private double sentX, sentY;
-    private static final long IDLE_STOP_MS = 50;
-    private long pandaNextMs, pandaActiveMs, aimNextMs, aimActiveMs;
     private final Runnable pandaTick = new Runnable() {
         @Override
         public void run() {
             injectScheduled = false;
             if (destroyed || isPaused || !isMouseMode || mouseMoveToken == 0 || viewInjectHz <= 0) return;
-            // [ทดลอง] เดินจังหวะคงที่ต่อแม้ไม่มีค่าใหม่ หยุดเมื่อเมาส์นิ่งครบ IDLE_STOP_MS
-            final long now = android.os.SystemClock.uptimeMillis();
-            if (viewX != sentX || viewY != sentY) {
-                doViewInject();
-                sentX = viewX;
-                sentY = viewY;
-                pandaActiveMs = now;
-            } else if (now - pandaActiveMs > IDLE_STOP_MS) return;
+            if (viewX == sentX && viewY == sentY) return;
+            doViewInject();
+            sentX = viewX;
+            sentY = viewY;
             injectScheduled = true;
-            pandaNextMs = Math.max(now + 1L, pandaNextMs + Math.max(1L, 1000L / viewInjectHz));
-            injectHandler.removeCallbacks(this);
-            injectHandler.postAtTime(this, pandaNextMs);
+            injectHandler.postDelayed(this, Math.max(1L, 1000L / viewInjectHz)); // 125=8ms, 250=4ms, 500=2ms
         }
     };
 
     // ยกเลิกงานส่งตำแหน่งที่นัดไว้ทั้งหมด (ทั้งแบบ Hz และแบบซิงค์เฟรม)
-    private synchronized void cancelViewInject() {
+    private void cancelViewInject() {
         injectHandler.removeCallbacks(injectRunnable);
         injectHandler.removeCallbacks(pandaTick);
-        aimHandler.removeCallbacks(aimTick); // [AIM THREAD]
-        aimScheduled = false;
         injectHandler.removeCallbacks(idleRecenter);
         recenterArmed = false;
         injectScheduled = false;
@@ -425,7 +440,7 @@ public class MouseController {
     }
 
     // UP ที่ตำแหน่งจริงของนิ้ว แล้ว DOWN ใหม่
-    private synchronized void recenterTo(float nx, float ny) {
+    private void recenterTo(float nx, float ny) {
         if (mouseMoveToken != 0) {
             final float ux = (float) viewX, uy = (float) viewY;
             TouchSimulator.simulateUp(mouseMoveToken, 2, Math.round(ux), Math.round(uy));
@@ -613,7 +628,7 @@ public class MouseController {
     }
 
     private void applyViewHz(int hz) {
-        int newHz = hz; // [ทดลอง] เดิมล็อกไว้ 250
+        int newHz = (hz <= 0) ? 0 : Math.max(30, Math.min(1000, hz));
         if (newHz == this.viewInjectHz) return;
         // สลับโหมดส่ง (Hz <-> ซิงค์เฟรม) ต้องเคลียร์งานที่นัดไว้ของโหมดเก่าก่อน
         cancelViewInject();
@@ -644,7 +659,7 @@ public class MouseController {
     // [แก้] รีคอย์: ขยับนิ้วเสมือนของโหมดมุมมองแบบสัมพัทธ์ (เรียกจาก main thread)
     // - ไม่ยกนิ้ว และปล่อยให้ลอยเลยขอบจอได้ (จำกัดแค่ ±limit)
     // - ถ้านิ้วเสมือนหลุดไปแล้ว (token = 0 หรือไม่ได้กดอยู่จริง) ให้วางกลับที่ตำแหน่งล่าสุดแทนที่จะทิ้ง MOVE เงียบๆ
-    public synchronized void injectMove(float dx, float dy) {
+    public void injectMove(float dx, float dy) {
         if (destroyed || isPaused || !isMouseMode) return;
 
         if (mouseMoveToken == 0 || !TouchSimulator.isPointerDown(2)) {
@@ -831,7 +846,7 @@ public class MouseController {
 
     // ขนาดจอจริงเปลี่ยนได้ (หมุนจอ ฯลฯ)
     @SuppressWarnings("deprecation")
-    public synchronized void refreshScreenSize() {
+    public void refreshScreenSize() {
         try {
             if (windowManager == null) return;
             android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
@@ -994,16 +1009,10 @@ public class MouseController {
         }
 
         // ระบบคงที่และระบบบิตใช้จังหวะส่งตำแหน่งเดียวกัน (แบบ Panda)
-        // [ทดลอง] ส่งตามจังหวะบนเธรดเมาส์แยก ไม่รอ main thread
-        synchronized (this) {
-            if (!aimScheduled) {
-                aimScheduled = true;
-                aimHandler.post(aimTick);
-            }
-        }
+        if (!injectScheduled) pandaTick.run();
     }
 
-    private synchronized void doViewInject() {
+    private void doViewInject() {
         injectScheduled = false;
         if (destroyed || isPaused || !isMouseMode || mouseMoveToken == 0) return;
 
@@ -1089,84 +1098,6 @@ public class MouseController {
         }
     }
 
-    // [AIM THREAD] view movement math (formulas unchanged), shared by both mouse paths
-    private synchronized void applyAim(float sumDx, float sumDy, float gain) {
-        // คำนวณ dt เสมอ เพื่อใช้ตรวจจับ "ช่วงเงียบ" ของระบบคงที่ด้วย
-        long nowNs = System.nanoTime();
-        float rawDt = lastMoveNs == 0 ? 8f : (nowNs - lastMoveNs) / 1_000_000f;
-        lastMoveNs = nowNs;
-        float dtMsFull = Math.max(1f, Math.min(1000f, rawDt));
-
-        // กันเหวี่ยงแรงเกินจนพิกัดกระโดดไกลในเฟรมเดียว
-        final float MAX_FRAME_DELTA = 1500f;
-        final float MAX_FRAME_DELTA_X = 1_000_000f;
-
-        float dx = Math.max(-MAX_FRAME_DELTA_X, Math.min(MAX_FRAME_DELTA_X, sumDx));
-        float dy = Math.max(-MAX_FRAME_DELTA, Math.min(MAX_FRAME_DELTA, sumDy));
-
-        // Straight Line Correction (ทั้งแกน X และ Y) ใช้ได้ทั้งระบบคงที่และระบบบิต
-        applyStraightLine(dx, dy, dtMsFull);
-        dx = slcOut[0];
-        dy = slcOut[1];
-
-        if (bitMode) {
-            moveViewBit(sumDx, sumDy, dtMsFull);
-            return;
-        }
-
-        // ===== ระบบคงที่ =====
-        // สูตรแบบ Panda: ขยับเมาส์ x ความไว x 2^(-5 x 0.25)
-        float mvX = dx * gain * (viewSensX / VIEW_SPEED_SCALE_X) * CONST_PANDA_BASE * CONST_X_TRIM * MY_X;
-        float mvY = dy * gain * ((dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE * CONST_X_TRIM * MY_Y;
-
-        // ระบบคงที่: ไม่ลดความเร็วตามระยะ ความไวในจอและนอกจอเท่ากัน
-
-        final double xLim = maxScreenWidth * CONST_X_LIMIT_SCREENS;
-        final double yLim = maxScreenHeight * VIEW_Y_LIMIT_SCREENS;
-        viewX = Math.max(-xLim, Math.min(maxScreenWidth + xLim, viewX + mvX));
-        viewY = Math.max(-yLim, Math.min(maxScreenHeight + yLim, viewY + mvY));
-    }
-
-    // [AIM THREAD] kbgrab mouse movement in view mode runs off the main thread
-    private final android.os.HandlerThread aimThread =
-            new android.os.HandlerThread("MouseAim", android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY);
-    private final android.os.Handler aimHandler;
-    { aimThread.start(); aimHandler = new android.os.Handler(aimThread.getLooper()); }
-    private boolean aimScheduled = false;
-    private double aimSentX, aimSentY;
-
-    private final Runnable aimTick = new Runnable() {
-        @Override
-        public void run() {
-            synchronized (MouseController.this) {
-                aimScheduled = false;
-                if (destroyed || isPaused || !isMouseMode || mouseMoveToken == 0) return;
-                final long now = android.os.SystemClock.uptimeMillis();
-                if (viewX != aimSentX || viewY != aimSentY) {
-                    doViewInject();
-                    aimSentX = viewX;
-                    aimSentY = viewY;
-                    aimActiveMs = now;
-                } else if (now - aimActiveMs > IDLE_STOP_MS) return;
-                aimScheduled = true;
-                aimNextMs = Math.max(now + 1L, aimNextMs + Math.max(1L, 1000L / (viewInjectHz > 0 ? viewInjectHz : 250)));
-                aimHandler.postAtTime(this, aimNextMs);
-            }
-        }
-    };
-
-    // Returns false when the main thread has to handle this movement (cursor mode, finger must be placed again, ...)
-    public synchronized boolean onGrabAimMove(int dx, int dy) {
-        if (destroyed || isPaused || typingMode || !isMouseMode || recenterIdleMs > 0
-                || mouseMoveToken == 0 || !TouchSimulator.isPointerDown(2)) return false;
-        applyAim(dx, dy, mouseSensitivity);
-        if (!aimScheduled) {
-            aimScheduled = true;
-            aimHandler.post(aimTick);
-        }
-        return true;
-    }
-
     private void handlePointerEvent(MotionEvent e) {
         if (MOUSE_DIAG) {
             diagEvents++;
@@ -1232,11 +1163,11 @@ public class MouseController {
                     sumDy += e.getHistoricalY(h);
                 }
 
-                eventListener.onMouseMoved(sumDx, sumDy); // [URUME]
+                if (isMouseMode) eventListener.onMouseMoved(sumDx, sumDy); // [URUME] ส่งเฉพาะตอนล็อคเมาส์
                 float speed = (float) Math.hypot(sumDx, sumDy);
                 // โหมดมุมมอง: ความเร็วคงที่ไม่มีความเร่ง / โหมดเคอร์เซอร์ปกติ: มีความเร่งเหมือนเดิม
                 float gain = isMouseMode
-                        ? mouseSensitivity // [แก้] คืนให้ฟังสไลเดอร์ แต่ไม่เอา speed มาคูณซ้ำ (ไม่มีความเร่งตามความเร็วขยับ)
+                        ? 2.0f // หันในเกมคงที่ ไม่ขึ้นกับแถบความเร็วเมาส์
                         : mouseSensitivity * (0.5f + Math.min(speed, 1f) * 0.0625f);
 
                 if (isMouseMode) {
@@ -1254,23 +1185,60 @@ public class MouseController {
                         lostPointerStreak = 0;
                     }
                     final int lostLimit = pressing ? 3 : LOST_POINTER_STREAK_LIMIT;
-                    synchronized (this) {
-                        if (tokenGone || lostPointerStreak >= lostLimit) {
-                            android.util.Log.d("MouseDbg", "re-down tokenGone=" + tokenGone + " " + dbg());
-                            lostPointerStreak = 0;
-                            // [EDGE FIX] วางนิ้วใหม่ในโซนปลอดภัย ไม่ใช่ขอบจอ (กันท่าทางกลับหน้าโฮม/ลากแถบแจ้งเตือน)
-                            viewX = Math.max(maxScreenWidth * DOWN_SAFE_X_MIN, Math.min(maxScreenWidth * DOWN_SAFE_X_MAX, viewX));
-                            viewY = Math.max(maxScreenHeight * DOWN_SAFE_Y_MIN, Math.min(maxScreenHeight * DOWN_SAFE_Y_MAX, viewY));
-                            mouseMoveToken = TouchSimulator.simulateDown(2, Math.round((float) viewX), Math.round((float) viewY));
-                            anchorX = viewX;
-                            anchorY = viewY;
-                        }
+                    if (tokenGone || lostPointerStreak >= lostLimit) {
+                        android.util.Log.d("MouseDbg", "re-down tokenGone=" + tokenGone + " " + dbg());
+                        lostPointerStreak = 0;
+                        // [EDGE FIX] วางนิ้วใหม่ในโซนปลอดภัย ไม่ใช่ขอบจอ (กันท่าทางกลับหน้าโฮม/ลากแถบแจ้งเตือน)
+                        viewX = Math.max(maxScreenWidth * DOWN_SAFE_X_MIN, Math.min(maxScreenWidth * DOWN_SAFE_X_MAX, viewX));
+                        viewY = Math.max(maxScreenHeight * DOWN_SAFE_Y_MIN, Math.min(maxScreenHeight * DOWN_SAFE_Y_MAX, viewY));
+                        mouseMoveToken = TouchSimulator.simulateDown(2, Math.round((float) viewX), Math.round((float) viewY));
+                        anchorX = viewX;
+                        anchorY = viewY;
                     }
+
+                    // คำนวณ dt เสมอ เพื่อใช้ตรวจจับ "ช่วงเงียบ" ของระบบคงที่ด้วย
+                    long nowNs = System.nanoTime();
+                    float rawDt = lastMoveNs == 0 ? 8f : (nowNs - lastMoveNs) / 1_000_000f;
+                    lastMoveNs = nowNs;
+                    float dtMsFull = Math.max(1f, Math.min(1000f, rawDt));
+
+                    // กันเหวี่ยงแรงเกินจนพิกัดกระโดดไกลในเฟรมเดียว
+                    final float MAX_FRAME_DELTA = 1500f;
+                    final float MAX_FRAME_DELTA_X = 1_000_000f;
+
+                    float dx = Math.max(-MAX_FRAME_DELTA_X, Math.min(MAX_FRAME_DELTA_X, sumDx));
+                    float dy = Math.max(-MAX_FRAME_DELTA, Math.min(MAX_FRAME_DELTA, sumDy));
+
+                    // Straight Line Correction (ทั้งแกน X และ Y) ใช้ได้ทั้งระบบคงที่และระบบบิต
+                    applyStraightLine(dx, dy, dtMsFull);
+                    dx = slcOut[0];
+                    dy = slcOut[1];
 
                     // ขอให้ระบบส่ง event เมาส์มาทันที ไม่รอรวมตามเฟรม
                     requestUnbufferedForEvent(e);
-                    applyAim(sumDx, sumDy, gain);
-                    if (!bitMode) armIdleRecenter();
+
+                    if (bitMode) {
+                        moveViewBit(sumDx, sumDy, dtMsFull);
+                        scheduleViewInject();
+                        break;
+                    }
+
+                    armIdleRecenter();
+
+                    // ===== ระบบคงที่ =====
+                    preventViewFreeze();
+                    // สูตรแบบ Panda: ขยับเมาส์ x ความไว x 2^(-5 x 0.25)
+                    float mvX = dx * gain * (viewSensX / VIEW_SPEED_SCALE_X) * CONST_PANDA_BASE * CONST_X_TRIM;
+                    float mvY = dy * gain * ((dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE * CONST_Y_TRIM;
+                    // ชดเชยตามระยะจากจุดวางนิ้ว
+                    mvX *= pandaDistFactor(viewX - anchorX);
+                    // แกน Y ไม่หน่วงตามระยะ: เร็วเท่ากันตลอด (ชดเชยระยะเหลือแค่แกน X)
+
+                    final double xLim = maxScreenWidth * CONST_X_LIMIT_SCREENS;
+                    final double yLim = maxScreenHeight * VIEW_Y_LIMIT_SCREENS;
+                    viewX = Math.max(-xLim, Math.min(maxScreenWidth + xLim, viewX + mvX));
+                    viewY = Math.max(-yLim, Math.min(maxScreenHeight + yLim, viewY + mvY));
+
                     scheduleViewInject();
                     break;
 
@@ -1515,7 +1483,7 @@ public class MouseController {
         setMouseMode(!isMouseMode);
     }
 
-    public synchronized void setMouseMode(boolean active) {
+    public void setMouseMode(boolean active) {
         if (destroyed) return;
         refreshScreenSize();
         boolean wasMouseMode = isMouseMode;
@@ -1648,7 +1616,7 @@ public class MouseController {
         return isMouseMode;
     }
 
-    public synchronized void releaseMouseState() {
+    public void releaseMouseState() {
         grabButtons = 0;
         rightDown = false;
         prevSecondary = false;
@@ -1689,9 +1657,8 @@ public class MouseController {
         }
     }
 
-    public synchronized void destroy() {
+    public void destroy() {
         destroyed = true;
-        aimThread.quitSafely(); // [AIM THREAD]
         cancelViewInject();
         injectHandler.removeCallbacks(captureRunnable);
         // ไม่ inject UP ตรงนี้ (กัน main thread ค้างตอนปิด) FloatingService จะ CANCEL ทุกนิ้วให้เอง
