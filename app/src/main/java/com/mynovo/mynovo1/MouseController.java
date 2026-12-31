@@ -1069,7 +1069,7 @@ public class MouseController {
         float sumDy = dy;
 
         eventListener.onMouseMoved(sumDx, sumDy); // [URUME]
-        float gain = 2.0f; // หันในเกมคงที่ ไม่ขึ้นกับแถบความเร็วเมาส์
+        float gain = mouseSensitivity * 0.5f; // ค่าแถบ 4.0 = เร็วเท่าเดิม (2.0)
 
         boolean tokenGone = mouseMoveToken == 0;
         boolean reportedUp = !tokenGone && !TouchSimulator.isPointerDown(2);
@@ -1233,7 +1233,7 @@ public class MouseController {
                 float speed = (float) Math.hypot(sumDx, sumDy);
                 // โหมดมุมมอง: ความเร็วคงที่ไม่มีความเร่ง / โหมดเคอร์เซอร์ปกติ: มีความเร่งเหมือนเดิม
                 float gain = isMouseMode
-                        ? 2.0f // หันในเกมคงที่ ไม่ขึ้นกับแถบความเร็วเมาส์
+                        ? mouseSensitivity * 0.5f // ค่าแถบ 4.0 = เร็วเท่าเดิม (2.0)
                         : mouseSensitivity * (0.5f + Math.min(speed, 1f) * 0.0625f);
 
                 if (isMouseMode) {
@@ -1703,6 +1703,10 @@ public class MouseController {
             mouseMoveToken = 0;
         }
     }
+
+    // ตำแหน่งเคอร์เซอร์ปัจจุบัน ให้ FloatingService ใช้กับลูกกลิ้ง
+    public float getCursorX() { return cursorX; }
+    public float getCursorY() { return cursorY; }
 
     public void updateSensitivity(float sensitivity) {
         this.mouseSensitivity = sensitivity;
