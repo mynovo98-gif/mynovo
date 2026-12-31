@@ -160,6 +160,9 @@ public class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         installCrashLog();
 
+        // [Discord] ส่ง Activity ให้ Social SDK ก่อนใช้งาน กันแครช Context เป็น null
+        com.discord.socialsdk.DiscordSocialSdkInit.setEngineActivity(this);
+
         // [SECURITY] เช็กว่า APK นี้เซ็นด้วยคีย์ release ของเราจริง ถ้าไม่ตรงให้ปิดแอปทันที
         if (!SignatureVerifier.isAppIntact(this)) {
             new android.app.AlertDialog.Builder(this)
@@ -648,7 +651,7 @@ public class MainActivity extends AppCompatActivity {
         card.setPadding(dp(16), dp(8), dp(16), dp(8));
 
         TextView title = new TextView(this);
-        title.setText("ข้อมูลเครื่อง v2");
+        title.setText("ข้อมูลเครื่อง");
         title.setTextColor(Color.parseColor("#7DD3FC"));
         title.setTextSize(14f);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
