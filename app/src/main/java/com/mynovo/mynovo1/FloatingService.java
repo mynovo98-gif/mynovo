@@ -1392,6 +1392,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 mouseLeftToken = 0;
                 mouseController.toggleMouseMode(); // leave view mode -> normal cursor
                 bringCursorToFront();
+                refreshUrume(); // [INPUT OVERLAY LOCK ONLY] ออกจากโหมดล็อค -> ซ่อน overlay
             }
             isMouseMode = mouseController.isMouseActive();
         } catch (Throwable t) {
@@ -1440,7 +1441,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     @Override
     public void onMouseMoved(float dx, float dy) {
-        if (urume != null && !isMouseMode) urume.onMouseMove(dx, dy); // [URUME] ไม่วาดตามเมาส์ตอนล็อกเมาส์ (ลดสั่น)
+        if (urume != null && isMouseMode) urume.onMouseMove(dx, dy); // [URUME] วาดตามเมาส์เฉพาะตอนล็อคเมาส์
     }
 
     @Override
@@ -4908,7 +4909,9 @@ public class FloatingService extends Service implements MouseController.MouseEve
         if (destroyed || windowManager == null) return;
         try {
             SharedPreferences pet = getSharedPreferences("MynovoCore", MODE_PRIVATE);
-            if (!vipOk() || !isTargetInForeground || !pet.getBoolean("pet_on", true)) { removeUrume(); return; } // [VIP]
+            // [INPUT OVERLAY LOCK ONLY] โชว์เฉพาะตอนล็อคเมาส์ (isMouseActive) เท่านั้น
+            if (!vipOk() || !isTargetInForeground || !pet.getBoolean("pet_on", true)
+                    || mouseController == null || !mouseController.isMouseActive()) { removeUrume(); return; } // [VIP]
             if (urume == null) {
                 int style = pet.getInt("pet_style", 0);
                 urume = style == 0 ? new StandardOverlay(ui())
@@ -7183,6 +7186,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
         mouseController.toggleMouseMode();
         isMouseMode = mouseController.isMouseActive();
+        refreshUrume(); // [INPUT OVERLAY LOCK ONLY] อัปเดตการโชว์/ซ่อนตามสถานะล็อคใหม่
     }
 
     // Always-visible scroll bar for ScrollViews (the Android default hides it until you scroll)
