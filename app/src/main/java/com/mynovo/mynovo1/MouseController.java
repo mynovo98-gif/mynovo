@@ -1059,6 +1059,74 @@ public class MouseController {
         sendGrabEvent(MotionEvent.ACTION_MOVE, dx, dy);
     }
 
+    // [AIM THREAD] เรียกตรงจากเธรดอ่านของ ShellServerClient (ไม่ใช่ main thread) เพื่อตัดหน่วงการ post
+    // เข้า main thread ตอนอยู่ในโหมดมุมมอง (isMouseMode) โดยทำตรรกะเดียวกับเคส ACTION_MOVE ใน
+    // handlePointerEvent() เฉพาะส่วนที่จำเป็นกับการหมุนกล้อง (ไม่มีปุ่มกดมาด้วยใน event นี้)
+    // คืนค่า true = จัดการที่นี่แล้ว (ผู้เรียกไม่ต้อง post เข้า onGrabMouseMove อีก)
+    // คืนค่า false = ยังไม่อยู่ในโหมดมุมมอง (หรือยังไม่พร้อม) ให้ผู้เรียกใช้เส้นทางเดิมผ่าน main thread
+    public boolean onGrabAimMove(int dx, int dy) {
+        if (destroyed || isPaused || typingMode || !isMouseMode) return false;
+
+        float sumDx = dx;
+        float sumDy = dy;
+
+        eventListener.onMouseMoved(sumDx, sumDy); // [URUME] ส่งเฉพาะตอนล็อคเมาส์
+        float gain = 2.0f; // หันในเกมคงที่ ไม่ขึ้นกับแถบความเร็วเมาส์
+
+        boolean tokenGone = mouseMoveToken == 0;
+        boolean reportedUp = !tokenGone && !TouchSimulator.isPointerDown(2);
+        if (reportedUp) {
+            lostPointerStreak++;
+        } else {
+            lostPointerStreak = 0;
+        }
+        final int lostLimit = pressing ? 3 : LOST_POINTER_STREAK_LIMIT;
+        if (tokenGone || lostPointerStreak >= lostLimit) {
+            android.util.Log.d("MouseDbg", "re-down tokenGone=" + tokenGone + " " + dbg());
+            lostPointerStreak = 0;
+            viewX = Math.max(maxScreenWidth * DOWN_SAFE_X_MIN, Math.min(maxScreenWidth * DOWN_SAFE_X_MAX, viewX));
+            viewY = Math.max(maxScreenHeight * DOWN_SAFE_Y_MIN, Math.min(maxScreenHeight * DOWN_SAFE_Y_MAX, viewY));
+            mouseMoveToken = TouchSimulator.simulateDown(2, Math.round((float) viewX), Math.round((float) viewY));
+            anchorX = viewX;
+            anchorY = viewY;
+        }
+
+        long nowNs = System.nanoTime();
+        float rawDt = lastMoveNs == 0 ? 8f : (nowNs - lastMoveNs) / 1_000_000f;
+        lastMoveNs = nowNs;
+        float dtMsFull = Math.max(1f, Math.min(1000f, rawDt));
+
+        final float MAX_FRAME_DELTA = 1500f;
+        final float MAX_FRAME_DELTA_X = 1_000_000f;
+
+        float fdx = Math.max(-MAX_FRAME_DELTA_X, Math.min(MAX_FRAME_DELTA_X, sumDx));
+        float fdy = Math.max(-MAX_FRAME_DELTA, Math.min(MAX_FRAME_DELTA, sumDy));
+
+        applyStraightLine(fdx, fdy, dtMsFull);
+        fdx = slcOut[0];
+        fdy = slcOut[1];
+
+        if (bitMode) {
+            moveViewBit(sumDx, sumDy, dtMsFull);
+            scheduleViewInject();
+            return true;
+        }
+
+        armIdleRecenter();
+        preventViewFreeze();
+        float mvX = fdx * gain * (viewSensX / VIEW_SPEED_SCALE_X) * CONST_PANDA_BASE * CONST_X_TRIM;
+        float mvY = fdy * gain * ((fdy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE * CONST_Y_TRIM;
+        mvX *= pandaDistFactor(viewX - anchorX);
+
+        final double xLim = maxScreenWidth * CONST_X_LIMIT_SCREENS;
+        final double yLim = maxScreenHeight * VIEW_Y_LIMIT_SCREENS;
+        viewX = Math.max(-xLim, Math.min(maxScreenWidth + xLim, viewX + mvX));
+        viewY = Math.max(-yLim, Math.min(maxScreenHeight + yLim, viewY + mvY));
+
+        scheduleViewInject();
+        return true;
+    }
+
     // code = Linux button code, down = กด/ปล่อย
     public void onGrabMouseButton(int code, boolean down) {
         final int bit;

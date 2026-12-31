@@ -209,7 +209,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     // otherwise the game loses focus while starting and the screen stays black
     private static final long ENTRY_DELAY_MS = 600;
     private long kbGrabNotBefore = 0;
-    private static final long BUILD_DELAY_MS = 150; // [FAST OPEN] overlay build delay
+    private static final long BUILD_DELAY_MS = 300; // [FAST OPEN] overlay build delay
 
     private volatile boolean isTargetInForeground = true;
 
