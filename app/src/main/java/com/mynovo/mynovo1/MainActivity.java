@@ -159,7 +159,6 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         installCrashLog();
-        com.discord.socialsdk.DiscordSocialSdkInit.setEngineActivity(this); // สถานะ Discord
 
         // [SECURITY] เช็กว่า APK นี้เซ็นด้วยคีย์ release ของเราจริง ถ้าไม่ตรงให้ปิดแอปทันที
         if (!SignatureVerifier.isAppIntact(this)) {
@@ -672,7 +671,85 @@ public class MainActivity extends AppCompatActivity {
         info.setTextColor(Color.WHITE);
         info.setTextSize(12f);
         card.addView(info);
+
+        // CPU / GPU
+        final TextView chip = new TextView(this);
+        chip.setTextColor(Color.WHITE);
+        chip.setTextSize(12f);
+        final String cpuLine = "CPU: " + cpuName()
+                + " (" + Runtime.getRuntime().availableProcessors() + " คอร์)";
+        chip.setText(cpuLine + "\nGPU: " + (cachedGpuName != null ? cachedGpuName : "กำลังตรวจสอบ..."));
+        card.addView(chip);
+
+        // อ่านชื่อ GPU ครั้งเดียวในเธรดพื้นหลัง แล้วเก็บไว้ใช้ครั้งต่อไป
+        if (cachedGpuName == null) {
+            new Thread(() -> {
+                final String gpu = readGpuName();
+                if (gpu != null) cachedGpuName = gpu;
+                runOnUiThread(() -> chip.setText(cpuLine + "\nGPU: " + (gpu != null ? gpu : "ไม่ทราบ")));
+            }).start();
+        }
         return card;
+    }
+
+    private static volatile String cachedGpuName;
+
+    // ชื่อชิป: Android 12+ อ่านรหัสรุ่นได้ตรงๆ รุ่นเก่ากว่านั้นใช้ชื่อฮาร์ดแวร์
+    private String cpuName() {
+        if (Build.VERSION.SDK_INT < 31) return Build.HARDWARE;
+        String model = Build.SOC_MODEL;
+        switch (model) {
+            case "SM8250": return "Snapdragon 865 (" + model + ")";
+            case "SM8350": return "Snapdragon 888 (" + model + ")";
+            case "SM8450": return "Snapdragon 8 Gen 1 (" + model + ")";
+            case "SM8475": return "Snapdragon 8+ Gen 1 (" + model + ")";
+            case "SM8550": return "Snapdragon 8 Gen 2 (" + model + ")";
+            case "SM8650": return "Snapdragon 8 Gen 3 (" + model + ")";
+            case "SM8750": return "Snapdragon 8 Elite (" + model + ")";
+            default: return Build.SOC_MANUFACTURER + " " + model;
+        }
+    }
+
+    // ชื่อ GPU ต้องถามผ่าน OpenGL จึงสร้าง context ชั่วคราวขนาด 1x1 (คืน null ถ้าอ่านไม่ได้)
+    private static String readGpuName() {
+        android.opengl.EGLDisplay display = android.opengl.EGL14.EGL_NO_DISPLAY;
+        android.opengl.EGLContext context = android.opengl.EGL14.EGL_NO_CONTEXT;
+        android.opengl.EGLSurface surface = android.opengl.EGL14.EGL_NO_SURFACE;
+        try {
+            display = android.opengl.EGL14.eglGetDisplay(android.opengl.EGL14.EGL_DEFAULT_DISPLAY);
+            int[] version = new int[2];
+            if (!android.opengl.EGL14.eglInitialize(display, version, 0, version, 1)) return null;
+
+            android.opengl.EGLConfig[] configs = new android.opengl.EGLConfig[1];
+            int[] count = new int[1];
+            int[] configAttrs = {
+                    android.opengl.EGL14.EGL_RENDERABLE_TYPE, android.opengl.EGL14.EGL_OPENGL_ES2_BIT,
+                    android.opengl.EGL14.EGL_SURFACE_TYPE, android.opengl.EGL14.EGL_PBUFFER_BIT,
+                    android.opengl.EGL14.EGL_NONE};
+            if (!android.opengl.EGL14.eglChooseConfig(display, configAttrs, 0, configs, 0, 1, count, 0)
+                    || count[0] == 0) return null;
+
+            context = android.opengl.EGL14.eglCreateContext(display, configs[0],
+                    android.opengl.EGL14.EGL_NO_CONTEXT,
+                    new int[]{android.opengl.EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, android.opengl.EGL14.EGL_NONE}, 0);
+            surface = android.opengl.EGL14.eglCreatePbufferSurface(display, configs[0],
+                    new int[]{android.opengl.EGL14.EGL_WIDTH, 1, android.opengl.EGL14.EGL_HEIGHT, 1,
+                            android.opengl.EGL14.EGL_NONE}, 0);
+            if (!android.opengl.EGL14.eglMakeCurrent(display, surface, surface, context)) return null;
+
+            return android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_RENDERER);
+        } catch (Throwable t) {
+            Log.w("GPU", "readGpuName failed: " + t);
+            return null;
+        } finally {
+            if (display != android.opengl.EGL14.EGL_NO_DISPLAY) {
+                android.opengl.EGL14.eglMakeCurrent(display, android.opengl.EGL14.EGL_NO_SURFACE,
+                        android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_CONTEXT);
+                if (surface != android.opengl.EGL14.EGL_NO_SURFACE) android.opengl.EGL14.eglDestroySurface(display, surface);
+                if (context != android.opengl.EGL14.EGL_NO_CONTEXT) android.opengl.EGL14.eglDestroyContext(display, context);
+                android.opengl.EGL14.eglReleaseThread();
+            }
+        }
     }
 
     // ===================== ระบบ Account (Firebase Email/Password) =====================
