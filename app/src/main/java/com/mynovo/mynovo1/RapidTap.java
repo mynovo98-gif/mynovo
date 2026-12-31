@@ -24,8 +24,8 @@ import android.os.SystemClock;
 public class RapidTap {
     public static final float MIN_RATE = 1f;
     public static final float MAX_RATE = 30f;
-    private static final long MIN_PRESS_MS = 1L;
-    public static final long MIN_INTERVAL_MS = 1L;
+    private static final long MIN_PRESS_MS = 8L; // [FIX] กดสั้นกว่านี้เกมอาจไม่ทันเห็น
+    public static final long MIN_INTERVAL_MS = 16L; // [FIX] เพดานราว 60 ครั้ง/วินาที กันคิว inject ล้น
 
     // event ที่ค้างในคิว TouchSimulator ได้สูงสุดกี่ตัวก่อนจะข้ามรอบแตะ
     private static final int MAX_PENDING = 3;
@@ -157,7 +157,7 @@ public class RapidTap {
             token = TouchSimulator.simulateDown(pointerId, Math.round(x), Math.round(y));
             isDown = token != 0;
 
-            long press = Math.min(pressMs, Math.max(MIN_PRESS_MS, interval - 1L));
+            long press = Math.min(pressMs, Math.max(MIN_PRESS_MS, interval / 2)); // [FIX] เหลือช่วงปล่อยให้เกมเห็นเสมอ
             handler.postAtTime(upRunnable, start + press);
             // [สมูท] คำนวณรอบถัดไปจากเวลาที่ "ตั้งใจ" ไม่ใช่เวลาที่ทำงานจริง (ถ้าช้าไปไม่เกิน 1 interval)
             // จังหวะจึงไม่เพี้ยนสะสม แต่ต้องเว้นหลังปล่อยนิ้ว2ms (ยกเว้นตั้งช่วงสั้นมาก) ไม่ให้ขึ้น-ลงติดกันจนเกมรวมเป็นแตะเดียว

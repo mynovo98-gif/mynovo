@@ -1105,7 +1105,7 @@ public class MouseController {
         fdy = slcOut[1];
 
         if (bitMode) {
-            moveViewBit(sumDx, sumDy, dtMsFull);
+            moveViewBit(fdx, fdy, dtMsFull); // [FIX] ใช้ค่าหลัง Straight Line Correction
             scheduleViewInject();
             return true;
         }
@@ -1284,7 +1284,7 @@ public class MouseController {
                     requestUnbufferedForEvent(e);
 
                     if (bitMode) {
-                        moveViewBit(sumDx, sumDy, dtMsFull);
+                        moveViewBit(dx, dy, dtMsFull); // [FIX] ใช้ค่าหลัง Straight Line Correction
                         scheduleViewInject();
                         break;
                     }
@@ -1678,11 +1678,24 @@ public class MouseController {
         }
     }
 
+    // [WHEEL] ตำแหน่งเคอร์เซอร์ปัจจุบัน ให้ FloatingService ใช้เลื่อน/กดด้วยลูกกลิ้ง
+    public float getCursorX() { return cursorX; }
+    public float getCursorY() { return cursorY; }
+
     public boolean isMouseActive() {
         return isMouseMode;
     }
 
     public void releaseMouseState() {
+        // [FIX] แจ้งปล่อยปุ่มขวา/ปุ่มเสริมก่อนรีเซ็ตตัวแปร กันปุ่มค้าง
+        if (rightDown) eventListener.onRightReleased();
+        if (prevBack) eventListener.onMouseExtraButton(60004, false);
+        if (prevFwd) eventListener.onMouseExtraButton(60005, false);
+        if (prevMid) eventListener.onMouseExtraButton(60003, false);
+        // [FIX] โหมดเคอร์เซอร์: ส่ง UP ให้ UI กันลากเมนูค้าง
+        if (pressing && !isMouseMode) {
+            eventListener.onMouseClickUI(cursorX, cursorY, MotionEvent.ACTION_UP);
+        }
         grabButtons = 0;
         rightDown = false;
         prevSecondary = false;

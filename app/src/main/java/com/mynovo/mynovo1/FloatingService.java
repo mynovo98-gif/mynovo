@@ -337,6 +337,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private void releaseAllTapHolds() {
+        stopWheelScroll();   // [WHEEL]
+        releaseWheelClick(); // [WHEEL]
         handler.removeCallbacksAndMessages(delayToken); // drop presses that have not happened yet
         for (Integer p : new ArrayList<>(tapHeldPtr.values())) TouchSimulator.simulateRelease(p);
         for (Integer p : new ArrayList<>(delayedPtrs)) TouchSimulator.simulateRelease(p);
@@ -1616,9 +1618,97 @@ public class FloatingService extends Service implements MouseController.MouseEve
             return;
         }
         if (scrollOpenWindow(amount)) return;
+        // [WHEEL] โหมดเคอร์เซอร์ + ไม่ได้ตั้งปุ่มให้ลูกกลิ้ง = เลื่อนหน้าจอตรงเคอร์เซอร์
+        if (canUseWheelOnScreen() && !hasMouseMapping(code)) {
+            wheelScroll(amount);
+            return;
+        }
         if (tapDebounced(0x8000 + code)) return;
         dispatchMouseKey(code, true);
         dispatchMouseKey(code, false);
+    }
+
+    // ===== [WHEEL] ลูกกลิ้งในโหมดเคอร์เซอร์: เลื่อนและกดตรงตำแหน่งเคอร์เซอร์ =====
+    private static final int WHEEL_SCROLL_PTR = 30;
+    private static final int WHEEL_CLICK_PTR = 31;
+    private static final int WHEEL_STEP_DP = 60;      // ระยะเลื่อนต่อ 1 คลิกลูกกลิ้ง (มาก = เลื่อนเร็ว)
+    private static final long WHEEL_FRAME_MS = 8L;
+    private static final long WHEEL_LIFT_MS = 90L;    // หยุดหมุนนานเท่านี้จึงยกนิ้ว (กันหน้าจอไหลต่อ)
+    private boolean wheelScrolling = false;
+    private boolean wheelClickHeld = false;
+    private float wheelX, wheelY, wheelTargetY;
+    private long wheelLastAt = 0;
+
+    private boolean canUseWheelOnScreen() {
+        return mouseController != null && !mouseController.isMouseActive()
+                && !isEditModeActive() && isTargetInForeground;
+    }
+
+    private boolean hasMouseMapping(int code) {
+        if (fireRapidKeyId != -1 && idScan(fireRapidKeyId) == 0 && idKeyCode(fireRapidKeyId) == code) return true;
+        for (Map.Entry<View, Integer> e : buttonKeyMap.entrySet()) {
+            Integer v = e.getValue();
+            if (v != null && e.getKey() != null && idScan(v) == 0 && idKeyCode(v) == code) return true;
+        }
+        return false;
+    }
+
+    private final Runnable wheelTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!wheelScrolling) return;
+            float diff = wheelTargetY - wheelY;
+            if (Math.abs(diff) >= 1f) {
+                wheelY += diff * 0.35f;
+                TouchSimulator.simulateMoveF(0, WHEEL_SCROLL_PTR, wheelX, wheelY);
+            } else if (android.os.SystemClock.uptimeMillis() - wheelLastAt >= WHEEL_LIFT_MS) {
+                stopWheelScroll();
+                return;
+            }
+            handler.postDelayed(this, WHEEL_FRAME_MS);
+        }
+    };
+
+    private void wheelScroll(float amount) {
+        float step = (amount > 0f ? 1f : -1f) * dpToPx(WHEEL_STEP_DP);
+        float top = maxScreenHeight * 0.1f, bottom = maxScreenHeight * 0.9f;
+        // นิ้วจะชนขอบจอ -> ยกแล้ววางใหม่ที่เคอร์เซอร์
+        if (wheelScrolling && (wheelTargetY + step < top || wheelTargetY + step > bottom)) stopWheelScroll();
+        if (!wheelScrolling) {
+            wheelX = mouseController.getCursorX();
+            wheelY = Math.max(top, Math.min(bottom, mouseController.getCursorY()));
+            if (TouchSimulator.simulateDown(WHEEL_SCROLL_PTR, Math.round(wheelX), Math.round(wheelY)) == 0) return;
+            wheelTargetY = wheelY;
+            wheelScrolling = true;
+            handler.postDelayed(wheelTick, WHEEL_FRAME_MS);
+        }
+        wheelTargetY = Math.max(top, Math.min(bottom, wheelTargetY + step));
+        wheelLastAt = android.os.SystemClock.uptimeMillis();
+    }
+
+    private void stopWheelScroll() {
+        handler.removeCallbacks(wheelTick);
+        if (!wheelScrolling) return;
+        wheelScrolling = false;
+        TouchSimulator.simulateRelease(WHEEL_SCROLL_PTR);
+    }
+
+    private void pressWheelClick() {
+        stopWheelScroll();
+        float x = mouseController.getCursorX(), y = mouseController.getCursorY();
+        wheelClickHeld = true;
+        if (!onMouseClickUI(x, y, MotionEvent.ACTION_DOWN)) {
+            TouchSimulator.simulatePress(WHEEL_CLICK_PTR, Math.round(x), Math.round(y));
+        }
+    }
+
+    private void releaseWheelClick() {
+        if (!wheelClickHeld) return;
+        wheelClickHeld = false;
+        if (mouseController != null) {
+            onMouseClickUI(mouseController.getCursorX(), mouseController.getCursorY(), MotionEvent.ACTION_UP);
+        }
+        TouchSimulator.simulateRelease(WHEEL_CLICK_PTR);
     }
 
     // Trigger every on-screen button that is mapped to the given mouse code (no scan code)
@@ -1643,7 +1733,18 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 return;
             }
         }
-        if (isEditModeActive() || !isTargetInForeground) return;
+        // [WHEEL] ปล่อยปุ่มกลางที่กดค้างจากเคอร์เซอร์
+        if (!down && code == 60003 && wheelClickHeld) {
+            releaseWheelClick();
+            return;
+        }
+        // [FIX] บล็อกเฉพาะตอนกด ตอนปล่อยต้องผ่านเสมอ กันปุ่มค้าง
+        if (down && (isEditModeActive() || !isTargetInForeground)) return;
+        // [WHEEL] โหมดเคอร์เซอร์ + ไม่ได้ตั้งปุ่มให้ปุ่มกลาง = กดตรงเคอร์เซอร์
+        if (down && code == 60003 && canUseWheelOnScreen() && !hasMouseMapping(code)) {
+            pressWheelClick();
+            return;
+        }
 
         for (Map.Entry<View, Integer> e : new ArrayList<>(buttonKeyMap.entrySet())) {
             Integer v = e.getValue();
