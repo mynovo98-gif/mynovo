@@ -1068,7 +1068,7 @@ public class MouseController {
         float sumDx = dx;
         float sumDy = dy;
 
-        eventListener.onMouseMoved(sumDx, sumDy); // [URUME]
+        // [URUME] ไม่เรียก onMouseMoved จากเธรดอ่าน: FloatingService ส่งเข้า main thread ให้เอง (queueUrumeMove)
         float gain = 2.0f; // หันในเกมคงที่ ไม่ขึ้นกับแถบความเร็วเมาส์
 
         boolean tokenGone = mouseMoveToken == 0;
@@ -1229,7 +1229,7 @@ public class MouseController {
                     sumDy += e.getHistoricalY(h);
                 }
 
-                eventListener.onMouseMoved(sumDx, sumDy); // [URUME]
+                if (isMouseMode) eventListener.onMouseMoved(sumDx, sumDy); // [URUME] เฉพาะตอนล็อคเมาส์
                 float speed = (float) Math.hypot(sumDx, sumDy);
                 // โหมดมุมมอง: ความเร็วคงที่ไม่มีความเร่ง / โหมดเคอร์เซอร์ปกติ: มีความเร่งเหมือนเดิม
                 float gain = isMouseMode
