@@ -648,7 +648,7 @@ public class MainActivity extends AppCompatActivity {
         card.setPadding(dp(16), dp(8), dp(16), dp(8));
 
         TextView title = new TextView(this);
-        title.setText("ข้อมูลเครื่อง");
+        title.setText("ข้อมูลเครื่อง v2");
         title.setTextColor(Color.parseColor("#7DD3FC"));
         title.setTextSize(14f);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
