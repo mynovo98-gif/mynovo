@@ -17,6 +17,15 @@ public final class DiscordPresence {
     private static Context ctx;
     private static int waitTicks; // นับรอคำตอบจาก Discord (1 ครั้ง = 500 ms, -1 = ได้คำตอบแล้ว)
 
+    private static final long RETRY_MS = 15_000L;      // ไม่ตอบกลับ -> ลองใหม่
+    private static final long REFRESH_MS = 5 * 60_000L; // ส่งสถานะซ้ำ เผื่อแอป Discord ถูกปิดแล้วเปิดใหม่
+
+    private static final Runnable resend = new Runnable() {
+        @Override public void run() {
+            if (running && ctx != null) start(ctx);
+        }
+    };
+
     private static final Runnable pump = new Runnable() {
         @Override public void run() {
             if (!running) return;
@@ -26,7 +35,9 @@ public final class DiscordPresence {
                 log(s);
             } else if (waitTicks >= 0 && ++waitTicks == 20) {
                 waitTicks = -1;
-                log("Discord ไม่ตอบกลับใน 10 วินาที");
+                log("Discord ไม่ตอบกลับใน 10 วินาที จะลองใหม่");
+                handler.removeCallbacks(resend);
+                handler.postDelayed(resend, RETRY_MS);
             }
             handler.postDelayed(this, 500);
         }
@@ -65,6 +76,8 @@ public final class DiscordPresence {
         waitTicks = 0;
         nativeStart(APPLICATION_ID, startMillis);
         handler.post(pump);
+        handler.removeCallbacks(resend);
+        handler.postDelayed(resend, REFRESH_MS);
     }
 
     public static void stop() {
@@ -72,6 +85,7 @@ public final class DiscordPresence {
         running = false;
         startMillis = 0L;
         handler.removeCallbacks(pump);
+        handler.removeCallbacks(resend);
         nativeStop();
     }
 

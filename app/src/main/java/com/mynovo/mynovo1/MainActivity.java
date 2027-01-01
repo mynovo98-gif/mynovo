@@ -366,6 +366,9 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         if (!SignatureVerifier.isAppIntact(this)) return;
+        // [DISCORD] ส่งสถานะใหม่ทุกครั้งที่กลับเข้าแอป (เช่น เพิ่งเปิด Discord ทีหลัง)
+        com.discord.socialsdk.DiscordSocialSdkInit.setEngineActivity(this);
+        DiscordService.sync(this);
         // [lag fix] เล่น animation เครดิตต่อ
         try {
             if (creditsAnim != null && creditsAnim.isPaused()) creditsAnim.resume();

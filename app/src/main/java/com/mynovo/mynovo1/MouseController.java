@@ -1620,6 +1620,10 @@ public class MouseController {
         }
     }
 
+    // ตำแหน่งเคอร์เซอร์ปัจจุบัน (FloatingService ใช้กับล้อเมาส์)
+    public float getCursorX() { return cursorX; }
+    public float getCursorY() { return cursorY; }
+
     public boolean isMouseActive() {
         return isMouseMode;
     }
