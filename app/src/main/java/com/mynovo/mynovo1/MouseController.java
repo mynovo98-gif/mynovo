@@ -67,7 +67,7 @@ public class MouseController {
     // ในแอปเรา ช่อง X/Y = 1.0 เท่ากับค่าเริ่มต้นของ Panda (ใช้เฉพาะระบบคงที่)
     private static final float CONST_PANDA_BASE = (float) Math.pow(2.0, -5.0 * 0.25);
 
-    // เพดานระยะแกน X ของระบบคงที่ (กี่เท่าของความกว้างจอ) ตั้งสูงเพราะไม่วางนิ้วใหม่
+    // เพดานระยะแกน X ของระบบคงที่ (กี่เท่าของความกว้างจอ) ตั้งสูงเพราะไม่มีการยกนิ้ววางใหม่
     private static final float CONST_X_LIMIT_SCREENS = 1000f;
     private static final float DOWN_SAFE_X_MIN = 0.22f;
     private static final float DOWN_SAFE_X_MAX = 0.94f;
@@ -212,9 +212,6 @@ public class MouseController {
     // ===== Free Fire: Premium Sensitivity / Counter Acceleration / กันมุมมองค้าง (ระบบคงที่) =====
     private volatile boolean ffSensitivity = false; // ปิดการหน่วงตามระยะ (ทำให้ลากไวแล้วสั้น)
     private volatile float ffCounterAccel = 6f;      // สูง = หนืด, ต่ำ = เร่งมาก (1-12)
-    private volatile boolean ffAntiFreeze = true;
-    // นิ้วเสมือนห่างจุดวางเกินกี่เท่าของความกว้างจอ ถึงจะยกแล้ววางใหม่
-    private static final float FF_FREEZE_LIMIT_SCREENS = 1.5f;
 
     public void setFreefireSensitivity(boolean on) { ffSensitivity = on; }
 
@@ -222,16 +219,8 @@ public class MouseController {
         ffCounterAccel = Math.max(1f, Math.min(12f, value));
     }
 
-    public void setFreefireAntiViewFreezing(boolean on) { ffAntiFreeze = on; }
-
-    private void preventViewFreeze() {
-        if (!ffAntiFreeze || mouseMoveToken == 0) return;
-        final double limit = maxScreenWidth * FF_FREEZE_LIMIT_SCREENS;
-        if (Math.abs(viewX - anchorX) < limit && Math.abs(viewY - anchorY) < limit) return;
-        final float homeX = hasCustomTarget ? targetBtnX : maxScreenWidth * 0.75f;
-        final float homeY = hasCustomTarget ? targetBtnY : maxScreenHeight * 0.5f;
-        recenterTo(homeX, homeY);
-    }
+    // ระบบยกนิ้ววางใหม่ถูกถอดแล้ว เก็บเมธอดไว้กันไฟล์อื่น build พัง
+    public void setFreefireAntiViewFreezing(boolean on) {}
 
     // ===== แก้ไขค่าชดเชย (ระบบบิต): ลดความเร็วตามระยะจากจุดวางนิ้ว =====
     // ตัวคูณ = จุดตัด / (จุดตัด + ความชัน x ระยะ px x 0.1) -> ที่จุดวาง = 1.0
@@ -306,48 +295,8 @@ public class MouseController {
         outSensY = Math.max(0.05f, Math.min(5f, y));
     }
 
-    // ===== คืนนิ้วมุมมองกลับจุดเริ่มเมื่อเมาส์หยุด (ระบบคงที่) =====
-    // เกมเร่งความเร็วตามระยะจากจุดที่วางนิ้ว ถ้าไม่วางใหม่ การหันครั้งถัดไปจะเร็วกว่าครั้งแรก
-    private static final int DEFAULT_RECENTER_IDLE_MS = 80; // 0 = ปิด
-    private static final float RECENTER_MIN_DIST = 0.04f;   // ขยับไม่ถึง 4% ของจอ ไม่ต้องวางใหม่
-    private volatile int recenterIdleMs = DEFAULT_RECENTER_IDLE_MS;
-    private boolean recenterArmed = false;
-
-    public void setViewRecenterIdleMs(int ms) {
-        recenterIdleMs = Math.max(0, Math.min(1000, ms));
-    }
-
-    private final Runnable idleRecenter = new Runnable() {
-        @Override
-        public void run() {
-            recenterArmed = false;
-            final int wait = recenterIdleMs;
-            if (wait <= 0 || destroyed || isPaused || typingMode || !isMouseMode || bitMode
-                    || mouseMoveToken == 0) return;
-            final long idle = (System.nanoTime() - lastMoveNs) / 1_000_000L;
-            // ยังขยับอยู่ หรือกดยิงค้างอยู่ -> รอรอบหน้า
-            if (pressing || idle < wait) {
-                recenterArmed = true;
-                injectHandler.postDelayed(this, pressing ? wait : Math.max(1L, wait - idle));
-                return;
-            }
-            final float homeX = hasCustomTarget ? targetBtnX : maxScreenWidth * 0.75f;
-            final float homeY = Math.max(maxScreenHeight * DOWN_SAFE_Y_MIN, Math.min(maxScreenHeight * DOWN_SAFE_Y_MAX,
-                    hasCustomTarget ? targetBtnY : maxScreenHeight * 0.5f));
-            if (Math.abs(viewX - homeX) < maxScreenWidth * RECENTER_MIN_DIST
-                    && Math.abs(viewY - homeY) < maxScreenHeight * RECENTER_MIN_DIST) return;
-            cancelViewInject();
-            recenterTo(homeX, homeY); // UP ที่ตำแหน่งจริง แล้ว DOWN ที่จุดเริ่ม
-            sentX = viewX;
-            sentY = viewY;
-        }
-    };
-
-    private void armIdleRecenter() {
-        if (recenterArmed || recenterIdleMs <= 0) return;
-        recenterArmed = true;
-        injectHandler.postDelayed(idleRecenter, recenterIdleMs);
-    }
+    // ระบบยกนิ้ววางใหม่ถูกถอดแล้ว เก็บเมธอดไว้กันไฟล์อื่น build พัง
+    public void setViewRecenterIdleMs(int ms) {}
 
     private final Context context;
     private final WindowManager windowManager;
@@ -436,8 +385,6 @@ public class MouseController {
     private void cancelViewInject() {
         injectHandler.removeCallbacks(injectRunnable);
         injectHandler.removeCallbacks(pandaTick);
-        injectHandler.removeCallbacks(idleRecenter);
-        recenterArmed = false;
         injectScheduled = false;
         if (frameQueued) {
             frameQueued = false;
@@ -445,22 +392,6 @@ public class MouseController {
                 Choreographer.getInstance().removeFrameCallback(frameCb);
             } catch (Exception ignored) {}
         }
-    }
-
-    // UP ที่ตำแหน่งจริงของนิ้ว แล้ว DOWN ใหม่
-    private void recenterTo(float nx, float ny) {
-        if (mouseMoveToken != 0) {
-            final float ux = (float) viewX, uy = (float) viewY;
-            TouchSimulator.simulateUp(mouseMoveToken, 2, Math.round(ux), Math.round(uy));
-        }
-        final float safeTop = maxScreenHeight * DOWN_SAFE_Y_MIN;
-        final float safeBottom = maxScreenHeight * DOWN_SAFE_Y_MAX;
-        ny = Math.max(safeTop, Math.min(safeBottom, ny));
-        viewX = nx;
-        viewY = ny;
-        mouseMoveToken = TouchSimulator.simulateDown(2, Math.round((float) viewX), Math.round((float) viewY));
-        anchorX = viewX;
-        anchorY = viewY;
     }
 
     // [แก้] ตัวเฝ้า pointer capture ถาวร (ตราบที่ไม่ pause / ไม่พิมพ์ / ไม่ destroy)
@@ -1248,7 +1179,6 @@ public class MouseController {
                     viewY = Math.max(-yLim, Math.min(maxScreenHeight + yLim, viewY + mvY));
 
                     scheduleViewInject();
-                    armIdleRecenter(); // หยุดเมาส์แล้ววางนิ้วกลับจุดเริ่ม
                     break;
 
                 } else {
