@@ -1331,21 +1331,6 @@ public class MainActivity extends AppCompatActivity {
         discordParams.setMargins(0, dp(10), 0, 0);
         layout.addView(swDiscord, discordParams);
 
-        // [ทดสอบ] แสดงผลการเชื่อมต่อ Discord บนหน้าตั้งค่า แตะเพื่อลองใหม่
-        final android.widget.TextView tvDiscord = new android.widget.TextView(this);
-        tvDiscord.setTextColor(Color.YELLOW);
-        tvDiscord.setTextSize(13f);
-        tvDiscord.setPadding(dp(16), dp(10), dp(16), dp(10));
-        tvDiscord.setTextIsSelectable(false);
-        tvDiscord.setOnClickListener(v -> DiscordService.sync(this));
-        layout.addView(tvDiscord);
-        tvDiscord.post(new Runnable() {
-            @Override public void run() {
-                tvDiscord.setText("สถานะ Discord: " + DiscordPresence.getStatus() + "\n(แตะเพื่อลองใหม่)");
-                if (tvDiscord.isAttachedToWindow()) tvDiscord.postDelayed(this, 1000);
-            }
-        });
-
         scroll.addView(layout);
         fragmentContainer.removeAllViews();
         fragmentContainer.addView(scroll);
