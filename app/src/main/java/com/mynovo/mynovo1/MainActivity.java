@@ -33,8 +33,11 @@ import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.GridView;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -626,6 +629,22 @@ public class MainActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         graphicsParams.setMargins(0, 0, dp(10), 0);
         gameHeaderRow.addView(btnGraphics, graphicsParams);
+
+        // ปุ่มความละเอียด (ถัดจากปุ่มคุณภาพภาพ) เปิดระบบปรับความละเอียดหน้าจอ + DPI
+        TextView btnResolution = new TextView(this);
+        btnResolution.setText(Lang.tr("ความละเอียด"));
+        btnResolution.setTextColor(Color.WHITE);
+        btnResolution.setTextSize(13f);
+        btnResolution.setTypeface(null, android.graphics.Typeface.BOLD);
+        btnResolution.setGravity(Gravity.CENTER);
+        btnResolution.setPadding(dp(20), dp(6), dp(20), dp(6));
+        styleBg(btnResolution, "#16A34A");
+        btnResolution.setOnClickListener(v -> showResolutionDialog());
+        LinearLayout.LayoutParams resolutionParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        resolutionParams.setMargins(0, 0, dp(10), 0);
+        gameHeaderRow.addView(btnResolution, resolutionParams);
+
         gameHeaderRow.addView(btnAddApp, addAppParams);
         leftColumn.addView(gameHeaderRow);
         topRow.addView(leftColumn);
@@ -1837,6 +1856,281 @@ public class MainActivity extends AppCompatActivity {
             v.setEnabled(enabled);
             v.setAlpha(enabled ? 1f : 0.5f);
         }
+    }
+
+    // ===== ระบบปรับความละเอียดหน้าจอ + DPI (สไตล์เดียวกับ K7XD Playtwo) ใช้ "wm size" / "wm density" ผ่าน Shizuku =====
+    private int resAspectW = 20, resAspectH = 9;     // สัดส่วนภาพที่เลือกอยู่ล่าสุด (จำไว้ข้ามการเปิดไดอะล็อก)
+    private int resSelectedW = 0, resSelectedH = 0;  // ความละเอียดที่เลือกอยู่ล่าสุด
+    private int resSelectedDpi = 0;                  // DPI ที่เลือกอยู่ล่าสุด (0 = ยังไม่เคยตั้ง)
+
+    private TextView sectionLabel(String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(Color.WHITE);
+        tv.setTextSize(14f);
+        tv.setTypeface(null, android.graphics.Typeface.BOLD);
+        tv.setPadding(0, dp(10), 0, dp(6));
+        return tv;
+    }
+
+    private View divider() {
+        View v = new View(this);
+        v.setBackgroundColor(Color.parseColor("#2A2F3D"));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 2);
+        p.setMargins(0, dp(10), 0, 0);
+        v.setLayoutParams(p);
+        return v;
+    }
+
+    private RadioButton makeRadio(String text) {
+        RadioButton rb = new RadioButton(this);
+        rb.setText(text);
+        rb.setTextColor(Color.WHITE);
+        rb.setTextSize(13f);
+        rb.setPadding(dp(6), dp(6), dp(16), dp(6));
+        return rb;
+    }
+
+    private View wrapScrollH(View child) {
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.addView(child);
+        return hs;
+    }
+
+    // เปิดไดอะล็อกปรับความละเอียดหน้าจอ + DPI
+    private void showResolutionDialog() {
+        final int[][] aspectPairs = {{4, 3}, {16, 9}, {20, 9}, {22, 9}};
+        final String[] aspectLabels = {"4:3", "16:9", "20:9", "22:9"};
+        // ด้านสั้นอ้างอิงที่ใช้คำนวณความกว้างตามสัดส่วนที่เลือก (ตรงกับชุดในแอปต้นแบบ)
+        final int[] refHeights = {540, 720, 900, 1080, 1440, 2160};
+        final int[] dpiPresets = {240, 320, 480};
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        styleBg(root, "#181C27");
+        root.setPadding(dp(18), dp(16), dp(18), dp(16));
+
+        TextView title = new TextView(this);
+        title.setText(Lang.tr("เพิ่ม"));
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(18f);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        root.addView(title);
+
+        // --- สัดส่วนภาพ ---
+        root.addView(sectionLabel(Lang.tr("สัดส่วนภาพ")));
+        final RadioGroup rgAspect = new RadioGroup(this);
+        rgAspect.setOrientation(LinearLayout.HORIZONTAL);
+        final RadioButton[] aspectBtns = new RadioButton[aspectLabels.length];
+        for (int i = 0; i < aspectLabels.length; i++) {
+            aspectBtns[i] = makeRadio(aspectLabels[i]);
+            rgAspect.addView(aspectBtns[i]);
+            if (aspectPairs[i][0] == resAspectW && aspectPairs[i][1] == resAspectH) {
+                aspectBtns[i].setChecked(true);
+            }
+        }
+        root.addView(wrapScrollH(rgAspect));
+
+        // --- ความละเอียดหน้าจอ (เติมแบบไดนามิกตามสัดส่วนที่เลือก) ---
+        root.addView(divider());
+        root.addView(sectionLabel(Lang.tr("ความละเอียดหน้าจอ")));
+        final LinearLayout resContainer = new LinearLayout(this);
+        resContainer.setOrientation(LinearLayout.VERTICAL);
+        root.addView(resContainer);
+
+        // --- ความหนาแน่นพิกเซล (DPI) ---
+        root.addView(divider());
+        root.addView(sectionLabel(Lang.tr("ความหนาแน่นพิกเซล")));
+        final RadioGroup rgDpi = new RadioGroup(this);
+        final RadioButton[] dpiBtns = new RadioButton[dpiPresets.length + 1];
+        for (int i = 0; i < dpiPresets.length; i++) {
+            dpiBtns[i] = makeRadio(dpiPresets[i] + " DPI");
+            final int presetVal = dpiPresets[i];
+            dpiBtns[i].setOnClickListener(v -> resSelectedDpi = presetVal);
+            rgDpi.addView(dpiBtns[i]);
+        }
+        final RadioButton rbCustomDpi = makeRadio(Lang.tr("DPI กำหนดเอง"));
+        dpiBtns[dpiPresets.length] = rbCustomDpi;
+        rgDpi.addView(rbCustomDpi);
+        root.addView(rgDpi);
+
+        LinearLayout dpiFieldRow = new LinearLayout(this);
+        dpiFieldRow.setOrientation(LinearLayout.HORIZONTAL);
+        dpiFieldRow.setGravity(Gravity.CENTER_VERTICAL);
+        dpiFieldRow.setPadding(0, dp(6), 0, 0);
+        final EditText etCustomDpi = new EditText(this);
+        etCustomDpi.setInputType(InputType.TYPE_CLASS_NUMBER);
+        etCustomDpi.setTextColor(Color.WHITE);
+        etCustomDpi.setTextSize(14f);
+        styleBg(etCustomDpi, "#0D0F15");
+        etCustomDpi.setPadding(dp(14), dp(6), dp(14), dp(6));
+        LinearLayout.LayoutParams etDpiParams = new LinearLayout.LayoutParams(
+                dp(100), ViewGroup.LayoutParams.WRAP_CONTENT);
+        etCustomDpi.setLayoutParams(etDpiParams);
+        etCustomDpi.setOnClickListener(v -> rbCustomDpi.setChecked(true));
+        etCustomDpi.setOnFocusChangeListener((v, hasFocus) -> { if (hasFocus) rbCustomDpi.setChecked(true); });
+        dpiFieldRow.addView(etCustomDpi);
+        TextView dpiUnit = new TextView(this);
+        dpiUnit.setText("DPI");
+        dpiUnit.setTextColor(Color.WHITE);
+        dpiUnit.setPadding(dp(10), 0, 0, 0);
+        dpiFieldRow.addView(dpiUnit);
+        root.addView(dpiFieldRow);
+
+        // เลือก DPI ตามค่าล่าสุดที่เคยตั้งไว้ (หรือ preset ถ้าตรงกันพอดี)
+        boolean dpiMatchedPreset = false;
+        for (int i = 0; i < dpiPresets.length; i++) {
+            if (resSelectedDpi == dpiPresets[i]) { dpiBtns[i].setChecked(true); dpiMatchedPreset = true; break; }
+        }
+        if (!dpiMatchedPreset) {
+            rbCustomDpi.setChecked(true);
+            etCustomDpi.setText(String.valueOf(resSelectedDpi > 0 ? resSelectedDpi
+                    : getResources().getDisplayMetrics().densityDpi));
+        }
+
+        // สร้าง/อัปเดตรายการความละเอียดใหม่ทุกครั้งที่เปลี่ยนสัดส่วนภาพ
+        final Runnable[] rebuildRes = new Runnable[1];
+        rebuildRes[0] = () -> {
+            resContainer.removeAllViews();
+            RadioGroup rgRes = new RadioGroup(this);
+            rgRes.setOrientation(LinearLayout.VERTICAL);
+            boolean matchedExisting = false;
+            for (int h : refHeights) {
+                int w = Math.round(h * (float) resAspectW / resAspectH);
+                w -= (w % 2); // ปัดให้เป็นเลขคู่ (wm size ต้องการค่าคู่)
+                RadioButton rb = makeRadio(w + " x " + h);
+                final int fw = w, fh = h;
+                rb.setOnClickListener(v -> { resSelectedW = fw; resSelectedH = fh; });
+                rgRes.addView(rb);
+                if (fw == resSelectedW && fh == resSelectedH) { rb.setChecked(true); matchedExisting = true; }
+            }
+            if (!matchedExisting) {
+                // ค่าเริ่มต้น: เลือกตัวกลางๆ (ด้านสั้น 1080) แล้วจำไว้เป็นค่าที่เลือก
+                for (int i = 0; i < rgRes.getChildCount(); i++) {
+                    RadioButton rb = (RadioButton) rgRes.getChildAt(i);
+                    if (rb.getText().toString().endsWith(" x 1080")) {
+                        rb.setChecked(true);
+                        rb.callOnClick();
+                        break;
+                    }
+                }
+            }
+            resContainer.addView(rgRes);
+        };
+        rebuildRes[0].run();
+
+        rgAspect.setOnCheckedChangeListener((group, checkedId) -> {
+            for (int i = 0; i < aspectBtns.length; i++) {
+                if (aspectBtns[i].getId() == checkedId) {
+                    resAspectW = aspectPairs[i][0];
+                    resAspectH = aspectPairs[i][1];
+                    resSelectedW = 0; resSelectedH = 0; // สัดส่วนเปลี่ยน ต้องเลือกความละเอียดใหม่
+                    rebuildRes[0].run();
+                    break;
+                }
+            }
+        });
+
+        // --- ปุ่ม ยกเลิก / บันทึก ---
+        root.addView(divider());
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.CENTER);
+        btnRow.setPadding(0, dp(12), 0, 0);
+
+        TextView btnCancel = new TextView(this);
+        btnCancel.setText(Lang.tr("ยกเลิก"));
+        btnCancel.setTextColor(Color.parseColor("#9CA3AF"));
+        btnCancel.setTextSize(15f);
+        btnCancel.setGravity(Gravity.CENTER);
+        btnCancel.setPadding(dp(28), dp(14), dp(28), dp(14));
+        btnRow.addView(btnCancel);
+
+        TextView btnSave = new TextView(this);
+        btnSave.setText(Lang.tr("บันทึก"));
+        btnSave.setTextColor(Color.WHITE);
+        btnSave.setTypeface(null, android.graphics.Typeface.BOLD);
+        btnSave.setTextSize(15f);
+        btnSave.setGravity(Gravity.CENTER);
+        btnSave.setPadding(dp(28), dp(14), dp(28), dp(14));
+        styleBg(btnSave, "#2563EB");
+        LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        saveParams.setMargins(dp(16), 0, 0, 0);
+        btnRow.addView(btnSave, saveParams);
+        root.addView(btnRow);
+
+        ScrollView dialogScroll = new ScrollView(this);
+        dialogScroll.setFillViewport(true);
+        dialogScroll.addView(root);
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setView(dialogScroll);
+        final AlertDialog dialog = builder.create();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.parseColor("#181C27")));
+        }
+
+        btnCancel.setOnClickListener(v -> dialog.dismiss());
+
+        btnSave.setOnClickListener(v -> {
+            if (resSelectedW <= 0 || resSelectedH <= 0) {
+                Toast.makeText(this, Lang.tr("กรุณาเลือกความละเอียดหน้าจอ"), Toast.LENGTH_SHORT).show();
+                return;
+            }
+            int dpiToApply;
+            if (rbCustomDpi.isChecked()) {
+                String raw = etCustomDpi.getText().toString().trim();
+                if (raw.isEmpty()) {
+                    Toast.makeText(this, Lang.tr("กรุณาใส่ค่า DPI"), Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                try {
+                    dpiToApply = Integer.parseInt(raw);
+                } catch (NumberFormatException e) {
+                    Toast.makeText(this, Lang.tr("ค่า DPI ไม่ถูกต้อง"), Toast.LENGTH_SHORT).show();
+                    return;
+                }
+            } else {
+                dpiToApply = dpiPresets[0];
+                for (int i = 0; i < dpiPresets.length; i++) if (dpiBtns[i].isChecked()) dpiToApply = dpiPresets[i];
+            }
+            if (dpiToApply < 100 || dpiToApply > 900) {
+                Toast.makeText(this, Lang.tr("ค่า DPI ควรอยู่ระหว่าง 100-900"), Toast.LENGTH_SHORT).show();
+                return;
+            }
+            resSelectedDpi = dpiToApply;
+            applyResolutionAndDpi(resSelectedW, resSelectedH, resSelectedDpi, dialog);
+        });
+
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+    }
+
+    // สั่ง "wm size WxH" + "wm density D" ผ่าน Shizuku (เธรดพื้นหลัง) แล้วแจ้งผลลัพธ์
+    private void applyResolutionAndDpi(int w, int h, int dpi, Dialog dialog) {
+        Toast.makeText(this, Lang.tr("กำลังปรับความละเอียด..."), Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String sizeResult = runShizukuShell("wm size " + w + "x" + h);
+            String dpiResult = (sizeResult == null) ? null : runShizukuShell("wm density " + dpi);
+            final boolean ok = sizeResult != null && dpiResult != null;
+            runOnUiThread(() -> {
+                if (!ok) {
+                    new android.app.AlertDialog.Builder(this)
+                            .setMessage(Lang.tr("ไม่สามารถปรับความละเอียดได้ กรุณาเปิด Shizuku Service และอนุญาตสิทธิ์ก่อน (ดูที่หน้าแอคติเวท)"))
+                            .setPositiveButton(Lang.tr("ปิด"), null)
+                            .show();
+                } else {
+                    Toast.makeText(this, "✅ " + Lang.tr("ปรับความละเอียดเป็น ") + w + "x" + h
+                            + " @ " + dpi + " DPI " + Lang.tr("สำเร็จ"), Toast.LENGTH_LONG).show();
+                    if (dialog != null) dialog.dismiss();
+                }
+            });
+        }).start();
     }
 
     // ปรับจอให้เป็น 16:9 ด้วย "wm size" (เรียกจากเธรดพื้นหลังเท่านั้น)
