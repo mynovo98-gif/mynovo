@@ -14,6 +14,7 @@ public final class DiscordPresence {
     // [ทดสอบ] true = เด้งข้อความผลการเชื่อมต่อ Discord บนจอ หาสาเหตุเจอแล้วให้แก้เป็น false
     private static final boolean DEBUG_TOAST = true;
     private static String lastToast; // กันข้อความเดิมเด้งซ้ำ
+    private static String lastStatus = "ยังไม่เริ่ม (DiscordService ไม่ทำงาน)";
 
     private static final Handler handler = new Handler(Looper.getMainLooper());
     private static final boolean loaded = load();
@@ -82,6 +83,11 @@ public final class DiscordPresence {
         c.getSharedPreferences("MynovoCore", Context.MODE_PRIVATE).edit().putBoolean("discord_always", on).apply();
     }
 
+    /** ผลล่าสุด ใช้แสดงในหน้าตั้งค่า */
+    public static String getStatus() {
+        return lastStatus;
+    }
+
     public static void start(Context context) {
         ctx = context.getApplicationContext();
         log("Discord loaded=" + loaded + " id=" + APPLICATION_ID);
@@ -109,11 +115,12 @@ public final class DiscordPresence {
 
     private static void log(String text) {
         Log.i("DiscordPresence", text);
-        if (!DEBUG_TOAST || ctx == null) return;
         int i = text.indexOf("update: ");
         String msg = i >= 0 ? text.substring(i)
                 : (text.startsWith("Discord ") ? text : null);
-        if (msg == null || msg.equals(lastToast)) return;
+        if (msg == null) return;
+        lastStatus = msg;
+        if (!DEBUG_TOAST || ctx == null || msg.equals(lastToast)) return;
         lastToast = msg;
         Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show();
     }
