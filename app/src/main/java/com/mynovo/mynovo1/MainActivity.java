@@ -391,6 +391,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void refreshCurrentDialog() {
+        if (isFinishing() || isDestroyed()) return; // callback มาช้าหลังหน้าจอถูกปิดไปแล้ว
         if (currentDialog != null && currentDialog.isShowing()) {
             // Wireless wizard อัปเดตสถานะในตัวเอง ห้ามปิด-เปิดใหม่ ไม่งั้น flow pair/connect จะรีเซ็ต
             if ("WIRELESS".equals(currentDialogType)) {
@@ -2114,20 +2115,31 @@ public class MainActivity extends AppCompatActivity {
     // สั่ง "wm size WxH" + "wm density D" ผ่าน Shizuku (เธรดพื้นหลัง) แล้วแจ้งผลลัพธ์
     private void applyResolutionAndDpi(int w, int h, int dpi, Dialog dialog) {
         Toast.makeText(this, Lang.tr("กำลังปรับความละเอียด..."), Toast.LENGTH_SHORT).show();
+        // ปิดหน้าต่างก่อนสั่ง wm เพราะการเปลี่ยนขนาดจอ/DPI อาจทำให้ Activity ถูกสร้างใหม่
+        if (dialog != null && dialog.isShowing()) dialog.dismiss();
+        final Context appContext = getApplicationContext();
         new Thread(() -> {
-            String sizeResult = runShizukuShell("wm size " + w + "x" + h);
+            // wm size ต้องเรียงตามแนวปกติของเครื่อง (มือถือ = ด้านสั้นก่อน, แท็บเล็ตแนวนอน = ด้านยาวก่อน)
+            String physical = runShizukuShell("wm size");
+            Matcher pm = Pattern.compile("Physical size:\\s*(\\d+)x(\\d+)")
+                    .matcher(physical == null ? "" : physical);
+            boolean landscapeNative = pm.find()
+                    && Integer.parseInt(pm.group(1)) > Integer.parseInt(pm.group(2));
+            int sizeW = landscapeNative ? Math.max(w, h) : Math.min(w, h);
+            int sizeH = landscapeNative ? Math.min(w, h) : Math.max(w, h);
+            String sizeResult = runShizukuShell("wm size " + sizeW + "x" + sizeH);
             String dpiResult = (sizeResult == null) ? null : runShizukuShell("wm density " + dpi);
             final boolean ok = sizeResult != null && dpiResult != null;
             runOnUiThread(() -> {
                 if (!ok) {
+                    if (isFinishing() || isDestroyed()) return;
                     new android.app.AlertDialog.Builder(this)
                             .setMessage(Lang.tr("ไม่สามารถปรับความละเอียดได้ กรุณาเปิด Shizuku Service และอนุญาตสิทธิ์ก่อน (ดูที่หน้าแอคติเวท)"))
                             .setPositiveButton(Lang.tr("ปิด"), null)
                             .show();
                 } else {
-                    Toast.makeText(this, "✅ " + Lang.tr("ปรับความละเอียดเป็น ") + w + "x" + h
+                    Toast.makeText(appContext, "✅ " + Lang.tr("ปรับความละเอียดเป็น ") + w + "x" + h
                             + " @ " + dpi + " DPI " + Lang.tr("สำเร็จ"), Toast.LENGTH_LONG).show();
-                    if (dialog != null) dialog.dismiss();
                 }
             });
         }).start();
