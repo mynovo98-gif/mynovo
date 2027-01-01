@@ -4,11 +4,16 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import android.widget.Toast;
 
 /** แสดง "กำลังเล่น Blue Mouse Pro" บน Discord (ต้องลงแอป Discord และล็อกอินไว้) เรียกจาก main thread เท่านั้น */
 public final class DiscordPresence {
     // ใส่ Application ID จาก Discord Developer Portal (0 = ยังไม่เปิดใช้)
     private static final long APPLICATION_ID = 1587427315955007600L;
+
+    // [ทดสอบ] true = เด้งข้อความผลการเชื่อมต่อ Discord บนจอ หาสาเหตุเจอแล้วให้แก้เป็น false
+    private static final boolean DEBUG_TOAST = true;
+    private static String lastToast; // กันข้อความเดิมเด้งซ้ำ
 
     private static final Handler handler = new Handler(Looper.getMainLooper());
     private static final boolean loaded = load();
@@ -104,6 +109,13 @@ public final class DiscordPresence {
 
     private static void log(String text) {
         Log.i("DiscordPresence", text);
+        if (!DEBUG_TOAST || ctx == null) return;
+        int i = text.indexOf("update: ");
+        String msg = i >= 0 ? text.substring(i)
+                : (text.startsWith("Discord ") ? text : null);
+        if (msg == null || msg.equals(lastToast)) return;
+        lastToast = msg;
+        Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show();
     }
 
     private static native void nativeStart(long appId, long startMillis);
