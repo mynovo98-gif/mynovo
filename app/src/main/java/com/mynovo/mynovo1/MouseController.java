@@ -15,14 +15,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 
 public class MouseController {
-    // ===== ระบบล็อคฟีเจอร์ VIP =====
-    // true = ปลดล็อคแล้ว (เช็คผลจาก server ภายนอกแล้วเรียก setVipUnlocked(...) เข้ามา)
-    // ฟีเจอร์ที่ถูกล็อค: Straight Line Correction
-    // (setStraightCorrection / setStraightCorrectionXY), ระบบสบัดเมาส์ (setViewFlickAccel /
-    // toggleViewFlickAccel / setBitParams / setLockMaxV)
-    // ฟีเจอร์ที่ "ไม่ถูกล็อค" (ใช้ได้เสมอไม่ว่า VIP หรือไม่): ความไว X/Y (setViewSensitivity)
-    // และความถี่ส่งตำแหน่ง Hz (setViewHz)
-    // ไม่ใช่ VIP = ใช้ได้เฉพาะโหมดคงที่ (ระบบบิตถูกล็อค)
+    
     private volatile boolean vipUnlocked = false;
 
     public boolean isVipUnlocked() {
@@ -210,7 +203,7 @@ public class MouseController {
     }
 
     // ===== Free Fire: Premium Sensitivity / Counter Acceleration / กันมุมมองค้าง (ระบบคงที่) =====
-    private volatile boolean ffSensitivity = true;
+    private volatile boolean ffSensitivity = false; // ปิดการหน่วงตามระยะ (ทำให้ลากไวแล้วสั้น)
     private volatile float ffCounterAccel = 6f;      // สูง = หนืด, ต่ำ = เร่งมาก (1-12)
     private volatile boolean ffAntiFreeze = true;
     // นิ้วเสมือนห่างจุดวางเกินกี่เท่าของความกว้างจอ ถึงจะยกแล้ววางใหม่
@@ -308,7 +301,7 @@ public class MouseController {
 
     // ===== คืนนิ้วมุมมองกลับจุดเริ่มเมื่อเมาส์หยุด (ระบบคงที่) =====
     // เกมเร่งความเร็วตามระยะจากจุดที่วางนิ้ว ถ้าไม่วางใหม่ การหันครั้งถัดไปจะเร็วกว่าครั้งแรก
-    private static final int DEFAULT_RECENTER_IDLE_MS = 0; // 0 = ปิด
+    private static final int DEFAULT_RECENTER_IDLE_MS = 80; // 0 = ปิด
     private static final float RECENTER_MIN_DIST = 0.04f;   // ขยับไม่ถึง 4% ของจอ ไม่ต้องวางใหม่
     private volatile int recenterIdleMs = DEFAULT_RECENTER_IDLE_MS;
     private boolean recenterArmed = false;
@@ -1226,7 +1219,7 @@ public class MouseController {
                     requestUnbufferedForEvent(e);
 
                     if (bitMode) {
-                        moveViewBit(sumDx, sumDy, dtMsFull);
+                        moveViewBit(dx, dy, dtMsFull);
                         scheduleViewInject();
                         break;
                     }
@@ -1248,6 +1241,7 @@ public class MouseController {
                     viewY = Math.max(-yLim, Math.min(maxScreenHeight + yLim, viewY + mvY));
 
                     scheduleViewInject();
+                    armIdleRecenter(); // หยุดเมาส์แล้ววางนิ้วกลับจุดเริ่ม
                     break;
 
                 } else {
