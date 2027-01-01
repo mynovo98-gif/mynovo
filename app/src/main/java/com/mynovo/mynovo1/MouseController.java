@@ -1111,10 +1111,8 @@ public class MouseController {
         }
 
         armIdleRecenter();
-        preventViewFreeze();
         float mvX = fdx * gain * (viewSensX / VIEW_SPEED_SCALE_X) * CONST_PANDA_BASE * CONST_X_TRIM;
         float mvY = fdy * gain * ((fdy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE * CONST_X_TRIM;
-        mvX *= pandaDistFactor(viewX - anchorX);
 
         final double xLim = maxScreenWidth * CONST_X_LIMIT_SCREENS;
         final double yLim = maxScreenHeight * VIEW_Y_LIMIT_SCREENS;
@@ -1292,13 +1290,9 @@ public class MouseController {
                     armIdleRecenter();
 
                     // ===== ระบบคงที่ =====
-                    preventViewFreeze();
                     // สูตรแบบ Panda: ขยับเมาส์ x ความไว x 2^(-5 x 0.25)
                     float mvX = dx * gain * (viewSensX / VIEW_SPEED_SCALE_X) * CONST_PANDA_BASE * CONST_X_TRIM;
                     float mvY = dy * gain * ((dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE * CONST_X_TRIM;
-                    // ชดเชยตามระยะจากจุดวางนิ้ว
-                    mvX *= pandaDistFactor(viewX - anchorX);
-                    // แกน Y ไม่หน่วงตามระยะ: เร็วเท่ากันตลอด (ชดเชยระยะเหลือแค่แกน X)
 
                     final double xLim = maxScreenWidth * CONST_X_LIMIT_SCREENS;
                     final double yLim = maxScreenHeight * VIEW_Y_LIMIT_SCREENS;
