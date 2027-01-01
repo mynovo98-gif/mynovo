@@ -33,6 +33,12 @@ Java_com_mynovo_mynovo1_DiscordPresence_nativeStart(JNIEnv* env, jclass, jlong a
     time.SetStart(static_cast<uint64_t>(startMillis / 1000));
     activity.SetTimestamps(time);
 
+    // รูปโลโก้: ต้องอัปโหลดใน Developer Portal > Rich Presence > Art Assets ชื่อ "logo"
+    discordpp::ActivityAssets assets;
+    assets.SetLargeImage("logo");
+    assets.SetLargeText("Blue Mouse Pro");
+    activity.SetAssets(assets);
+
     discordpp::ActivityButton button;
     button.SetLabel("เข้า Discord");
     button.SetUrl("https://discord.gg/wY7QHB5Ba");
