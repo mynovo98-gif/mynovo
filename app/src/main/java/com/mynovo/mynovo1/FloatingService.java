@@ -10556,9 +10556,31 @@ public class FloatingService extends Service implements MouseController.MouseEve
                     fgFlipCount = 0;
                 }
             } catch (Exception e) {}
+            updateDiscordGame();
             if (isChecking && !destroyed && monitorHandler != null) monitorHandler.postDelayed(this, suspended ? 500 : 250);
         }
     };
+
+    // ===== [DISCORD] ชื่อเกมบนสถานะ =====
+    private String discordPkg = "", discordLabel = "";
+
+    private void updateDiscordGame() {
+        String pkg = targetPackage;
+        if (destroyed || !targetSeen || !isTargetInForeground || pkg.isEmpty()) {
+            DiscordPresence.setGame("");
+            return;
+        }
+        if (!pkg.equals(discordPkg)) {
+            try {
+                android.content.pm.PackageManager pm = getPackageManager();
+                discordLabel = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();
+                discordPkg = pkg;
+            } catch (Exception e) {
+                return;
+            }
+        }
+        DiscordPresence.setGame(discordLabel);
+    }
 
     // ===== [KNOWN GAMES] =====
     private volatile boolean suspended = false;
@@ -10922,6 +10944,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
 
     @Override
     public void onDestroy() {
+        DiscordPresence.setGame(""); // [DISCORD]
         removeTapDots();
         removeWebFloat(); // [WEB FLOAT]
         hideRestScreen(); // [REST]

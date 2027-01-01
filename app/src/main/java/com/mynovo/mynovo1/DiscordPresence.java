@@ -15,6 +15,7 @@ public final class DiscordPresence {
     private static boolean running;
     private static long startMillis; // เวลาเริ่มเล่น ไม่รีเซ็ตตอนส่งสถานะซ้ำ
     private static Context ctx;
+    private static String game = ""; // ชื่อเกมที่กำลังเล่น ("" = ไม่ได้อยู่ในเกม)
     private static int waitTicks; // นับรอคำตอบจาก Discord (1 ครั้ง = 500 ms, -1 = ได้คำตอบแล้ว)
 
     private static final long RETRY_MS = 15_000L;      // ส่งไม่สำเร็จ -> สร้างการเชื่อมต่อใหม่
@@ -77,6 +78,16 @@ public final class DiscordPresence {
         c.getSharedPreferences("MynovoCore", Context.MODE_PRIVATE).edit().putBoolean("discord_always", on).apply();
     }
 
+    /** เรียกได้จากทุกเธรด ส่งสถานะใหม่เฉพาะตอนชื่อเกมเปลี่ยน */
+    public static void setGame(String name) {
+        handler.post(() -> {
+            String next = name == null ? "" : name;
+            if (next.equals(game)) return;
+            game = next;
+            if (running && ctx != null) start(ctx);
+        });
+    }
+
     public static void start(Context context) {
         ctx = context.getApplicationContext();
         log("Discord loaded=" + loaded + " id=" + APPLICATION_ID);
@@ -87,7 +98,8 @@ public final class DiscordPresence {
         if (startMillis == 0L) startMillis = System.currentTimeMillis();
         running = true;
         waitTicks = 0;
-        nativeStart(APPLICATION_ID, startMillis);
+        nativeStart(APPLICATION_ID, startMillis,
+                game.getBytes(java.nio.charset.StandardCharsets.UTF_8));
         handler.post(pump);
         handler.postDelayed(refresh, REFRESH_MS);
     }
@@ -106,7 +118,7 @@ public final class DiscordPresence {
         Log.i("DiscordPresence", text);
     }
 
-    private static native void nativeStart(long appId, long startMillis);
+    private static native void nativeStart(long appId, long startMillis, byte[] game);
     private static native String nativeRunCallbacks();
     private static native void nativeStop();
 }

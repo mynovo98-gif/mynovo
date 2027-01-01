@@ -9,7 +9,7 @@ static std::shared_ptr<discordpp::Client> client;
 static std::string status;
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_mynovo_mynovo1_DiscordPresence_nativeStart(JNIEnv*, jclass, jlong appId, jlong startMillis) {
+Java_com_mynovo_mynovo1_DiscordPresence_nativeStart(JNIEnv* env, jclass, jlong appId, jlong startMillis, jbyteArray game) {
     // สร้าง client ครั้งเดียว รอบต่อไปแค่อัปเดตสถานะ
     if (!client) {
         client = std::make_shared<discordpp::Client>();
@@ -22,6 +22,13 @@ Java_com_mynovo_mynovo1_DiscordPresence_nativeStart(JNIEnv*, jclass, jlong appId
     discordpp::Activity activity;
     activity.SetType(discordpp::ActivityTypes::Playing);
     activity.SetName("Blue Mouse Pro");
+    // ชื่อเกมส่งมาเป็น UTF-8 (รองรับภาษาไทยและอีโมจิ)
+    jsize len = game ? env->GetArrayLength(game) : 0;
+    if (len > 0) {
+        std::string name(static_cast<size_t>(len), '\0');
+        env->GetByteArrayRegion(game, 0, len, reinterpret_cast<jbyte*>(&name[0]));
+        activity.SetDetails("กำลังเล่น " + name);
+    }
     discordpp::ActivityTimestamps time;
     time.SetStart(static_cast<uint64_t>(startMillis / 1000));
     activity.SetTimestamps(time);
