@@ -10,11 +10,14 @@ static std::string status;
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_mynovo_mynovo1_DiscordPresence_nativeStart(JNIEnv*, jclass, jlong appId, jlong startMillis) {
-    client = std::make_shared<discordpp::Client>();
-    client->SetApplicationId(static_cast<uint64_t>(appId));
-    client->AddLogCallback([](std::string message, discordpp::LoggingSeverity) {
-        status += message + "\n";
-    }, discordpp::LoggingSeverity::Info);
+    // สร้าง client ครั้งเดียว รอบต่อไปแค่อัปเดตสถานะ
+    if (!client) {
+        client = std::make_shared<discordpp::Client>();
+        client->SetApplicationId(static_cast<uint64_t>(appId));
+        client->AddLogCallback([](std::string message, discordpp::LoggingSeverity) {
+            status += message + "\n";
+        }, discordpp::LoggingSeverity::Info);
+    }
 
     discordpp::Activity activity;
     activity.SetType(discordpp::ActivityTypes::Playing);

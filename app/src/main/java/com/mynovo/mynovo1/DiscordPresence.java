@@ -17,12 +17,20 @@ public final class DiscordPresence {
     private static Context ctx;
     private static int waitTicks; // นับรอคำตอบจาก Discord (1 ครั้ง = 500 ms, -1 = ได้คำตอบแล้ว)
 
-    private static final long RETRY_MS = 15_000L;      // ไม่ตอบกลับ -> ลองใหม่
-    private static final long REFRESH_MS = 5 * 60_000L; // ส่งสถานะซ้ำ เผื่อแอป Discord ถูกปิดแล้วเปิดใหม่
+    private static final long RETRY_MS = 15_000L;      // ส่งไม่สำเร็จ -> สร้างการเชื่อมต่อใหม่
+    private static final long REFRESH_MS = 5 * 60_000L; // ส่งสถานะซ้ำเป็นระยะ
 
-    private static final Runnable resend = new Runnable() {
+    private static final Runnable refresh = new Runnable() {
         @Override public void run() {
             if (running && ctx != null) start(ctx);
+        }
+    };
+
+    private static final Runnable retry = new Runnable() {
+        @Override public void run() {
+            if (!running || ctx == null) return;
+            nativeStop(); // ทิ้ง client เดิม แล้ว start() จะสร้างใหม่
+            start(ctx);
         }
     };
 
@@ -30,18 +38,24 @@ public final class DiscordPresence {
         @Override public void run() {
             if (!running) return;
             String s = nativeRunCallbacks();
-            if (s != null) {
+            if (s != null) log(s);
+            // นับว่าได้คำตอบเฉพาะบรรทัด "update: ..." (log ทั่วไปของ SDK ไม่นับ)
+            if (s != null && s.contains("update: ")) {
                 waitTicks = -1;
-                log(s);
+                if (!s.contains("update: ok")) scheduleRetry();
             } else if (waitTicks >= 0 && ++waitTicks == 20) {
                 waitTicks = -1;
-                log("Discord ไม่ตอบกลับใน 10 วินาที จะลองใหม่");
-                handler.removeCallbacks(resend);
-                handler.postDelayed(resend, RETRY_MS);
+                log("Discord ไม่ตอบกลับใน 10 วินาที");
+                scheduleRetry();
             }
             handler.postDelayed(this, 500);
         }
     };
+
+    private static void scheduleRetry() {
+        handler.removeCallbacks(retry);
+        handler.postDelayed(retry, RETRY_MS);
+    }
 
     private static boolean load() {
         try {
@@ -67,17 +81,15 @@ public final class DiscordPresence {
         ctx = context.getApplicationContext();
         log("Discord loaded=" + loaded + " id=" + APPLICATION_ID);
         if (!loaded || APPLICATION_ID == 0L) return;
-        if (running) { // ส่งสถานะใหม่ทุกครั้ง
-            handler.removeCallbacks(pump);
-            nativeStop();
-        }
+        handler.removeCallbacks(pump); // ใช้ client เดิมถ้ายังมี สถานะจะไม่กะพริบ
+        handler.removeCallbacks(retry);
+        handler.removeCallbacks(refresh);
         if (startMillis == 0L) startMillis = System.currentTimeMillis();
         running = true;
         waitTicks = 0;
         nativeStart(APPLICATION_ID, startMillis);
         handler.post(pump);
-        handler.removeCallbacks(resend);
-        handler.postDelayed(resend, REFRESH_MS);
+        handler.postDelayed(refresh, REFRESH_MS);
     }
 
     public static void stop() {
@@ -85,7 +97,8 @@ public final class DiscordPresence {
         running = false;
         startMillis = 0L;
         handler.removeCallbacks(pump);
-        handler.removeCallbacks(resend);
+        handler.removeCallbacks(retry);
+        handler.removeCallbacks(refresh);
         nativeStop();
     }
 
