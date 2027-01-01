@@ -296,6 +296,16 @@ public class MouseController {
     // เมธอดด้านล่างไม่มีผลแล้ว เก็บไว้เพราะไฟล์อื่นอาจเรียกอยู่ (ลบแล้ว build อาจพัง)
     public void setViewOffscreenGain(float x, float y) {}
 
+    // ===== ความไวนอกจอ (ระบบคงที่): ตัวคูณตอนนิ้วเสมือนอยู่นอกจอ แยกแกน X/Y =====
+    // 1.0 = เท่าในจอ, 0.5 = ช้าลงครึ่งหนึ่ง
+    private volatile float outSensX = 1f;
+    private volatile float outSensY = 1f;
+
+    public void setViewOutsideSens(float x, float y) {
+        outSensX = Math.max(0.05f, Math.min(5f, x));
+        outSensY = Math.max(0.05f, Math.min(5f, y));
+    }
+
     // ===== คืนนิ้วมุมมองกลับจุดเริ่มเมื่อเมาส์หยุด (ระบบคงที่) =====
     // เกมเร่งความเร็วตามระยะจากจุดที่วางนิ้ว ถ้าไม่วางใหม่ การหันครั้งถัดไปจะเร็วกว่าครั้งแรก
     private static final int DEFAULT_RECENTER_IDLE_MS = 0; // 0 = ปิด
@@ -1057,72 +1067,6 @@ public class MouseController {
         sendGrabEvent(MotionEvent.ACTION_MOVE, dx, dy);
     }
 
-    // [AIM THREAD] เรียกตรงจากเธรดอ่านของ ShellServerClient (ไม่ใช่ main thread) เพื่อตัดหน่วงการ post
-    // เข้า main thread ตอนอยู่ในโหมดมุมมอง (isMouseMode) โดยทำตรรกะเดียวกับเคส ACTION_MOVE ใน
-    // handlePointerEvent() เฉพาะส่วนที่จำเป็นกับการหมุนกล้อง (ไม่มีปุ่มกดมาด้วยใน event นี้)
-    // คืนค่า true = จัดการที่นี่แล้ว (ผู้เรียกไม่ต้อง post เข้า onGrabMouseMove อีก)
-    // คืนค่า false = ยังไม่อยู่ในโหมดมุมมอง (หรือยังไม่พร้อม) ให้ผู้เรียกใช้เส้นทางเดิมผ่าน main thread
-    public boolean onGrabAimMove(int dx, int dy) {
-        if (destroyed || isPaused || typingMode || !isMouseMode) return false;
-
-        float sumDx = dx;
-        float sumDy = dy;
-
-        eventListener.onMouseMoved(sumDx, sumDy); // [URUME]
-        float gain = mouseSensitivity * 0.5f; // ค่าแถบ 4.0 = เร็วเท่าเดิม (2.0)
-
-        boolean tokenGone = mouseMoveToken == 0;
-        boolean reportedUp = !tokenGone && !TouchSimulator.isPointerDown(2);
-        if (reportedUp) {
-            lostPointerStreak++;
-        } else {
-            lostPointerStreak = 0;
-        }
-        final int lostLimit = pressing ? 3 : LOST_POINTER_STREAK_LIMIT;
-        if (tokenGone || lostPointerStreak >= lostLimit) {
-            android.util.Log.d("MouseDbg", "re-down tokenGone=" + tokenGone + " " + dbg());
-            lostPointerStreak = 0;
-            viewX = Math.max(maxScreenWidth * DOWN_SAFE_X_MIN, Math.min(maxScreenWidth * DOWN_SAFE_X_MAX, viewX));
-            viewY = Math.max(maxScreenHeight * DOWN_SAFE_Y_MIN, Math.min(maxScreenHeight * DOWN_SAFE_Y_MAX, viewY));
-            mouseMoveToken = TouchSimulator.simulateDown(2, Math.round((float) viewX), Math.round((float) viewY));
-            anchorX = viewX;
-            anchorY = viewY;
-        }
-
-        long nowNs = System.nanoTime();
-        float rawDt = lastMoveNs == 0 ? 8f : (nowNs - lastMoveNs) / 1_000_000f;
-        lastMoveNs = nowNs;
-        float dtMsFull = Math.max(1f, Math.min(1000f, rawDt));
-
-        final float MAX_FRAME_DELTA = 1500f;
-        final float MAX_FRAME_DELTA_X = 1_000_000f;
-
-        float fdx = Math.max(-MAX_FRAME_DELTA_X, Math.min(MAX_FRAME_DELTA_X, sumDx));
-        float fdy = Math.max(-MAX_FRAME_DELTA, Math.min(MAX_FRAME_DELTA, sumDy));
-
-        applyStraightLine(fdx, fdy, dtMsFull);
-        fdx = slcOut[0];
-        fdy = slcOut[1];
-
-        if (bitMode) {
-            moveViewBit(sumDx, sumDy, dtMsFull);
-            scheduleViewInject();
-            return true;
-        }
-
-        armIdleRecenter();
-        float mvX = fdx * gain * (viewSensX / VIEW_SPEED_SCALE_X) * CONST_PANDA_BASE * CONST_X_TRIM;
-        float mvY = fdy * gain * ((fdy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE * CONST_X_TRIM;
-
-        final double xLim = maxScreenWidth * CONST_X_LIMIT_SCREENS;
-        final double yLim = maxScreenHeight * VIEW_Y_LIMIT_SCREENS;
-        viewX = Math.max(-xLim, Math.min(maxScreenWidth + xLim, viewX + mvX));
-        viewY = Math.max(-yLim, Math.min(maxScreenHeight + yLim, viewY + mvY));
-
-        scheduleViewInject();
-        return true;
-    }
-
     // code = Linux button code, down = กด/ปล่อย
     public void onGrabMouseButton(int code, boolean down) {
         final int bit;
@@ -1231,7 +1175,7 @@ public class MouseController {
                 float speed = (float) Math.hypot(sumDx, sumDy);
                 // โหมดมุมมอง: ความเร็วคงที่ไม่มีความเร่ง / โหมดเคอร์เซอร์ปกติ: มีความเร่งเหมือนเดิม
                 float gain = isMouseMode
-                        ? mouseSensitivity * 0.5f // ค่าแถบ 4.0 = เร็วเท่าเดิม (2.0)
+                        ? 2.0f // หันในเกมคงที่ ไม่ขึ้นกับแถบความเร็วเมาส์
                         : mouseSensitivity * (0.5f + Math.min(speed, 1f) * 0.0625f);
 
                 if (isMouseMode) {
@@ -1287,12 +1231,16 @@ public class MouseController {
                         break;
                     }
 
-                    armIdleRecenter();
-
-                    // ===== ระบบคงที่ =====
+                    // ===== ระบบคงที่: ไม่ยกนิ้ว ปล่อยให้ลากทะลุจอได้ =====
                     // สูตรแบบ Panda: ขยับเมาส์ x ความไว x 2^(-5 x 0.25)
                     float mvX = dx * gain * (viewSensX / VIEW_SPEED_SCALE_X) * CONST_PANDA_BASE * CONST_X_TRIM;
                     float mvY = dy * gain * ((dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE * CONST_X_TRIM;
+                    // ชดเชยตามระยะจากจุดวางนิ้ว
+                    mvX *= pandaDistFactor(viewX - anchorX);
+                    // แกน Y ไม่หน่วงตามระยะ: เร็วเท่ากันตลอด (ชดเชยระยะเหลือแค่แกน X)
+                    // ความไวนอกจอ: คิดแยกแกน เฉพาะแกนที่นิ้วเลยขอบจอแล้ว
+                    if (viewX < 0 || viewX > maxScreenWidth) mvX *= outSensX;
+                    if (viewY < 0 || viewY > maxScreenHeight) mvY *= outSensY;
 
                     final double xLim = maxScreenWidth * CONST_X_LIMIT_SCREENS;
                     final double yLim = maxScreenHeight * VIEW_Y_LIMIT_SCREENS;
@@ -1697,10 +1645,6 @@ public class MouseController {
             mouseMoveToken = 0;
         }
     }
-
-    // ตำแหน่งเคอร์เซอร์ปัจจุบัน ให้ FloatingService ใช้กับลูกกลิ้ง
-    public float getCursorX() { return cursorX; }
-    public float getCursorY() { return cursorY; }
 
     public void updateSensitivity(float sensitivity) {
         this.mouseSensitivity = sensitivity;
