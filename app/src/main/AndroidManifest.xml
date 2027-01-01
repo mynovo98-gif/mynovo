@@ -121,7 +121,7 @@
 
         <!-- [DISCORD] คงสถานะ Discord ไว้หลังออกจากแอป (เปิด/ปิดได้ในหน้าตั้งค่า) -->
         <service
-            android:name=".DiscordKeepService"
+            android:name=".DiscordService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property
