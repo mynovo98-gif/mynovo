@@ -17,10 +17,12 @@ jobs:
           7z e -y "$RUNNER_TEMP/discord_partner_sdk.7z" -oapp/libs discord_partner_sdk.aar -r
           test -s app/libs/discord_partner_sdk.aar
           ls -lh app/libs
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
@@ -53,16 +55,13 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/release.jks"
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: app-release
-          path: app/build/outputs/apk/release/*.apk
-
+      # main -> release-latest / discord -> release-discord
       - uses: softprops/action-gh-release@v2
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/discord'
         with:
-          tag_name: release-latest
+          tag_name: ${{ github.ref_name == 'main' && 'release-latest' || 'release-discord' }}
           target_commitish: ${{ github.sha }}
-          make_latest: true
+          make_latest: ${{ github.ref_name == 'main' }}
+          prerelease: ${{ github.ref_name != 'main' }}
           overwrite_files: true
           files: app/build/outputs/apk/release/*.apk
