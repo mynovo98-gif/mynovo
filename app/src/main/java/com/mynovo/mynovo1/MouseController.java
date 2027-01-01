@@ -15,7 +15,14 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 
 public class MouseController {
-    
+    // ===== ระบบล็อคฟีเจอร์ VIP =====
+    // true = ปลดล็อคแล้ว (เช็คผลจาก server ภายนอกแล้วเรียก setVipUnlocked(...) เข้ามา)
+    // ฟีเจอร์ที่ถูกล็อค: Straight Line Correction
+    // (setStraightCorrection / setStraightCorrectionXY), ระบบสบัดเมาส์ (setViewFlickAccel /
+    // toggleViewFlickAccel / setBitParams / setLockMaxV)
+    // ฟีเจอร์ที่ "ไม่ถูกล็อค" (ใช้ได้เสมอไม่ว่า VIP หรือไม่): ความไว X/Y (setViewSensitivity)
+    // และความถี่ส่งตำแหน่ง Hz (setViewHz)
+    // ไม่ใช่ VIP = ใช้ได้เฉพาะโหมดคงที่ (ระบบบิตถูกล็อค)
     private volatile boolean vipUnlocked = false;
 
     public boolean isVipUnlocked() {
