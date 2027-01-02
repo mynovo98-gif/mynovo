@@ -4943,7 +4943,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 urume = style == 0 ? new StandardOverlay(ui())
                         : style == 2 ? new BongoOverlay(ui()) : new UrumeOverlay(ui()); // [BONGO]
             }
-            urume.attach(windowManager, overlayType(), ui().getResources().getDisplayMetrics().density);
+            float petScale = Math.max(50, Math.min(200, pet.getInt("pet_size", 100))) / 100f;
+            urume.attach(windowManager, overlayType(), ui().getResources().getDisplayMetrics().density * petScale);
             applyPetLock();
         } catch (Throwable t) {
             Log.e("URUME", "show failed", t);
@@ -5019,6 +5020,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
         final Button bongo = createSubMenuOption("Bongo", "#2E3447", null); // [BONGO]
         final Button lock = createSubMenuOption("", "#2E3447", null);
         final Button reset = createSubMenuOption("รีเซ็ตตำแหน่ง", "#2E3447", null);
+        // [PET SIZE] ปรับขนาด Input Overlay (urume/standard/bongo)
+        final TextView petSizeLabel = createCompactLabel("");
+        final Button petSmaller = createSubMenuOption("เล็กลง", "#2E3447", null);
+        final Button petBigger = createSubMenuOption("ใหญ่ขึ้น", "#2E3447", null);
         final Runnable show = () -> {
             boolean locked = pet.getBoolean("pet_lock", true);
             lock.setText(locked ? "ตำแหน่ง: ล็อคอยู่" : "ตำแหน่ง: ลากย้ายได้");
@@ -5031,6 +5036,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             styleModeButton(std, style == 0);
             styleModeButton(umaru, style == 1);
             styleModeButton(bongo, style == 2); // [BONGO]
+            petSizeLabel.setText("ขนาด Input Overlay: " + pet.getInt("pet_size", 100) + "%");
         };
         final Runnable reload = () -> { removeUrume(); refreshUrume(); bringCursorToFront(); show.run(); };
         toggle.setOnClickListener(v -> {
@@ -5067,6 +5073,16 @@ public class FloatingService extends Service implements MouseController.MouseEve
             pet.edit().remove("pet_x" + key).remove("pet_y" + key).apply();
             reload.run();
         });
+        petSmaller.setOnClickListener(v -> {
+            if (!vipOk()) { toastVipOnly(); return; }
+            pet.edit().putInt("pet_size", Math.max(50, pet.getInt("pet_size", 100) - 10)).apply();
+            reload.run();
+        });
+        petBigger.setOnClickListener(v -> {
+            if (!vipOk()) { toastVipOnly(); return; }
+            pet.edit().putInt("pet_size", Math.min(200, pet.getInt("pet_size", 100) + 10)).apply();
+            reload.run();
+        });
 
         layout.addView(createCompactLabel("Input Overlay"));
         LinearLayout first = cloudRow();
@@ -5081,6 +5097,11 @@ public class FloatingService extends Service implements MouseController.MouseEve
         third.addView(lock);
         third.addView(reset);
         layout.addView(third);
+        layout.addView(petSizeLabel);
+        LinearLayout fourth = cloudRow();
+        fourth.addView(petSmaller);
+        fourth.addView(petBigger);
+        layout.addView(fourth);
         show.run();
     }
 
@@ -5721,7 +5742,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             else if (isViewTouched(floatingView, x, y)) targetUiView = floatingView;
             // [TEXT] ให้เมาส์กดบันทึก และลากรูป/ข้อความได้
             else if (isViewTouched(screenSaveButton, x, y)) targetUiView = screenSaveButton;
-            else if (screenDragMode && isViewTouched(screenTextView, x, y)) targetUiView = screenTextView;
+            else if (screenDragMode && touchedScreenTextView(x, y) != null) targetUiView = touchedScreenTextView(x, y);
             else if (screenDragMode && isViewTouched(screenImageView, x, y)) targetUiView = screenImageView;
             else if (!isEditModeActive() && !webLocked() && isViewTouched(webFloat, x, y)) targetUiView = webFloat; // [WEB FLOAT]
             else if (isViewTouched(gifChooseView, x, y)) targetUiView = gifChooseView;
@@ -8062,9 +8083,13 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     // while typing a URL the settings window takes focus and the keyboard goes back to the system
-    // ===== [TEXT] ข้อความบนจอ =====
-    private TextView screenTextView;
-    private WindowManager screenTextWm;
+    // ===== [TEXT] ข้อความบนจอ (3 ข้อความ) =====
+    private static final int TEXT_SLOTS = 3;
+    private final TextView[] screenTextViews = new TextView[TEXT_SLOTS];
+    private final WindowManager[] screenTextWms = new WindowManager[TEXT_SLOTS];
+    private final String[] screenTextKeys = new String[TEXT_SLOTS];
+    // slot 0 ใช้คีย์เดิม (ไม่มีต่อท้าย) เพื่อให้ข้อความเดิมที่เคยบันทึกไว้ยังอยู่
+    private String textKey(int i, String base) { return i == 0 ? base : base + "_" + i; }
 
     private ImageView screenImageView;
     private WindowManager screenImageWm;
@@ -8072,7 +8097,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
     private boolean screenDragMode = false;
     private Button screenSaveButton;
     private WindowManager screenSaveWm;
-    private String screenImageKey = "", screenTextKey = "";
+    private String screenImageKey = "";
 
     // โหมดลากย้าย: ปิดหน้าต่างตั้งค่า แล้วเปิดกลับเมื่อกดบันทึก
     private void startScreenDrag() {
@@ -8263,34 +8288,52 @@ public class FloatingService extends Service implements MouseController.MouseEve
     }
 
     private void removeScreenTextOnly() {
-        if (screenTextView == null) return;
-        try { screenTextWm.removeViewImmediate(screenTextView); } catch (Exception ignored) {}
-        screenTextView = null;
+        for (int i = 0; i < TEXT_SLOTS; i++) removeScreenTextOnly(i);
+    }
+
+    private void removeScreenTextOnly(int i) {
+        if (screenTextViews[i] == null) return;
+        try { screenTextWms[i].removeViewImmediate(screenTextViews[i]); } catch (Exception ignored) {}
+        screenTextViews[i] = null;
+    }
+
+    private TextView touchedScreenTextView(float x, float y) {
+        for (TextView tv : screenTextViews) if (isViewTouched(tv, x, y)) return tv;
+        return null;
     }
 
     private void refreshScreenText() {
         if (!isTargetInForeground) endScreenDrag(false);
         SharedPreferences sp = getSharedPreferences("MynovoCore", MODE_PRIVATE);
         showScreenImage(sp);
-        String text = sp.getString("screen_text", "");
-        if (!isTargetInForeground || !sp.getBoolean("screen_text_on", false) || text.isEmpty()) {
-            removeScreenTextOnly();
+        for (int i = 0; i < TEXT_SLOTS; i++) refreshScreenTextSlot(i, sp);
+    }
+
+    private void refreshScreenTextSlot(int i, SharedPreferences sp) {
+        String base = textKey(i, "screen_text");
+        String onKey = textKey(i, "screen_text_on");
+        String sizeKey = textKey(i, "screen_text_size");
+        String alphaKey = textKey(i, "screen_text_alpha");
+
+        String text = sp.getString(base, "");
+        if (!isTargetInForeground || !sp.getBoolean(onKey, false) || text.isEmpty()) {
+            removeScreenTextOnly(i);
             return;
         }
-        float alpha = sp.getInt("screen_text_alpha", 100) / 100f;
-        String state = text + "|" + sp.getInt("screen_text_size", 18)
-                + "|" + sp.getInt("screen_text_x", -1) + "," + sp.getInt("screen_text_y", -1)
+        float alpha = sp.getInt(alphaKey, 100) / 100f;
+        String state = text + "|" + sp.getInt(sizeKey, 18)
+                + "|" + sp.getInt(base + "_x", -1) + "," + sp.getInt(base + "_y", -1)
                 + "|" + screenDragMode + "|" + System.identityHashCode(windowManager);
-        if (screenTextView != null && screenTextView.getParent() != null && state.equals(screenTextKey)) {
-            screenTextView.setAlpha(alpha);
+        if (screenTextViews[i] != null && screenTextViews[i].getParent() != null && state.equals(screenTextKeys[i])) {
+            screenTextViews[i].setAlpha(alpha);
             return;
         }
-        removeScreenTextOnly();
+        removeScreenTextOnly(i);
         try {
             TextView tv = new TextView(ui());
             tv.setText(text);
             tv.setTextColor(Color.WHITE);
-            tv.setTextSize(sp.getInt("screen_text_size", 18));
+            tv.setTextSize(sp.getInt(sizeKey, 18));
             tv.setShadowLayer(6f, 2f, 2f, Color.BLACK);
             tv.setGravity(android.view.Gravity.CENTER);
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
@@ -8302,21 +8345,25 @@ public class FloatingService extends Service implements MouseController.MouseEve
             lp.gravity = android.view.Gravity.CENTER;
             lp.alpha = 0.8f; // Android 12+ ถ้าทึบเกินนี้จะบล็อกการแตะ
             tv.setAlpha(alpha);
-            placeScreenItem(tv, lp, sp, "screen_text");
-            screenTextWm = windowManager;
-            screenTextWm.addView(tv, lp);
-            screenTextView = tv;
-            screenTextKey = state;
+            placeScreenItem(tv, lp, sp, base);
+            screenTextWms[i] = windowManager;
+            screenTextWms[i].addView(tv, lp);
+            screenTextViews[i] = tv;
+            screenTextKeys[i] = state;
         } catch (Exception e) {
             Log.w("OVERLAY", "screen text failed: " + e);
         }
     }
 
-    private void addScreenTextSettings(LinearLayout layout) {
-        final SharedPreferences sp = getSharedPreferences("MynovoCore", MODE_PRIVATE);
-        layout.addView(createCompactLabel("ข้อความบนจอ"));
+    private void addOneScreenTextBlock(LinearLayout layout, final SharedPreferences sp, final int i) {
+        final String base = textKey(i, "screen_text");
+        final String onKey = textKey(i, "screen_text_on");
+        final String sizeKey = textKey(i, "screen_text_size");
+        final String alphaKey = textKey(i, "screen_text_alpha");
+
+        layout.addView(createCompactLabel("ข้อความที่ " + (i + 1)));
         final EditText et = new EditText(ui());
-        et.setText(sp.getString("screen_text", ""));
+        et.setText(sp.getString(base, ""));
         et.setHint("พิมพ์ข้อความ");
         et.setHintTextColor(Color.parseColor("#5C6280"));
         et.setTextColor(Color.WHITE);
@@ -8331,35 +8378,41 @@ public class FloatingService extends Service implements MouseController.MouseEve
         layout.addView(et);
 
         final Runnable apply = () -> {
-            sp.edit().putString("screen_text", et.getText().toString().trim()).apply();
+            sp.edit().putString(base, et.getText().toString().trim()).apply();
             et.clearFocus();
             setConfigFocusable(false);
             refreshScreenText();
         };
         LinearLayout row1 = cloudRow();
         row1.addView(textButton("แสดง", v -> {
-            sp.edit().putBoolean("screen_text_on", true).apply();
-            centerScreenItem("screen_text");
+            sp.edit().putBoolean(onKey, true).apply();
+            centerScreenItem(base);
             apply.run();
         }));
         row1.addView(textButton("ซ่อน", v -> {
-            sp.edit().putBoolean("screen_text_on", false).apply();
+            sp.edit().putBoolean(onKey, false).apply();
             apply.run();
         }));
         layout.addView(row1);
 
         LinearLayout row2 = cloudRow();
         row2.addView(textButton("เล็กลง", v -> {
-            sp.edit().putInt("screen_text_size", Math.max(10, sp.getInt("screen_text_size", 18) - 2)).apply();
+            sp.edit().putInt(sizeKey, Math.max(10, sp.getInt(sizeKey, 18) - 2)).apply();
             apply.run();
         }));
         row2.addView(textButton("ใหญ่ขึ้น", v -> {
-            sp.edit().putInt("screen_text_size", Math.min(48, sp.getInt("screen_text_size", 18) + 2)).apply();
+            sp.edit().putInt(sizeKey, Math.min(48, sp.getInt(sizeKey, 18) + 2)).apply();
             apply.run();
         }));
         row2.addView(textButton("ลากย้าย", v -> startScreenDrag()));
         layout.addView(row2);
-        addScreenAlphaBar(layout, sp, "screen_text_alpha", "ความทึบข้อความ");
+        addScreenAlphaBar(layout, sp, alphaKey, "ความทึบข้อความที่ " + (i + 1));
+    }
+
+    private void addScreenTextSettings(LinearLayout layout) {
+        final SharedPreferences sp = getSharedPreferences("MynovoCore", MODE_PRIVATE);
+        layout.addView(createCompactLabel("ข้อความบนจอ"));
+        for (int i = 0; i < TEXT_SLOTS; i++) addOneScreenTextBlock(layout, sp, i);
 
         layout.addView(createCompactLabel("รูปบนจอ"));
         LinearLayout row3 = cloudRow();
@@ -9687,20 +9740,10 @@ public class FloatingService extends Service implements MouseController.MouseEve
                         WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
             }
 
-            int actualX = posX;
-            int actualY = posY;
-            if (useStagger) {
-                int staggerOffset = mappingButtons.size() * dpToPx(45);
-                actualX += staggerOffset;
-                actualY += (staggerOffset % dpToPx(200));
-                int[] scr = realScreenSize();
-                int rangeX = Math.max(1, scr[0] - containerSize);
-                int rangeY = Math.max(1, scr[1] - containerSize);
-                actualX = Math.max(0, actualX % rangeX);
-                actualY = Math.max(0, actualY % rangeY);
-            }
-            btnParams.x = actualX;
-            btnParams.y = actualY;
+            // [CENTER NEW BUTTON] เดิม useStagger ทำให้ปุ่มใหม่กระจายตำแหน่งแบบสุ่มตามจำนวนปุ่มที่มีอยู่
+            // ตอนนี้ตัดพฤติกรรมนั้นออก: ปุ่มใหม่ทุกปุ่มเริ่มที่ posX/posY ที่ส่งมา (กลางจอ) เสมอ
+            btnParams.x = posX;
+            btnParams.y = posY;
 
             if (type.equals("DPAD")) {
                 ImageView dpadImgView = new ImageView(ui());
