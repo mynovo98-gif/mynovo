@@ -9,7 +9,7 @@ static std::shared_ptr<discordpp::Client> client;
 static std::string status;
 
 // ลิงก์รูปโลโก้ (repo ต้องเป็น public และมีไฟล์ logo.png อยู่หน้าแรกของ branch main)
-static const char* LOGO_URL = "https://raw.githubusercontent.com/mynovo98-gif/mynovo/main/logo.png";
+static const char* LOGO_URL = "https://raw.githubusercontent.com/mynovo98-gif/mynovo/discord/app/src/main/res/drawable/logo.png";
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_mynovo_mynovo1_DiscordPresence_nativeStart(JNIEnv* env, jclass, jlong appId, jlong startMillis, jbyteArray game) {
