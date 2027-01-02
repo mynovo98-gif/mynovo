@@ -26,7 +26,23 @@ public class UrumeOverlay extends View {
     private final ArrayList<int[]> sprites = new ArrayList<>(); // {sx, sy, w, h, dx, dy}
     private final ArrayList<Integer> codes = new ArrayList<>(); // scan code ของแต่ละปุ่ม
     private final Path desk = new Path();
-    private final Runnable recenter = () -> { mouseX = 0; mouseY = 0; invalidate(); };
+    // [LAG FIX] เดิมยิง removeCallbacks+postDelayed ทุกครั้งที่เมาส์ขยับ (ถี่มากตอน aim-mode จาก thread แยก)
+    // ทำให้ main-thread handler รก จนเกม/เมาส์กระตุกตอนเล่น -> เปลี่ยนเป็นจองคิวครั้งเดียวแล้วให้ตัวเองเช็กเวลาแทน
+    private static final long RECENTER_DELAY_MS = 600;
+    private volatile long lastMoveAt = 0;
+    private volatile boolean recenterScheduled = false;
+    private final Runnable recenterCheck = new Runnable() {
+        @Override public void run() {
+            long idle = android.os.SystemClock.uptimeMillis() - lastMoveAt;
+            if (idle >= RECENTER_DELAY_MS) {
+                mouseX = 0; mouseY = 0;
+                recenterScheduled = false;
+                postInvalidateOnAnimation();
+            } else {
+                postDelayed(this, RECENTER_DELAY_MS - idle);
+            }
+        }
+    };
     private Bitmap sheet;
     private WindowManager wm;
 
@@ -72,7 +88,8 @@ public class UrumeOverlay extends View {
 
     public void detach() {
         held.clear();
-        removeCallbacks(recenter);
+        removeCallbacks(recenterCheck);
+        recenterScheduled = false;
         mouseX = mouseY = 0;
         try { if (wm != null && getParent() != null) wm.removeView(this); } catch (Exception ignored) {}
         wm = null;
@@ -97,8 +114,11 @@ public class UrumeOverlay extends View {
         final float speed = 0.3f;
         mouseX = Math.max(-45, Math.min(45, mouseX + dx * speed));
         mouseY = Math.max(-22, Math.min(22, mouseY + dy * speed));
-        removeCallbacks(recenter);
-        postDelayed(recenter, 600);
+        lastMoveAt = android.os.SystemClock.uptimeMillis();
+        if (!recenterScheduled) {
+            recenterScheduled = true;
+            postDelayed(recenterCheck, RECENTER_DELAY_MS);
+        }
         postInvalidateOnAnimation();
     }
 
