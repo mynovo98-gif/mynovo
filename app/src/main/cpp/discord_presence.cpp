@@ -8,6 +8,9 @@
 static std::shared_ptr<discordpp::Client> client;
 static std::string status;
 
+// ลิงก์รูปโลโก้ (repo ต้องเป็น public และมีไฟล์ logo.png อยู่หน้าแรกของ branch main)
+static const char* LOGO_URL = "https://raw.githubusercontent.com/mynovo98-gif/mynovo/main/logo.png";
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_mynovo_mynovo1_DiscordPresence_nativeStart(JNIEnv* env, jclass, jlong appId, jlong startMillis, jbyteArray game) {
     // สร้าง client ครั้งเดียว รอบต่อไปแค่อัปเดตสถานะ
@@ -33,9 +36,9 @@ Java_com_mynovo_mynovo1_DiscordPresence_nativeStart(JNIEnv* env, jclass, jlong a
     time.SetStart(static_cast<uint64_t>(startMillis / 1000));
     activity.SetTimestamps(time);
 
-    // รูปโลโก้: ต้องอัปโหลดใน Developer Portal > Rich Presence > Art Assets ชื่อ "logo"
+    // รูปโลโก้: ใช้ลิงก์รูปโดยตรง
     discordpp::ActivityAssets assets;
-    assets.SetLargeImage("logo");
+    assets.SetLargeImage(LOGO_URL);
     assets.SetLargeText("Blue Mouse Pro");
     activity.SetAssets(assets);
 
