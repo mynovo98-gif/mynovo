@@ -60,7 +60,7 @@ public class MouseController {
     private static final float VIEW_Y_LIMIT_SCREENS = 50f;
 
     // ลอยไกลสุดของแกน X กี่เท่าของความกว้างจอ
-    private static final float VIEW_X_LIMIT_SCREENS = 20f;
+    private static final float VIEW_X_LIMIT_SCREENS = 50f;
 
 
     // ค่าแกน X/Y ของระบบคงที่ ยกจาก Panda Mouse: ตัวคูณ = 2^(ค่า x 0.25), ค่าเริ่มต้นของ Panda = -5 (~0.42)
@@ -1165,7 +1165,7 @@ public class MouseController {
                     // ===== ระบบคงที่: ไม่ยกนิ้ว ปล่อยให้ลากทะลุจอได้ =====
                     // สูตรแบบ Panda: ขยับเมาส์ x ความไว x 2^(-5 x 0.25)
                     float mvX = dx * gain * (viewSensX / VIEW_SPEED_SCALE_X) * CONST_PANDA_BASE * CONST_X_TRIM;
-                    float mvY = dy * gain * ((dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE * CONST_X_TRIM;
+                    float mvY = dy * gain * ((dy > 0f ? viewSensYDown : viewSensY) / VIEW_SPEED_SCALE_Y) * CONST_PANDA_BASE * CONST_X_TRIM * 1.15f;
                     // ชดเชยตามระยะจากจุดวางนิ้ว
                     mvX *= pandaDistFactor(viewX - anchorX);
                     // แกน Y ไม่หน่วงตามระยะ: เร็วเท่ากันตลอด (ชดเชยระยะเหลือแค่แกน X)
