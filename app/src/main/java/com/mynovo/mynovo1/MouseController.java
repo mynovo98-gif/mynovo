@@ -1106,7 +1106,7 @@ public class MouseController {
                 float speed = (float) Math.hypot(sumDx, sumDy);
                 // โหมดมุมมอง: ความเร็วคงที่ไม่มีความเร่ง / โหมดเคอร์เซอร์ปกติ: มีความเร่งเหมือนเดิม
                 float gain = isMouseMode
-                        ? 2.0f // หันในเกมคงที่ ไม่ขึ้นกับแถบความเร็วเมาส์
+                        ? mouseSensitivity // [FIX] เดิมล็อกไว้ 2.0f ตายตัว ไม่ขึ้นกับแถบความเร็วเมาส์ -> ตอนนี้ใช้ค่าจากสไลเดอร์เหมือนโหมดเคอร์เซอร์ปกติ
                         : mouseSensitivity * (0.5f + Math.min(speed, 1f) * 0.0625f);
 
                 if (isMouseMode) {
