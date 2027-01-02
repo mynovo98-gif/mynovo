@@ -781,7 +781,63 @@ public class FloatingService extends Service implements MouseController.MouseEve
         ratioDragging = false;
     }
 
+    // ===== [COLOR] ปรับความสดสีจอทั้งเครื่อง ผ่าน SurfaceFlinger (Shizuku) : 100% = สีเดิม =====
+    private volatile boolean satApplied = false;
+
+    private int savedSaturation() {
+        return getSharedPreferences("MynovoCore", MODE_PRIVATE).getInt("screen_sat", 100);
+    }
+
+    // เรียกจากเธรดพื้นหลังเท่านั้น
+    private synchronized boolean setSaturationSync(int pct) {
+        String out = runShizukuShell("service call SurfaceFlinger 1022 f "
+                + String.format(java.util.Locale.US, "%.2f", pct / 100f));
+        boolean ok = out != null && out.contains("Result")
+                && !out.contains("Error") && !out.contains("Permission")
+                && !out.contains("not permitted") && !out.contains("ffffffff ");
+        if (ok) satApplied = pct != 100;
+        return ok;
+    }
+
+    private void applySaturation(final int pct) {
+        new Thread(() -> {
+            if (!setSaturationSync(pct)) {
+                handler.post(() -> Toast.makeText(this,
+                        "ปรับสีไม่ได้ เช็ก Shizuku หรือเครื่องนี้ไม่รองรับ", Toast.LENGTH_SHORT).show());
+            }
+        }).start();
+    }
+
+    private void addColorSettings(LinearLayout layout) {
+        final TextView tv = createCompactLabel("ความสดสีจอ: " + savedSaturation() + "%");
+        layout.addView(tv);
+        final SeekBar bar = new SeekBar(ui());
+        bar.setMax(200);
+        bar.setProgress(savedSaturation());
+        final Runnable commit = () -> {
+            getSharedPreferences("MynovoCore", MODE_PRIVATE).edit()
+                    .putInt("screen_sat", bar.getProgress()).apply();
+            applySaturation(bar.getProgress());
+        };
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                tv.setText("ความสดสีจอ: " + p + "%");
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) { commit.run(); }
+        });
+        addTightSeekBar(layout, bar);
+        Button reset = createSubMenuOption("สีเดิม (100%)", "#2E3447", v -> {
+            bar.setProgress(100);
+            commit.run();
+        });
+        reset.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(40)));
+        layout.addView(reset);
+    }
+
     private void restoreNavBlocking() {
+        if (satApplied) setSaturationSync(100); // [COLOR] คืนสีเดิมตอนปิด
         setRatio169(false);
         restoreRefreshRate();
         runShizukuShell("appops set " + getPackageName() + " PROJECT_MEDIA default"); // [REC]
@@ -1109,6 +1165,7 @@ public class FloatingService extends Service implements MouseController.MouseEve
             loadSettings();
 
             safely("enableGestureNav", this::enableGestureNav);
+            safely("applySaturation", () -> { if (savedSaturation() != 100) applySaturation(savedSaturation()); });
             safely("applyRefreshRate", () -> { if (fpsTargetHz > 0) applyRefreshRate(fpsTargetHz); });
             safely("enableKeyBlockService", () -> new Thread(this::enableKeyBlockService).start());
             blockMetaKey = true;
@@ -8571,6 +8628,8 @@ public class FloatingService extends Service implements MouseController.MouseEve
                 langRow.addView(lb);
             }
             layout.addView(langRow);
+
+            addColorSettings(layout); // [COLOR]
 
             addPetSettings(layout); // [URUME]
 
