@@ -40,8 +40,8 @@ Java_com_mynovo_mynovo1_DiscordPresence_nativeStart(JNIEnv* env, jclass, jlong a
     activity.SetAssets(assets);
 
     discordpp::ActivityButton button;
-    button.SetLabel("เข้า Discord");
-    button.SetUrl("https://discord.gg/wY7QHB5Ba");
+    button.SetLabel("Download Blue mouse pro");
+    button.SetUrl("https://discord.gg/9KhMVjD36");
     activity.AddButton(button);
 
     client->UpdateRichPresence(activity, [](const discordpp::ClientResult& result) {
